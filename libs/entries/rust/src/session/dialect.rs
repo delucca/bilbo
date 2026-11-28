@@ -1,5 +1,5 @@
 use crate::session::json::{self, Value};
-use crate::session::{claude, codex};
+use crate::session::{claude, codex, hermes};
 
 /// Sniffed on each read and never stored, so it cannot go stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8,6 +8,8 @@ pub enum Dialect {
     /// Claude-shaped entries that carry `role` and no `type`.
     Cursor,
     Codex,
+    /// Opt-in Hermes per-session JSONL exports (`schema: "hermes-session/v1"`).
+    Hermes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +33,9 @@ pub fn sniff<'r>(records: impl IntoIterator<Item = &'r [u8]>, wide: usize) -> Op
 
 fn line(record: &[u8], wide: usize) -> Option<Evidence> {
     let value = json::parse(record, wide).filter(Value::is_dict)?;
-    codex::dialect(&value).or_else(|| claude::dialect(&value))
+    hermes::dialect(&value)
+        .or_else(|| codex::dialect(&value))
+        .or_else(|| claude::dialect(&value))
 }
 
 #[cfg(test)]
@@ -45,6 +49,14 @@ mod tests {
         "../../fixtures/session/rollout-2026-11-06T09-10-00-019a4f2e-7c1d-7b3a-9e55-2d8c41f0a6b7.jsonl"
     );
     const CURSOR: &[u8] = include_bytes!("../../fixtures/session/cursor-session.jsonl");
+    const HERMES_CLI: &[u8] =
+        include_bytes!("../../fixtures/session/hermes-cli-20261106_091000.jsonl");
+    const HERMES_TELEGRAM: &[u8] =
+        include_bytes!("../../fixtures/session/hermes-telegram-20261107_140000.jsonl");
+    const HERMES_CRON: &[u8] =
+        include_bytes!("../../fixtures/session/hermes-cron-20261108_030000.jsonl");
+    const HERMES_SUBAGENT: &[u8] =
+        include_bytes!("../../fixtures/session/hermes-subagent-20261106_091200.jsonl");
     const NONE: &[u8] = include_bytes!("../../fixtures/session/not-a-session.jsonl");
 
     fn of(bytes: &[u8]) -> Option<Dialect> {
@@ -57,6 +69,10 @@ mod tests {
         assert_eq!(of(SUBAGENT), Some(Dialect::ClaudeCode));
         assert_eq!(of(CODEX), Some(Dialect::Codex));
         assert_eq!(of(CURSOR), Some(Dialect::Cursor));
+        assert_eq!(of(HERMES_CLI), Some(Dialect::Hermes));
+        assert_eq!(of(HERMES_TELEGRAM), Some(Dialect::Hermes));
+        assert_eq!(of(HERMES_CRON), Some(Dialect::Hermes));
+        assert_eq!(of(HERMES_SUBAGENT), Some(Dialect::Hermes));
     }
 
     #[test]

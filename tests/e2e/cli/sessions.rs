@@ -583,3 +583,211 @@ fn a_packed_rollout_that_replaces_a_plain_one_stays_the_same_entry() {
         read.stdout
     );
 }
+
+const HERMES_CLI: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/hermes-cli-20261106_091000.jsonl");
+const HERMES_TELEGRAM: &[u8] = include_bytes!(
+    "../../../libs/entries/rust/fixtures/session/hermes-telegram-20261107_140000.jsonl"
+);
+const HERMES_CRON: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/hermes-cron-20261108_030000.jsonl");
+const HERMES_SUBAGENT: &[u8] = include_bytes!(
+    "../../../libs/entries/rust/fixtures/session/hermes-subagent-20261106_091200.jsonl"
+);
+
+fn hermes_export_dir(scratch: &Scratch) -> PathBuf {
+    let dir = scratch.dir.join("hermes-export");
+    fs::create_dir_all(dir.join("subagents")).expect("export dir");
+    for (rel, bytes) in [
+        ("hermes-cli-20261106_091000.jsonl", HERMES_CLI),
+        ("hermes-telegram-20261107_140000.jsonl", HERMES_TELEGRAM),
+        ("hermes-cron-20261108_030000.jsonl", HERMES_CRON),
+        (
+            "subagents/hermes-subagent-20261106_091200.jsonl",
+            HERMES_SUBAGENT,
+        ),
+    ] {
+        fs::write(dir.join(rel), bytes).expect("hermes fixture");
+    }
+    dir
+}
+
+#[test]
+fn hermes_opt_in_capture_supports_idempotence_growth_interrupted_provenance_recall_read_and_digest()
+{
+    let scratch = Scratch::new("hermes_e2e");
+    let export = hermes_export_dir(&scratch);
+    let export_path = export.to_str().expect("UTF-8");
+
+    // Default refresh does not auto-discover Hermes exports (opt-in only).
+    let before = scratch.run(&["refresh"]);
+    assert_eq!(before.code, 0, "{}", before.stderr);
+    assert_eq!(first(&before), counts(0, 0, 0, 0, 0));
+
+    // Explicit opt-in with --follow keeps all 4 sessions (CLI, Telegram, cron, subagent).
+    let keep = scratch.run(&["remember", export_path, "--kind", "session", "--follow"]);
+    assert_eq!(
+        (keep.code, first(&keep)),
+        (0, counts(4, 0, 0, 0, 0).as_str()),
+        "{}",
+        keep.stderr
+    );
+
+    // Import twice / refresh is idempotent.
+    let again = scratch.run(&["refresh"]);
+    assert_eq!(
+        (again.code, first(&again)),
+        (0, counts(0, 0, 0, 4, 0).as_str()),
+        "{}",
+        again.stderr
+    );
+    assert_eq!(
+        again.stdout.lines().nth(1),
+        Some("records 0, raw bytes 0, stored bytes 0")
+    );
+
+    // Incremental growth appends only the new line.
+    let tg_file = export.join("hermes-telegram-20261107_140000.jsonl");
+    let mut handle = fs::OpenOptions::new()
+        .append(true)
+        .open(&tg_file)
+        .expect("open tg");
+    handle
+        .write_all(
+            concat!(
+                r#"{"content":"Added copper misting nozzles to bay three.","message_id":12,"#,
+                r#""message_uid":"u-tg-3","platform_message_id":"tg_msg_1003","record":"message","#,
+                r#""role":"user","schema":"hermes-session/v1","session_id":"telegram-20261107_140000","#,
+                r#""timestamp":"2026-11-07T14:05:00Z"}"#,
+                "\n"
+            )
+            .as_bytes(),
+        )
+        .expect("append tg");
+    let grown = scratch.run(&["refresh"]);
+    assert_eq!(
+        (grown.code, first(&grown)),
+        (0, counts(0, 1, 0, 3, 0).as_str()),
+        "{}",
+        grown.stderr
+    );
+
+    // Recall by platform provenance (--in telegram, --in cron, --in cli) and read back.
+    let tg_recall = scratch.run(&["recall", "--in", "telegram", "--", "copper", "misting"]);
+    assert_eq!(tg_recall.code, 0, "{}", tg_recall.stderr);
+    assert!(
+        tg_recall
+            .stdout
+            .contains("Added copper misting nozzles to bay three."),
+        "{}",
+        tg_recall.stdout
+    );
+
+    let cron_recall = scratch.run(&["recall", "--in", "cron", "--", "frost", "citrus"]);
+    assert_eq!(cron_recall.code, 0, "{}", cron_recall.stderr);
+    let cron_ref = cron_recall
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("=== "))
+        .and_then(|header| header.split('\t').next())
+        .and_then(|r| r.split('#').next())
+        .expect("cron hit ref");
+    let cron_read = scratch.run(&["read", &format!("{cron_ref}#r1-6")]);
+    assert_eq!(cron_read.code, 0, "{}", cron_read.stderr);
+    assert!(
+        cron_read.stdout.contains("assistant: [interrupted]"),
+        "empty interrupted/unknown assistant turn renders cleanly: {}",
+        cron_read.stdout
+    );
+
+    // Subagent is searchable via recall, while hidden from digest when digest.session.subagents=false.
+    let sub_recall = scratch.run(&["recall", "--", "soil", "moisture", "calibration"]);
+    assert_eq!(sub_recall.code, 0, "{}", sub_recall.stderr);
+    assert!(
+        sub_recall.stdout.contains("calibration drift is +0.3"),
+        "{}",
+        sub_recall.stdout
+    );
+
+    // First-prompt digest contract + explicit second-topic on-demand recall.
+    let digest_env = [
+        ("BILBO_DIGEST_SESSION_MOST", "6"),
+        ("BILBO_DIGEST_SESSION_FLOOR", "0"),
+        ("BILBO_DIGEST_SESSION_OLD_AFTER", "36500d"),
+        ("BILBO_DIGEST_SESSION_SUBAGENTS", "false"),
+        ("BILBO_DIGEST_SESSION_PARTS", "false"),
+        ("BILBO_DIGEST_MARKDOWN_MOST", "0"),
+        ("BILBO_DIGEST_NOTE_MOST", "0"),
+    ];
+    let first_prompt = scratch.run_within(
+        &["digest"],
+        &digest_env,
+        None,
+        std::time::Duration::from_secs(30),
+        Some(br#"{"session_id":"00000000-0000-4000-8000-000000000901","prompt":"orchard irrigation manifold valve"}"#),
+    );
+    assert_eq!(first_prompt.code, 0, "{}", first_prompt.stderr);
+    assert!(
+        first_prompt.stdout.contains("sessions:"),
+        "first prompt lists matching Hermes CLI session: {}",
+        first_prompt.stdout
+    );
+    assert!(
+        first_prompt.stdout.contains("/home/me/src/garden"),
+        "{}",
+        first_prompt.stdout
+    );
+
+    // Second prompt on the same session_id pivots to a new topic: digest stays quiet (first-prompt contract).
+    let second_prompt = scratch.run_within(
+        &["digest"],
+        &digest_env,
+        None,
+        std::time::Duration::from_secs(30),
+        Some(br#"{"session_id":"00000000-0000-4000-8000-000000000901","prompt":"postgres vacuum lock contention"}"#),
+    );
+    assert_eq!(second_prompt.code, 0, "{}", second_prompt.stderr);
+    assert_eq!(
+        second_prompt.stdout, "",
+        "later prompt must not emit digest output"
+    );
+
+    // Explicit on-demand recall finds the later topic in the Hermes session and read retrieves it.
+    let topic2 = scratch.run(&["recall", "--", "postgres", "vacuum", "lock", "contention"]);
+    assert_eq!(topic2.code, 0, "{}", topic2.stderr);
+    assert!(
+        topic2.stdout.contains("ShareUpdateExclusiveLock"),
+        "{}",
+        topic2.stdout
+    );
+    let topic2_ref = topic2
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("=== "))
+        .and_then(|header| header.split('\t').next())
+        .expect("second topic hit ref");
+    let topic2_read = scratch.run(&["read", topic2_ref]);
+    assert_eq!(topic2_read.code, 0, "{}", topic2_read.stderr);
+    assert!(
+        topic2_read
+            .stdout
+            .contains("staggering the migration window"),
+        "{}",
+        topic2_read.stdout
+    );
+
+    // Subagent prompt in a fresh digest run does not surface the subagent when subagents=false.
+    let sub_digest = scratch.run_within(
+        &["digest"],
+        &digest_env,
+        None,
+        std::time::Duration::from_secs(30),
+        Some(br#"{"session_id":"00000000-0000-4000-8000-000000000902","prompt":"soil moisture probe calibration drift"}"#),
+    );
+    assert_eq!(sub_digest.code, 0, "{}", sub_digest.stderr);
+    assert!(
+        !sub_digest.stdout.contains("soil moisture probe"),
+        "subagent linked via id_label stays hidden when digest.session.subagents=false: {}",
+        sub_digest.stdout
+    );
+}

@@ -1,6 +1,7 @@
 mod claude;
 mod codex;
 mod dialect;
+mod hermes;
 mod json;
 mod packed;
 mod render;
@@ -154,6 +155,7 @@ impl Reader for Session {
                 claude::read::passages(records, self.wide_fields)
             }
             Some(Dialect::Codex) => codex::read::passages(records, self.wide_fields),
+            Some(Dialect::Hermes) => hermes::read::passages(records, self.wide_fields),
             None => Vec::new(),
         }
     }
@@ -168,6 +170,7 @@ impl Reader for Session {
                 claude::read::labels(records, self.wide_fields)
             }
             Some(Dialect::Codex) => codex::read::labels(records, self.wide_fields),
+            Some(Dialect::Hermes) => hermes::read::labels(records, self.wide_fields),
             None => Vec::new(),
         }
     }
@@ -220,7 +223,7 @@ impl Kind for Session {
         let lines = || bytes[..complete].split_inclusive(|&byte| byte == b'\n');
         if complete > 0 && dialect::sniff(lines(), self.wide_fields).is_none() {
             return Err(Refusal(
-                "no line is a Claude Code, Codex or Cursor record".to_owned(),
+                "no line is a Claude Code, Codex, Cursor or Hermes record".to_owned(),
             ));
         }
         Ok(lines()
@@ -243,11 +246,15 @@ impl Kind for Session {
         }
     }
 
-    fn propose(&self, label: &Path, _bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
-        Proposal {
-            id: None,
-            id_label: claude::session_of(label).and_then(|session| kept(&session)),
-        }
+    fn propose(&self, label: &Path, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+        let id_label = claude::session_of(label)
+            .and_then(|session| kept(&session))
+            .or_else(|| {
+                hermes::parent_candidates(label, bytes, self.wide_fields)
+                    .into_iter()
+                    .find_map(|candidate| kept(&candidate))
+            });
+        Proposal { id: None, id_label }
     }
 }
 
@@ -261,12 +268,15 @@ struct Walk {
 
 impl Walk {
     /// Ends in a UUID and `.jsonl`: `<uuid>.jsonl`, `rollout-<time>-<uuid>.jsonl`,
-    /// `<time>--<uuid>.jsonl`, each also packed. Codex publishes a rollout's other form before it removes the first,
+    /// `<time>--<uuid>.jsonl`, or a Hermes export `hermes-<id>.jsonl`, each also packed.
+    /// Codex publishes a rollout's other form before it removes the first,
     /// so one of the two is there at every instant, and a run that looks at them in turn can still miss both once.
     fn file(&mut self, path: &Path) {
         let label = packed::plain(path).unwrap_or_else(|| path.to_path_buf());
-        let subagent = claude::session_of(&label).is_some();
-        if !(subagent || is_session_name(&label)) || !self.seen.insert(label.clone()) {
+        let subagent = claude::session_of(&label).is_some() || hermes::is_subagent_path(&label);
+        if !(subagent || is_session_name(&label) || hermes::is_session_file(&label))
+            || !self.seen.insert(label.clone())
+        {
             return;
         }
         let claim = Claim::file(label.clone()).or(packed::beside(&label));
@@ -282,7 +292,9 @@ impl Walk {
         if error.kind() == std::io::ErrorKind::NotFound {
             let label = packed::plain(path).unwrap_or_else(|| path.to_path_buf());
             let other = packed::sibling(path);
-            if (claude::session_of(&label).is_some() || is_session_name(&label))
+            if (claude::session_of(&label).is_some()
+                || is_session_name(&label)
+                || hermes::is_session_file(&label))
                 && matches!(files.node(&other), Ok(Node::File))
             {
                 return self.file(&other);
@@ -592,7 +604,7 @@ mod tests {
         assert_eq!(
             Session::default().split(NONE),
             Err(Refusal(
-                "no line is a Claude Code, Codex or Cursor record".to_owned()
+                "no line is a Claude Code, Codex, Cursor or Hermes record".to_owned()
             ))
         );
         let one_bad_line = [b"not json\n", CODEX].concat();
@@ -2222,6 +2234,13 @@ mod tests {
             "rollout-2026-11-07T08-00-00-019a5b3c-2d4e-7f60-8a1b-3c5d7e9f0a2b.jsonl.zst",
             rollout_two_packed,
         );
+        let hermes_cli = include_bytes!("../../fixtures/session/hermes-cli-20261106_091000.jsonl");
+        let hermes_telegram =
+            include_bytes!("../../fixtures/session/hermes-telegram-20261107_140000.jsonl");
+        let hermes_cron =
+            include_bytes!("../../fixtures/session/hermes-cron-20261108_030000.jsonl");
+        let hermes_subagent =
+            include_bytes!("../../fixtures/session/hermes-subagent-20261106_091200.jsonl");
         for (name, bytes) in [
             ("claude", CLAUDE),
             ("long", long),
@@ -2233,8 +2252,129 @@ mod tests {
             ("cursor", CURSOR),
             ("codex unpacked", unpacked_one.as_slice()),
             ("codex two unpacked", unpacked_two.as_slice()),
+            ("hermes cli", hermes_cli.as_slice()),
+            ("hermes telegram", hermes_telegram.as_slice()),
+            ("hermes cron", hermes_cron.as_slice()),
+            ("hermes subagent", hermes_subagent.as_slice()),
         ] {
             crate::fake::prefixes_split_alike(&kind, name, bytes);
         }
+    }
+
+    #[test]
+    fn a_hermes_export_folder_claims_main_sessions_before_subagents_and_links_parent_id_label() {
+        let hermes_cli = include_bytes!("../../fixtures/session/hermes-cli-20261106_091000.jsonl");
+        let hermes_telegram =
+            include_bytes!("../../fixtures/session/hermes-telegram-20261107_140000.jsonl");
+        let hermes_cron =
+            include_bytes!("../../fixtures/session/hermes-cron-20261108_030000.jsonl");
+        let hermes_subagent =
+            include_bytes!("../../fixtures/session/hermes-subagent-20261106_091200.jsonl");
+        let root = "/h/hermes-exports";
+        let files = Memory::new()
+            .file(
+                format!("{root}/hermes-cli-20261106_091000.jsonl"),
+                hermes_cli,
+            )
+            .file(
+                format!("{root}/hermes-telegram-20261107_140000.jsonl"),
+                hermes_telegram,
+            )
+            .file(
+                format!("{root}/hermes-cron-20261108_030000.jsonl"),
+                hermes_cron,
+            )
+            .file(
+                format!("{root}/subagents/hermes-subagent-20261106_091200.jsonl"),
+                hermes_subagent,
+            )
+            .file(format!("{root}/README.md"), "# not a session\n");
+        assert_eq!(
+            claimed(&files, root),
+            [
+                format!("{root}/hermes-cli-20261106_091000.jsonl"),
+                format!("{root}/hermes-cron-20261108_030000.jsonl"),
+                format!("{root}/hermes-telegram-20261107_140000.jsonl"),
+                format!("{root}/subagents/hermes-subagent-20261106_091200.jsonl"),
+            ]
+        );
+        let parent = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("id");
+        let parent_path = PathBuf::from(format!("{root}/hermes-cli-20261106_091000.jsonl"));
+        let kept = |path: &Path| (path == parent_path).then_some(parent);
+        assert_eq!(
+            Session::default().propose(
+                Path::new(&format!(
+                    "{root}/subagents/hermes-subagent-20261106_091200.jsonl"
+                )),
+                hermes_subagent,
+                &kept
+            ),
+            Proposal {
+                id: None,
+                id_label: Some(parent),
+            }
+        );
+        assert_eq!(
+            Session::default().propose(&parent_path, hermes_cli, &kept),
+            Proposal::default()
+        );
+    }
+
+    #[test]
+    fn hermes_fixtures_render_passages_prefaces_and_provenance_labels() {
+        fn split(bytes: &[u8]) -> Vec<&[u8]> {
+            bytes.split_inclusive(|&byte| byte == b'\n').collect()
+        }
+        let reader = Session::default();
+        let cli = include_bytes!("../../fixtures/session/hermes-cli-20261106_091000.jsonl");
+        let telegram =
+            include_bytes!("../../fixtures/session/hermes-telegram-20261107_140000.jsonl");
+        let cron = include_bytes!("../../fixtures/session/hermes-cron-20261108_030000.jsonl");
+
+        let cli_records = split(cli);
+        assert_eq!(
+            reader.preface(&cli_records).as_deref(),
+            Some("Session started 2026-11-06 09:10 UTC:")
+        );
+        assert_eq!(
+            reader.entry_labels(&cli_records),
+            [
+                "/home/me/src/garden",
+                "hermes:cli",
+                "hermes:session:cli-20261106_091000",
+            ]
+        );
+        let cli_passages = reader.passages(&cli_records);
+        assert!(
+            cli_passages
+                .iter()
+                .any(|p| p.text.starts_with("compact summary: Earlier turns checked"))
+        );
+        assert!(
+            cli_passages
+                .iter()
+                .any(|p| p.text.contains("postgres vacuum lock contention"))
+        );
+
+        let tg_records = split(telegram);
+        assert_eq!(
+            reader.entry_labels(&tg_records),
+            ["hermes:telegram", "hermes:session:telegram-20261107_140000",]
+        );
+
+        let cron_records = split(cron);
+        let cron_texts: Vec<String> = reader
+            .passages(&cron_records)
+            .into_iter()
+            .map(|p| p.text)
+            .collect();
+        assert_eq!(
+            cron_texts,
+            [
+                "user: Run nightly frost alert cron check for the citrus beds.",
+                "assistant: Checking frost sensors before stream interruption.",
+                "assistant: [interrupted]",
+            ]
+        );
     }
 }

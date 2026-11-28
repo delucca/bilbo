@@ -1,0 +1,6 @@
+{"lineage_kind":"root","platform":"cron","record":"session","schema":"hermes-session/v1","session_id":"cron-20261108_030000","source":"cron","timestamp":"2026-11-08T03:00:00Z"}
+{"record":"future_metric","schema":"hermes-session/v1","session_id":"cron-20261108_030000","timestamp":"2026-11-08T03:00:01Z"}
+{"content":"Run nightly frost alert cron check for the citrus beds.","message_id":20,"message_uid":"u-cron-1","record":"message","role":"user","schema":"hermes-session/v1","session_id":"cron-20261108_030000","timestamp":"2026-11-08T03:00:02Z"}
+{"content":"Checking frost sensors before stream interruption.","display_kind":"failed_turn","finish_reason":"interrupted","message_id":21,"message_uid":"u-cron-2","record":"message","role":"assistant","schema":"hermes-session/v1","session_id":"cron-20261108_030000","timestamp":"2026-11-08T03:00:10Z"}
+{"finish_reason":"unknown","message_id":22,"message_uid":"u-cron-3","record":"message","role":"assistant","schema":"hermes-session/v1","session_id":"cron-20261108_030000","timestamp":"2026-11-08T03:00:11Z"}
+{"content":"unknown future event payload","message_id":23,"message_uid":"u-cron-4","record":"message","role":"future_role","schema":"hermes-session/v1","session_id":"cron-20261108_030000","timestamp":"2026-11-08T03:00:12Z"}
