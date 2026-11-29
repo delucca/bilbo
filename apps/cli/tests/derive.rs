@@ -1717,7 +1717,10 @@ fn an_incomplete_provider_is_a_config_error_and_nothing_is_sent() {
             KEY,
         ),
         (
-            good.replace("llm.anthropic.model = \"claude-test-1\"\n", ""),
+            good.replace(
+                "llm.anthropic.model = \"claude-test-1\"\n",
+                "llm.anthropic.model = \"\"\n",
+            ),
             "bilbo: llm.anthropic.model is not set".to_owned(),
             KEY,
         ),
@@ -1984,6 +1987,109 @@ fn a_config_that_sets_no_endpoint_points_both_apis_at_a_closed_port() {
         line(&run).as_deref(),
         Some("provider: openai, via api, model m, at http://127.0.0.1:9/")
     );
+}
+
+#[test]
+fn with_no_model_named_a_dry_run_says_each_providers_default_and_a_run_sends_it() {
+    let _alone = alone();
+    for (provider, model, path, variable) in [
+        (
+            "anthropic",
+            "claude-sonnet-5-5",
+            "/v1/messages",
+            "ANTHROPIC_API_KEY",
+        ),
+        ("openai", "gpt-6.1-sol", "/v1/responses", "OPENAI_API_KEY"),
+    ] {
+        let sandbox = Sandbox::filled(&format!("derive-default-model-{provider}"), false);
+        let first = sandbox.session(FIRST);
+        let reply = match provider {
+            "anthropic" => answer(NOTE_TEXT),
+            _ => Reply::answer(200, &response(NOTE_TEXT)),
+        };
+        let stand_in = Provider::start(vec![reply]);
+        let endpoint = format!("{}{path}", stand_in.url());
+        sandbox.configure(&format!(
+            "derive.enabled = true\nllm.provider = \"{provider}\"\nderive.in = [\"{first}\"]\nderive.quiet = \"0s\"\nllm.{provider}.api.endpoint = \"{endpoint}\"\n"
+        ));
+        let dry = sandbox.run(&["derive", "--dry-run"]);
+        assert_eq!(dry.code, 0, "{provider}: {:?}", dry.stderr);
+        let line = dry
+            .stdout
+            .lines()
+            .find(|line| line.starts_with("provider: "))
+            .expect("a provider line");
+        assert_eq!(
+            line,
+            format!("provider: {provider}, via api, model {model}, at {endpoint}")
+        );
+        let run = sandbox.run_with(&["derive"], &[(variable, KEY)]);
+        assert_eq!(run.code, 0, "{provider}: {:?}", run.stderr);
+        let sent = requests(&stand_in);
+        assert_eq!(sent.len(), 1, "{provider}");
+        assert_eq!(field(&sent[0], "model"), json!(model), "{provider}");
+    }
+}
+
+#[test]
+fn a_model_nobody_named_is_its_default_to_redo_and_to_the_tags_line() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-default-redo", false);
+    let first = sandbox.session(FIRST);
+    let stand_in = Provider::start(vec![Reply::answer(200, &response(NOTE_TEXT))]);
+    let openai = |model: &str| {
+        format!(
+            "derive.enabled = true\nllm.provider = \"openai\"\nderive.in = [\"{first}\"]\nderive.quiet = \"0s\"\nllm.openai.api.endpoint = \"{}/v1/responses\"\n{model}",
+            stand_in.url()
+        )
+    };
+    sandbox.configure(&openai("llm.openai.model = \"gpt-6.1-sol\"\n"));
+    let run = sandbox.run_with(&["derive"], &[("OPENAI_API_KEY", KEY)]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(requests(&stand_in).len(), 1);
+    let state = |sandbox: &Sandbox| {
+        let dry = sandbox.run(&["derive", "--dry-run", "--redo", &first.to_string()]);
+        assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+        dry.stdout
+            .lines()
+            .find(|line| line.starts_with("entry\t"))
+            .expect("an entry line")
+            .split('\t')
+            .nth(2)
+            .expect("a state")
+            .to_owned()
+    };
+    sandbox.configure(&openai(""));
+    assert_eq!(state(&sandbox), "covered");
+    sandbox.configure(&openai("llm.openai.model = \"gpt-test-1\"\n"));
+    assert_eq!(state(&sandbox), "due");
+
+    let sandbox = Sandbox::filled("derive-default-tags-line", false);
+    let first = sandbox.session(FIRST);
+    let stand_in = Provider::start(Vec::new());
+    let tags = |model: &str| {
+        with_tags(
+            &stand_in.url(),
+            first,
+            "derive.tags.enabled = true\nderive.tags.pick = [\"garden\"]\nderive.tags.model = \"claude-sonnet-5-5\"\n",
+        )
+        .replace("llm.anthropic.model = \"claude-test-1\"\n", model)
+    };
+    let tags_line = |sandbox: &Sandbox| {
+        let dry = sandbox.run(&["derive", "--dry-run"]);
+        assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+        dry.stdout
+            .lines()
+            .find(|line| line.starts_with("tags: "))
+            .expect("a tags line")
+            .to_owned()
+    };
+    sandbox.configure(&tags(""));
+    let line = tags_line(&sandbox);
+    assert!(!line.contains("; model"), "{line}");
+    sandbox.configure(&tags("llm.anthropic.model = \"claude-test-1\"\n"));
+    let line = tags_line(&sandbox);
+    assert!(line.ends_with("; model claude-sonnet-5-5"), "{line}");
 }
 
 #[test]

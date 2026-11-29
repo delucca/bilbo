@@ -14,6 +14,7 @@ use bilbo_setup::program::{self, Bounds, End};
 use bilbo_setup::talk::{Calls, Fault, Talk};
 use serde_json::json;
 
+mod obsidian;
 mod timers;
 mod tools;
 

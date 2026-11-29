@@ -1,0 +1,90 @@
+[33m▲[39m  '5' is not 1, 2 or 3
+
+[33m▲[39m  that answer is not text
+
+[33m▲[39m  '~/notes' needs HOME, which is not set
+
+[33m▲[39m  'notes' is not an absolute path
+
+[33m▲[39m  '/home/me/../x' has a . or .. component
+
+[33m▲[39m  /home/me/a\nb holds a control character, U+000A
+
+[33m▲[39m  /home/me/nots is not a folder
+
+[33m▲[39m  cannot read /home/me/locked: Permission denied
+
+[33m▲[39m  /home/me/.local/share/bilbo/notes is not a folder
+
+[33m▲[39m  /home/me/.local/share/bilbo/store/x is inside the store root /home/me/.local/share/bilbo/store, which holds only segments
+
+[33m▲[39m  /home/me/.codex/sessions is followed as markdown, and a folder of sessions is followed as session
+
+[33m▲[39m  /home/me/.codex/sessions is followed with no kind, and a folder of sessions is followed as session
+
+[33m▲[39m  /home/me/x is followed as session, and a folder of notes is followed as markdown
+
+[33m▲[39m  /home/me/x is followed with no kind, and a folder of notes is followed as markdown
+
+[33m▲[39m  /home/me/notes/x is inside /home/me/notes, the folder agents write in
+
+[33m▲[39m  /home/me holds /home/me/notes, the folder agents write in
+
+[33m▲[39m  /home/me/vault holds /home/me/vault/daily, a folder bilbo only reads
+
+[33m▲[39m  /home/me/vault/daily is inside /home/me/vault, a folder bilbo only reads
+
+[33m▲[39m  '.' has no letter or digit
+
+[33m▲[39m  'tag:Bad Name' is not a tag: parts of a to z and digits joined by single hyphens, at most 64 bytes
+
+[34m●[39m  AGY's sessions are not kept: bilbo has no reader for them yet
+
+[34m●[39m  /home/me/Documents/vault is not followed: macOS keeps bilbo's timer out of /home/me/Documents; move the folder, or follow it by hand once bilbo has access in System Settings
+
+[34m●[39m  /home/me/.local/share/bilbo/notes holds 40 Markdown files: bilbo's next refresh reads them
+
+[34m●[39m  /home/me/.local/share/bilbo/notes holds 1 Markdown file: bilbo's next refresh reads it
+
+[34m●[39m  the model is claude-sonnet-5-5
+   [2mchange it with[22m [36mbilbo config set llm.anthropic.model <model>[39m
+
+[34m●[39m  no model is set: llm.anthropic.model is empty
+   [2mset one with[22m [36mbilbo config set llm.anthropic.model <model>[39m
+
+[34m●[39m  no name was given: nothing is sent while derive.in is empty
+   [2mset it with[22m [36mbilbo config set derive.in '["<a word>"]'[39m
+
+[34m●[39m  no command was saved: the unit setup writes carries no key
+   [2msave one with[22m [36mbilbo config set llm.anthropic.api.key_command '["/bin/sh", "-c", "<the command>"]'[39m
+
+[34m●[39m  BILBO_DERIVE_ENABLED is set and wins over derive.enabled: setup leaves it and does not ask
+
+[34m●[39m  saved the answers in /home/me/.config/bilbo/config.toml
+
+[33m▲[39m  saved the answers in /home/me/.config/bilbo/config.toml; its folder could not be synced: Input/output error
+
+[34m●[39m  no answer changed
+
+[34m●[39m  nothing saved and no step run: the input ended before the last answer
+
+[31m■[39m  the config changed while setup asked; run bilbo setup again
+
+[31m■[39m  cannot save the answers in /home/me/.config/bilbo/config.toml: it is read-only; set them by hand:
+   [2mderive.enabled = true[22m
+   [2mtake out the [[follow]] table of /home/me/.codex/sessions, kind session[22m
+   [2madd these lines to it:[22m
+   [2m[[follow]][22m
+   [2mpath = "/home/me/vault"[22m
+   [2mkind = "markdown"[22m
+
+[31m■[39m  cannot save the answers in /home/me/.config/bilbo/config.toml: it is read-only; set them by hand:
+   [2mfollow = [][22m
+
+[31m■[39m  cannot save the answers in /home/me/.config/bilbo/config.toml: it declares follow as an inline array; set them by hand:
+   [2mtake out of the follow array the item of /home/me/.codex/sessions, kind session[22m
+   [2madd this table to its follow array:[22m
+   [2m{ path = "/home/me/vault", kind = "markdown" }[22m
+
+[31m■[39m  cannot save the answers in /home/me/.config/bilbo/config.toml: derive.enabled: line 1 sets it with a dotted key; set them by hand:
+   [2mderive.enabled = true[22m

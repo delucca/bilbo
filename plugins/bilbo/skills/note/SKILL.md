@@ -2,7 +2,7 @@
 name: note
 description: Keeps what a later session should know as a bilbo note, which is a Markdown file in the notes folder bilbo follows, such as a decision, gotcha, plan or finding. Use for "note this", "save this as a decision/gotcha/plan", "keep this for later sessions", or when this session settled something durable. NOT for a passing "note that..." in conversation, or for searching notes (recall).
 license: Apache-2.0
-allowed-tools: Bash(bilbo config follow), Bash(bilbo remember *), Bash(bilbo recall *), Bash(bilbo read *), Bash(test -e *), Bash(test -f *), Bash(test -L *), Bash(realpath *), Bash(ls *), Bash(mv -n *), Read, Write, Edit
+allowed-tools: Bash(bilbo config setup.notes), Bash(bilbo config follow), Bash(bilbo remember *), Bash(bilbo recall *), Bash(bilbo read *), Bash(test -e *), Bash(test -f *), Bash(test -L *), Bash(realpath *), Bash(ls *), Bash(mv -n *), Read, Write, Edit
 ---
 
 # note
@@ -18,16 +18,31 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
 1. **Find the notes folder.**
 
    ```bash
+   bilbo config setup.notes
+   ```
+
+   It prints the value of the key `setup.notes`, or an empty line when that key is empty. Then:
+
+   ```bash
    bilbo config follow
    ```
 
-   It prints the follows as one line of TOML, for example `[{ path = "/home/me/notes", kind = "markdown" }, { path = "/home/me/.claude/projects", kind = "session" }]`. The notes folder is the one `path` whose `kind` is `markdown` and which is a folder. With several, ask which. With none, the machine was not set up: `bilbo setup` makes a notes folder and follows it. Without it, set one up with the user's folder:
+   It prints the follows as one line of TOML, for example `[{ path = "/home/me/.claude/projects", kind = "session" }, { path = "/home/me/notes", kind = "markdown" }]`. Resolve the first command's path, and each `path` whose `kind` is `markdown`, with `realpath '<a path>'`; a path that does not resolve, or that is a file, matches nothing and still counts as followed. Go by the first of these that holds:
+
+   - The first command printed an empty line: there is no notes folder. Stop, and say that `bilbo setup --ask`, or `bilbo config set setup.notes '<folder>'`, names one.
+   - A followed Markdown folder resolves to the path the first command's path resolves to: that folder is the notes folder, however many Markdown folders are followed.
+   - No followed Markdown folder does, and the follows hold exactly one `path` whose `kind` is `markdown`, counted also when it does not resolve: that folder is the notes folder. When it does not resolve, or is a file, stop and say that the notes folder `<its path>` is not there.
+   - No Markdown folder is followed: the machine was not set up. `bilbo setup` makes a notes folder and follows it. Without it, set one up with the user's folder:
 
    ```bash
    bilbo remember '<their folder>' --kind markdown --follow
    ```
 
    On an empty folder this exits 1 with `nothing to keep: markdown claims no file under <folder>` and still saves the follow. Whatever it printed, run `bilbo config follow` again and go on only when it lists that folder with `kind = "markdown"`. A folder followed as another kind, or a config bilbo could not write, fails here: report what both commands printed, and stop.
+
+   - Anything else: stop, and say that you cannot tell where notes go and that `bilbo setup --ask`, or `bilbo config set setup.notes '<folder>'`, names the folder. Never pick one.
+
+   Every other followed Markdown folder is the person's own: this skill writes, updates, renames and deletes no file of one, and moves none into it. One that lies inside the notes folder is the person's own whole: keep the resolved path of each such folder. One that holds the notes folder is the person's own only outside the notes folder, and one that stands apart is outside it altogether: keep no path for either. Outside the notes folder no file is a note of this folder, and a followed folder around the notes folder changes nothing inside it. Asked to change a file under a path you kept, say that the file is in a folder of the person's own, which this skill only reads, and stop.
 
    Then resolve the notes folder's path once:
 
@@ -64,7 +79,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
      label: file:<absolute path> (capture)
      ```
 
-     The hit is a note of this folder when `<absolute path>` is `<folder>`, a slash and the rest: the same folders, name by name, and not only the same first characters. A hit whose file stands elsewhere is no note of this folder: pass it over and go on to the next hit. When the `read` fails, or prints no `label: file:` line, you do not know where that hit's file stands: stop, report what it printed, and write no new note.
+     The hit is a note of this folder when `<absolute path>` is `<folder>`, a slash and the rest: the same folders, name by name, and not only the same first characters. A hit whose file stands elsewhere is no note of this folder: pass it over and go on to the next hit. A hit whose file stands under one of the paths kept in step 1, a folder of the person's own inside <folder>, is no note of this folder either: pass it over the same way. When the `read` fails, or prints no `label: file:` line, you do not know where that hit's file stands: stop, report what it printed, and write no new note.
    - After the last hit's lines one more line can stand, which starts `more: `. It is no hit and no command to run: it says the list goes on. Take the next page only when this page shows a hit on the subject and none of its hits on the subject is a note of this folder. Then run your own command again with `--page 2` before the `--`, then `--page 3`, and so on:
 
      ```bash
@@ -228,6 +243,8 @@ A file you found on disk, in the folder's list (step 3) or at a name you wanted 
 ## Before it touches a file
 
 Before it edits, renames or removes a note's file it shows all of these, in this order, and stops at the first that fails:
+
+First resolve the file's path, and for a move its new path too: when either stands under one of the paths kept in step 1, touch nothing, say that the file is in a folder of the person's own, which this skill only reads, and stop.
 
 1. **The entry.** `bilbo read` gave an entry of the kind `markdown` whose label is `file:<path>`. The printed path holds no backslash: `bilbo read` prints a control character inside a name (a line end, a tab) as an escape that starts with a backslash, and a real backslash as itself, so a path with a backslash in it can be the name of two different files. Stop there, before any change, and say so.
 2. **The path is a file.** `<path>` itself is a regular file and no link (`test -f '<path>'`, and `test -L '<path>'` fails), and lies inside the notes folder.

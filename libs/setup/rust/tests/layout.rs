@@ -9,6 +9,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
             "src/agy.rs",
             "src/claude.rs",
             "src/codex.rs",
+            "src/obsidian.rs",
             "src/talk.rs",
             "tests/integration/",
         ],
@@ -36,6 +37,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
             "src/codex.rs",
             "src/disk.rs",
             "src/keys.rs",
+            "src/obsidian.rs",
             "tests/",
         ],
     ),
@@ -43,13 +45,16 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ("codex", &["src/codex.rs", "tests/"]),
     ("agy", &["src/agy.rs", "tests/"]),
     ("launchd", &["src/launchd.rs", "tests/"]),
+    ("obsidian", &["src/obsidian.rs", "tests/"]),
     ("systemd", &["src/systemd.rs", "tests/"]),
     ("disk", &["src/disk.rs", "src/launchd.rs", "src/systemd.rs"]),
 ];
 const CORE: &[&str] = &[
-    "keys", "plugin", "program", "report", "steps", "talk", "timer",
+    "keys", "plugin", "program", "report", "steps", "suggest", "talk", "timer",
 ];
-const ADAPTERS: &[&str] = &["agy", "claude", "codex", "disk", "launchd", "systemd"];
+const ADAPTERS: &[&str] = &[
+    "agy", "claude", "codex", "disk", "launchd", "obsidian", "systemd",
+];
 const ROOTS: &[&str] = &["crate", "bilbo_setup"];
 const SUITES: &[&str] = &[
     "tests/acceptance/main.rs",

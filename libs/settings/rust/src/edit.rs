@@ -104,6 +104,100 @@ pub fn inline(before: &[u8], line: usize) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Declared {
+    No,
+    Tables(usize),
+    Otherwise,
+}
+
+pub fn declares(before: &[u8], name: &str) -> Declared {
+    let Ok(text) = std::str::from_utf8(before) else {
+        return Declared::Otherwise;
+    };
+    let tables = array_tables(&scan(text), name).len();
+    if tables > 0 {
+        return Declared::Tables(tables);
+    }
+    match document(before) {
+        Some(Held::Table(map)) if !map.contains_key(name) => Declared::No,
+        _ => Declared::Otherwise,
+    }
+}
+
+pub fn removed(before: &[u8], name: &str, tables: &[usize]) -> Result<Vec<u8>, Failed> {
+    if tables.is_empty() {
+        return Ok(before.to_vec());
+    }
+    let text = std::str::from_utf8(before).map_err(|_| Failed::Changed)?;
+    let lines = scan(text);
+    let headers = array_tables(&lines, name);
+    let mut numbers = tables.to_vec();
+    numbers.sort_unstable();
+    numbers.dedup();
+    let mut spans = Vec::new();
+    for &number in &numbers {
+        let header = *headers.get(number).ok_or(Failed::Changed)?;
+        let start = if header == 0 {
+            bom(text)
+        } else {
+            lines[header].start
+        };
+        let mut stop = section_end(&lines, header);
+        while stop > header + 1 && is_comment(text, &lines[stop - 1]) && stop < lines.len() {
+            stop -= 1;
+        }
+        let end = lines.get(stop).map_or(text.len(), |line| line.start);
+        spans.push((start, end));
+    }
+    spans.sort_unstable();
+    let mut after = text.to_owned();
+    for (start, end) in spans.into_iter().rev() {
+        after.replace_range(start..end, "");
+    }
+    let after = after.into_bytes();
+    let Some(Held::Table(mut expected)) = document(before) else {
+        return Err(Failed::Changed);
+    };
+    if let Some(Held::List(items)) = expected.remove(name) {
+        let kept: Vec<Held> = items
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| !numbers.contains(index))
+            .map(|(_, item)| item)
+            .collect();
+        if !kept.is_empty() {
+            expected.insert(name.to_owned(), Held::List(kept));
+        }
+    }
+    if document(&after).is_some_and(|found| found == Held::Table(expected)) {
+        Ok(after)
+    } else {
+        Err(Failed::Changed)
+    }
+}
+
+fn array_tables(lines: &[Line], name: &str) -> Vec<usize> {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| {
+            line.header
+                .as_ref()
+                .is_some_and(|header| header.array && header.path == [name])
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn is_comment(text: &str, line: &Line) -> bool {
+    !line.inside
+        && text[line.start..line.end]
+            .trim_start_matches(BOM)
+            .trim_start()
+            .starts_with('#')
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum How {
     Dotted,
     Inline,
@@ -478,6 +572,11 @@ fn scan(text: &str) -> Vec<Line> {
                 if byte == quote && bytes[index..].starts_with(&[quote; 3]) {
                     open = Open::No;
                     index += 3;
+                    for _ in 0..2 {
+                        if bytes.get(index) == Some(&quote) {
+                            index += 1;
+                        }
+                    }
                     continue;
                 }
             } else if let Some(quote) = single {
@@ -621,7 +720,9 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{Failed, How, Misplaced, Value, appended, finish, inline, set};
+    use super::{
+        Declared, Failed, How, Misplaced, Value, appended, declares, finish, inline, removed, set,
+    };
     use crate::file::File;
 
     const PATH: &str = "/c/config.toml";
@@ -1153,6 +1254,167 @@ mod tests {
         }
         for text in ["true", "20000", "0.5", "[\"a\"]", "{ a = \"b\" }"] {
             assert_eq!(Value::literal(text).expect("literal").as_str(), text);
+        }
+    }
+
+    fn taken(before: &str, numbers: &[usize]) -> Result<String, Failed> {
+        removed(before.as_bytes(), "follow", numbers)
+            .map(|after| String::from_utf8(after).expect("utf8"))
+    }
+
+    #[test]
+    fn declares_says_none_tables_or_otherwise() {
+        let says = |text: &str| declares(text.as_bytes(), "follow");
+        assert_eq!(says(""), Declared::No);
+        assert_eq!(says("[store]\nseal_at = \"8 MiB\"\n"), Declared::No);
+        assert_eq!(
+            says("[[follow]]\npath = \"a\"\n\n[store]\nx = 1\n\n[[follow]]\npath = \"b\"\n"),
+            Declared::Tables(2)
+        );
+        assert_eq!(says("follow = [{ path = \"a\" }]\n"), Declared::Otherwise);
+        assert_eq!(says("follow = []\n"), Declared::Otherwise);
+        assert_eq!(says("[follow]\npath = \"a\"\n"), Declared::Otherwise);
+        assert_eq!(
+            says("\u{feff}[[follow]]\npath = \"a\"\n"),
+            Declared::Tables(1)
+        );
+        assert_eq!(says("x = \"\"\"\n[[follow]]\n\"\"\"\n"), Declared::No);
+    }
+
+    #[test]
+    fn a_table_is_taken_out_and_every_other_byte_stays() {
+        let before = "# mine\n\n# the first\n[[follow]]\npath = '/home/me/a'\nkind = \"session\"\n\n# the store\n[store]\n# between keys\nseal_at   =  \"8 MiB\"  # why\n# between two keys\ncompression = 3\n\n# the second\n[[follow]]\npath = \"/home/me/b\"  # b\nkind = \"markdown\"\n\n# the third\n[[follow]]\npath = \"~/notes\"\n# which kind\nkind = \"markdown\"\n";
+        assert_eq!(
+            taken(before, &[1]).expect("taken"),
+            "# mine\n\n# the first\n[[follow]]\npath = '/home/me/a'\nkind = \"session\"\n\n# the store\n[store]\n# between keys\nseal_at   =  \"8 MiB\"  # why\n# between two keys\ncompression = 3\n\n# the second\n# the third\n[[follow]]\npath = \"~/notes\"\n# which kind\nkind = \"markdown\"\n"
+        );
+        assert_eq!(
+            taken(before, &[0]).expect("taken"),
+            "# mine\n\n# the first\n# the store\n[store]\n# between keys\nseal_at   =  \"8 MiB\"  # why\n# between two keys\ncompression = 3\n\n# the second\n[[follow]]\npath = \"/home/me/b\"  # b\nkind = \"markdown\"\n\n# the third\n[[follow]]\npath = \"~/notes\"\n# which kind\nkind = \"markdown\"\n"
+        );
+    }
+
+    #[test]
+    fn two_tables_side_by_side_go_and_the_comment_above_the_second_stays() {
+        let before = "[store]\nseal_at = \"8 MiB\"\n\n[[follow]]\npath = \"a\"\n\n# about b\n[[follow]]\npath = \"b\"\n\n# about c\n[[follow]]\npath = \"c\"\n";
+        assert_eq!(
+            taken(before, &[1, 2]).expect("taken"),
+            "[store]\nseal_at = \"8 MiB\"\n\n[[follow]]\npath = \"a\"\n\n# about b\n# about c\n"
+        );
+        assert_eq!(
+            taken(before, &[0, 1]).expect("taken"),
+            "[store]\nseal_at = \"8 MiB\"\n\n# about b\n# about c\n[[follow]]\npath = \"c\"\n"
+        );
+    }
+
+    #[test]
+    fn the_last_table_goes_to_the_end_of_the_file_and_an_only_table_leaves_no_array() {
+        let before = "[store]\nseal_at = \"8 MiB\"\n\n[[follow]]\npath = \"a\"\n\n[[follow]]\npath = \"b\"\n\n";
+        let after = taken(before, &[1]).expect("taken");
+        assert_eq!(
+            after,
+            "[store]\nseal_at = \"8 MiB\"\n\n[[follow]]\npath = \"a\"\n\n"
+        );
+        let after = taken(&after, &[0]).expect("taken");
+        assert_eq!(after, "[store]\nseal_at = \"8 MiB\"\n\n");
+        assert_eq!(declares(after.as_bytes(), "follow"), Declared::No);
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n", &[0]).expect("taken"),
+            ""
+        );
+    }
+
+    #[test]
+    fn a_crlf_file_and_a_byte_order_mark_are_kept() {
+        let before = "\u{feff}[[follow]]\r\npath = \"a\"\r\n\r\n# about b\r\n[[follow]]\r\npath = \"b\"\r\n\r\n[store]\r\nseal_at = 1\r\n";
+        assert_eq!(
+            taken(before, &[0]).expect("taken"),
+            "\u{feff}# about b\r\n[[follow]]\r\npath = \"b\"\r\n\r\n[store]\r\nseal_at = 1\r\n"
+        );
+        assert_eq!(
+            taken(before, &[1]).expect("taken"),
+            "\u{feff}[[follow]]\r\npath = \"a\"\r\n\r\n# about b\r\n[store]\r\nseal_at = 1\r\n"
+        );
+    }
+
+    #[test]
+    fn a_header_inside_a_value_of_several_lines_ends_no_span() {
+        let before = "[[follow]]\npath = \"a\"\nnote = \"\"\"\n[x]\n[[follow]]\n\"\"\"\n\n[[follow]]\npath = \"b\"\n";
+        assert_eq!(declares(before.as_bytes(), "follow"), Declared::Tables(2));
+        assert_eq!(
+            taken(before, &[0]).expect("taken"),
+            "[[follow]]\npath = \"b\"\n"
+        );
+        assert_eq!(
+            taken(before, &[1]).expect("taken"),
+            "[[follow]]\npath = \"a\"\nnote = \"\"\"\n[x]\n[[follow]]\n\"\"\"\n\n"
+        );
+        for text in [r#""""a"""""#, r#""""a""""""#, "'''a''''", "'''a'''''"] {
+            let before =
+                format!("k = [{text}]\n\n[[follow]]\npath = \"a\"\n\n[[follow]]\npath = \"b\"\n");
+            assert_eq!(declares(before.as_bytes(), "follow"), Declared::Tables(2));
+            assert_eq!(
+                taken(&before, &[0]).expect("taken"),
+                format!("k = [{text}]\n\n[[follow]]\npath = \"b\"\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_that_would_not_hold_the_rest_is_refused() {
+        let before = "[[follow]]\npath = \"a\"\n\n[follow.x]\nk = 1\n";
+        assert_eq!(taken(before, &[0]), Err(Failed::Changed));
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n", &[1]),
+            Err(Failed::Changed)
+        );
+    }
+
+    #[test]
+    fn a_string_of_several_lines_ends_at_its_last_three_quotes() {
+        let strings = [r#""""a"""""#, r#""""a""""""#, "'''a''''", "'''a'''''"];
+        for text in strings {
+            for value in [format!("[{text}]"), format!("{{ a = {text} }}")] {
+                let before = format!("[first]\nlist = {value}\n\n[second]\nk = 1\n");
+                assert_eq!(
+                    put(&before, "second.new", "2"),
+                    format!("[first]\nlist = {value}\n\n[second]\nk = 1\nnew = 2\n"),
+                    "{value}"
+                );
+                assert_eq!(
+                    put(&before, "first.new", "2"),
+                    format!("[first]\nlist = {value}\nnew = 2\n\n[second]\nk = 1\n"),
+                    "{value}"
+                );
+                let bare = format!("list = {value}\n\n[second]\nk = 1\n");
+                assert_eq!(
+                    put(&bare, "top", "2"),
+                    format!("list = {value}\ntop = 2\n\n[second]\nk = 1\n"),
+                    "{value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_number_given_twice_counts_once_and_no_number_changes_nothing() {
+        let one = "[[follow]]\npath = \"a\"\n";
+        assert_eq!(taken(one, &[0, 0]), taken(one, &[0]));
+        let three =
+            "[[follow]]\npath = \"a\"\n\n[[follow]]\npath = \"b\"\n\n[[follow]]\npath = \"c\"\n";
+        assert_eq!(taken(three, &[2, 0, 2]), taken(three, &[0, 2]));
+        assert_eq!(
+            taken(three, &[2, 0, 2]).expect("taken"),
+            "[[follow]]\npath = \"b\"\n\n"
+        );
+        for file in [
+            three,
+            "follow = [{ path = \"a\" }, { path = \"b\" }]\n",
+            "follow = [] # none\n",
+            "[store]\nseal_at = 1\n",
+            "[follow]\nk = 1\n",
+        ] {
+            assert_eq!(taken(file, &[]).expect("untouched"), file);
         }
     }
 }

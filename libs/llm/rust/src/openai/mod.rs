@@ -13,9 +13,9 @@ pub const MODEL: Key<String> = Key {
     about: About {
         name: "llm.openai.model",
         variable: Some("BILBO_LLM_OPENAI_MODEL"),
-        default: Default::Toml(r#""""#),
+        default: Default::Toml(r#""gpt-6.1-sol""#),
         allowed: MODEL_ALLOWED,
-        doc: "The model bilbo asks OpenAI for, by either way. bilbo names none.",
+        doc: "The model bilbo asks OpenAI for, by either way.",
     },
     parse: crate::api::model,
     show: |id| quote(id),
@@ -37,6 +37,8 @@ pub const VIA: Key<Way> = Key {
     },
     show: |way| quote(way.word()),
 };
+
+pub const KEY_COMMAND: Key<Vec<String>> = api::KEY_COMMAND;
 
 pub const ABOUT: [&About; 14] = [
     &MODEL.about,
@@ -348,5 +350,17 @@ mod tests {
         assert!(error.starts_with("/c/config.toml:2: "), "{error}");
         assert!(error.contains("llm.openai.api.endpoint"), "{error}");
         assert!(listed("[llm.openai.tool]\narguments = [\"--bad\"]\n").is_ok());
+    }
+
+    #[test]
+    fn openais_model_defaults_to_gpt_6_1_sol_and_the_empty_text_is_none() {
+        let default = resolve("").unwrap();
+        assert_eq!(default.api.model.value, "gpt-6.1-sol");
+        assert_eq!(default.tool.model.value, "gpt-6.1-sol");
+        assert_eq!(default.api.model.origin, Origin::Default);
+        let empty = resolve("llm.openai.model = \"\"\n").unwrap();
+        assert_eq!(empty.api.model.value, "");
+        assert_eq!(empty.tool.model.value, "");
+        assert!(matches!(empty.api.model.origin, Origin::File { .. }));
     }
 }

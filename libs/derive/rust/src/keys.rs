@@ -27,16 +27,33 @@ fn within(value: &Value<'_>, range: RangeInclusive<Duration>) -> Result<Duration
         .ok_or_else(|| value.refuse())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Item {
+    Taken,
+    NoLetter,
+    NoTag,
+}
+
+pub fn item(text: &str) -> Item {
+    if !text.chars().any(char::is_alphanumeric) {
+        Item::NoLetter
+    } else if matches!(Tag::written(text), Some(Err(_))) {
+        Item::NoTag
+    } else {
+        Item::Taken
+    }
+}
+
 fn entries(value: &Value<'_>) -> Result<Vec<String>, Error> {
     let items = value.items().ok_or_else(|| value.refuse())?;
     items
         .iter()
-        .map(|item| {
-            item.text()
-                .filter(|text| text.chars().any(char::is_alphanumeric))
-                .filter(|text| !matches!(Tag::written(text), Some(Err(_))))
+        .map(|entry| {
+            entry
+                .text()
+                .filter(|text| item(text) == Item::Taken)
                 .map(str::to_owned)
-                .ok_or_else(|| item.refuse())
+                .ok_or_else(|| entry.refuse())
         })
         .collect()
 }
@@ -409,7 +426,7 @@ mod tests {
     use bilbo_settings::file::File;
     use bilbo_settings::key::Source;
 
-    use super::{ABOUT, Section, defaults, section};
+    use super::{ABOUT, IN, Item, Section, defaults, item, section};
 
     fn resolve(env: &[(&str, &str)], text: &str) -> Result<Section, String> {
         let var = |name: &str| {
@@ -758,5 +775,29 @@ mod tests {
         assert_eq!(section.gate("anthropic"), Ok(()));
         section.enabled.value = false;
         assert_eq!(section.gate("anthropic"), Err("derive.enabled is false"));
+    }
+
+    #[test]
+    fn one_rule_judges_an_item_for_the_key_and_for_a_prompt() {
+        let file = |text: &str| {
+            let toml = format!("[derive]\nin = [{}]\n", bilbo_settings::key::quote(text));
+            File::parse(Path::new("/c.toml"), toml.as_bytes()).expect("toml")
+        };
+        for (text, judged) in [
+            ("word", Item::Taken),
+            ("7", Item::Taken),
+            (".", Item::NoLetter),
+            ("", Item::NoLetter),
+            ("\u{345}", Item::Taken),
+            ("tag:garden", Item::Taken),
+            ("tag:Bad Name", Item::NoTag),
+        ] {
+            assert_eq!(item(text), judged, "{text:?}");
+            let parsed = IN.resolve(&Source {
+                var: &|_| None,
+                file: &file(text),
+            });
+            assert_eq!(parsed.is_ok(), judged == Item::Taken, "{text:?}");
+        }
     }
 }

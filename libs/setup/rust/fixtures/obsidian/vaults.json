@@ -1,0 +1,7 @@
+{
+  "vaults": {
+    "a9b8": { "path": "/home/me/vault", "ts": 1690000000000, "open": true },
+    "f2c1": { "path": "/home/me/garden", "ts": 1700000000000 }
+  },
+  "frame": { "width": 1000 }
+}

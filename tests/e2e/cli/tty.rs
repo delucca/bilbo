@@ -371,3 +371,38 @@ fn a_bare_remember_whose_standard_input_is_no_terminal_is_the_usage_error() {
         "\x1b[31m■\x1b[39m  missing <file|folder>, - or --edit; bilbo refresh keeps every follow\n   \x1b[2musage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...\x1b[22m\n   \x1b[2m       [--follow]\x1b[22m\n   \x1b[2m       bilbo remember - [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember --edit [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember\x1b[22m\n   \x1b[2msee\x1b[22m \x1b[36mbilbo remember --help\x1b[39m\n"
     );
 }
+
+#[test]
+fn a_setup_whose_standard_input_is_no_terminal_asks_nothing() {
+    let scratch = super::scratch::Scratch::new("tty_setup");
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .arg("setup");
+    let seen = capture(command, &Tty::Stderr);
+    let (code, scheduler, status, terminal) = if cfg!(target_os = "macos") {
+        (
+            1,
+            "launchctl",
+            "failed",
+            "\x1b[31m\u{25a0}\x1b[39m  2 steps failed: refresh-timer, derive-timer; bilbo setup tries them again\n",
+        )
+    } else {
+        (0, "systemctl", "skipped", "")
+    };
+    let rows = format!(
+        "notes\tinstalled\tmade {notes} and followed it in {config}, after the default follows it would replace\nclaude\tskipped\tclaude is not on PATH\ncodex\tskipped\tcodex is not on PATH\ncodex-hooks\tskipped\tthe codex step was skipped\nagy\tskipped\tagy is not on PATH\nrefresh-timer\t{status}\t{scheduler} is not on PATH\nderive-timer\t{status}\t{scheduler} is not on PATH\n",
+        notes = scratch.path("home/.local/share/bilbo/notes"),
+        config = scratch.path("config/config.toml"),
+    );
+    assert_eq!(seen.code, code);
+    assert_eq!(seen.piped, rows);
+    assert_eq!(seen.terminal, terminal);
+}

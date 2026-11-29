@@ -1,0 +1,128 @@
+bilbo: Which tools should get bilbo's plugin?
+bilbo: 1  Claude Code
+bilbo: 2  Codex, where bilbo also trusts the plugin's hooks
+bilbo: 3  AGY
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer takes every tool listed.
+
+bilbo: Which tools should get bilbo's plugin?
+bilbo: 1  Codex, where bilbo also trusts the plugin's hooks
+bilbo: 2  AGY
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer takes every tool listed.
+
+bilbo: Which tools should get bilbo's plugin?
+bilbo: 1  Claude Code
+bilbo: 2  Codex, where bilbo also trusts the plugin's hooks
+bilbo: 3  AGY
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer keeps what is set now: 1, 2 and 3.
+
+bilbo: Whose sessions should bilbo keep?
+bilbo: 1  Claude Code's, in /home/me/.claude/projects: 212 session files
+bilbo: 2  Codex's, in /home/me/.codex/sessions: no session file yet
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer takes every folder listed.
+bilbo: bilbo keeps them in its store, on this machine.
+
+bilbo: Whose sessions should bilbo keep?
+bilbo: 1  Claude Code's, in /home/me/.claude/projects: 1 session file
+bilbo: 2  Codex's, in /home/me/.codex/sessions: 38 session files, 3 not read
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer takes every folder listed.
+bilbo: bilbo keeps them in its store, on this machine.
+
+bilbo: Whose sessions should bilbo keep?
+bilbo: 1  Claude Code's, in /home/me/.claude/projects: cannot be read
+bilbo: 2  Codex's, in /home/me/.codex/sessions: no session file yet, 2 not read
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer takes every folder listed.
+bilbo: bilbo keeps them in its store, on this machine.
+
+bilbo: Whose sessions should bilbo keep?
+bilbo: 1  Claude Code's, in /home/me/.claude/projects: 212 session files
+bilbo: 2  Codex's, in /home/me/.codex/sessions: no session file yet
+bilbo: Type the numbers, then Enter; 0 for none. An empty answer keeps what is set now: 1 and 2.
+bilbo: bilbo keeps them in its store, on this machine.
+
+bilbo: Which folders of Markdown notes should bilbo read?
+bilbo: 1  /home/me/vault, an Obsidian vault
+bilbo: 2  /home/me/notes
+bilbo: Type the numbers, or one folder's path, then Enter. An empty answer adds none.
+bilbo: bilbo reads these folders and writes no file in them; agents write in the notes folder alone.
+
+bilbo: Which folders of Markdown notes should bilbo read?
+bilbo: Type one folder's path, then Enter. An empty answer adds none.
+bilbo: bilbo reads these folders and writes no file in them; agents write in the notes folder alone.
+
+bilbo: Another folder?
+bilbo: Type its number or its path, then Enter. An empty answer goes on.
+
+bilbo: Another folder?
+bilbo: Type its path, then Enter. An empty answer goes on.
+
+bilbo: Where should agents write new notes?
+bilbo: 1  /home/me/.local/share/bilbo/notes, bilbo's own folder
+bilbo: 2  /home/me/vault
+bilbo: 3  /home/me/notes
+bilbo: Type 1, 2 or 3, then Enter. An empty answer takes 1.
+bilbo: The note skill writes there and in no other folder.
+
+bilbo: Where should agents write new notes?
+bilbo: 1  /home/me/.local/share/bilbo/notes, bilbo's own folder
+bilbo: 2  /home/me/vault
+bilbo: Type 1 or 2, then Enter. An empty answer keeps what is set now: 1.
+bilbo: The note skill writes there and in no other folder.
+
+bilbo: Where should agents write new notes?
+bilbo: 1  /home/me/.local/share/bilbo/notes, bilbo's own folder
+bilbo: Type 1, then Enter. An empty answer keeps what is set now: none.
+bilbo: The note skill writes there and in no other folder.
+
+bilbo: Should a model write notes about your sessions?
+bilbo: 1  no
+bilbo: 2  yes, through Claude Code and its own login
+bilbo: 3  yes, through Anthropic's API, with a key
+bilbo: 4  yes, through OpenAI's API, with a key
+bilbo: Type 1, 2, 3 or 4, then Enter. An empty answer is no: bilbo sends nothing to a model.
+bilbo: With a yes, a timer can send the text of what you name next to a model of that provider, as it stops growing. The model writes notes, and summaries while they are on, and bilbo keeps them.
+
+bilbo: Should a model write notes about your sessions?
+bilbo: 1  no
+bilbo: 2  yes, through Anthropic's API, with a key
+bilbo: 3  yes, through OpenAI's API, with a key
+bilbo: Type 1, 2 or 3, then Enter. An empty answer keeps what is set now: 3.
+bilbo: With a yes you type, a timer can send the text of what you then name to a model of that provider, as it stops growing. The model writes notes, and summaries while they are on, and bilbo keeps them.
+
+bilbo: Should a model write notes about your sessions?
+bilbo: 1  no
+bilbo: 2  yes, through Claude Code and its own login
+bilbo: 3  yes, through Anthropic's API, with a key
+bilbo: 4  yes, through OpenAI's API, with a key
+bilbo: Type 1, 2, 3 or 4, then Enter. An empty answer keeps what is set now: anthropic by api.
+bilbo: With a yes you type, a timer can send the text of what you then name to a model of that provider, as it stops growing. The model writes notes, and summaries while they are on, and bilbo keeps them.
+
+bilbo: What may be sent?
+bilbo: Type words of a path, then Enter: a project's name, or a folder's. An entry's id names that one entry. An empty answer names none.
+bilbo: The words name every session whose file's path, or a folder it worked in, holds them, every Markdown file whose path holds them, in a folder's name or its own, and every entry tagged with them.
+
+bilbo: What may be sent?
+bilbo: Type words of a path, then Enter: a project's name, or a folder's. An entry's id names that one entry. An empty answer keeps what is set now: garden, shed.
+bilbo: The words name every session whose file's path, or a folder it worked in, holds them, every Markdown file whose path holds them, in a folder's name or its own, and every entry tagged with them.
+
+bilbo: What may be sent?
+bilbo: Type words of a path, then Enter: a project's name, or a folder's. An entry's id names that one entry. An empty answer keeps what is set now: none.
+bilbo: The words name every session whose file's path, or a folder it worked in, holds them, every Markdown file whose path holds them, in a folder's name or its own, and every entry tagged with them.
+
+bilbo: Another name?
+bilbo: An empty answer goes on.
+
+bilbo: Which command prints the API key?
+bilbo: Type the command that prints the key, with its program's full path, then Enter: a timer's run has none of your shell's PATH. An empty answer saves none.
+bilbo: Never put the key itself in the command: the config file keeps the command as typed, and bilbo config prints it. Have the command read the key from a keychain or a private file.
+
+bilbo: Which command prints the API key?
+bilbo: Type the command that prints the key, with its program's full path, then Enter: a timer's run has none of your shell's PATH. An empty answer keeps what is set now: /opt/keys/print 'anthropic key'.
+bilbo: Never put the key itself in the command: the config file keeps the command as typed, and bilbo config prints it. Have the command read the key from a keychain or a private file.
+
+bilbo: Which command prints the API key?
+bilbo: Type the command that prints the key, with its program's full path, then Enter: a timer's run has none of your shell's PATH. An empty answer keeps what is set now: print 'two words'.
+bilbo: Never put the key itself in the command: the config file keeps the command as typed, and bilbo config prints it. Have the command read the key from a keychain or a private file.
+
+bilbo: Which command prints the API key?
+bilbo: Type the command that prints the key, with its program's full path, then Enter: a timer's run has none of your shell's PATH. An empty answer keeps what is set now: none.
+bilbo: Never put the key itself in the command: the config file keeps the command as typed, and bilbo config prints it. Have the command read the key from a keychain or a private file.

@@ -1,4 +1,5 @@
 mod steps;
+mod suggest;
 mod timers;
 
 use std::cell::RefCell;

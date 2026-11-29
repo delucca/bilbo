@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn each_default_is_its_documented_value() {
         let section = resolve("").expect("defaults");
-        assert_eq!(section.model.value, "");
+        assert_eq!(section.model.value, "claude-sonnet-5-5");
         assert_eq!(
             section.endpoint.value.as_str(),
             "https://api.anthropic.com/v1/messages"

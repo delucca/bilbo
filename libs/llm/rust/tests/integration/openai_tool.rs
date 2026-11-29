@@ -768,7 +768,7 @@ fn arguments_that_could_give_the_model_a_tool_start_no_child() {
 fn an_empty_model_is_refused_before_any_child() {
     let rig = rig("openai-no-model-set");
     let script = script(&rig);
-    let text = config_in(None, &script.display().to_string(), "[]", "");
+    let text = config_in(Some(""), &script.display().to_string(), "[]", "");
     assert_eq!(refused(&text, &rig), "llm.openai.model is not set");
     no_call(&rig);
 }

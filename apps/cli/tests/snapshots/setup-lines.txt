@@ -1,0 +1,90 @@
+!  '5' is not 1, 2 or 3
+
+!  that answer is not text
+
+!  '~/notes' needs HOME, which is not set
+
+!  'notes' is not an absolute path
+
+!  '/home/me/../x' has a . or .. component
+
+!  /home/me/a\nb holds a control character, U+000A
+
+!  /home/me/nots is not a folder
+
+!  cannot read /home/me/locked: Permission denied
+
+!  /home/me/.local/share/bilbo/notes is not a folder
+
+!  /home/me/.local/share/bilbo/store/x is inside the store root /home/me/.local/share/bilbo/store, which holds only segments
+
+!  /home/me/.codex/sessions is followed as markdown, and a folder of sessions is followed as session
+
+!  /home/me/.codex/sessions is followed with no kind, and a folder of sessions is followed as session
+
+!  /home/me/x is followed as session, and a folder of notes is followed as markdown
+
+!  /home/me/x is followed with no kind, and a folder of notes is followed as markdown
+
+!  /home/me/notes/x is inside /home/me/notes, the folder agents write in
+
+!  /home/me holds /home/me/notes, the folder agents write in
+
+!  /home/me/vault holds /home/me/vault/daily, a folder bilbo only reads
+
+!  /home/me/vault/daily is inside /home/me/vault, a folder bilbo only reads
+
+!  '.' has no letter or digit
+
+!  'tag:Bad Name' is not a tag: parts of a to z and digits joined by single hyphens, at most 64 bytes
+
+i  AGY's sessions are not kept: bilbo has no reader for them yet
+
+i  /home/me/Documents/vault is not followed: macOS keeps bilbo's timer out of /home/me/Documents; move the folder, or follow it by hand once bilbo has access in System Settings
+
+i  /home/me/.local/share/bilbo/notes holds 40 Markdown files: bilbo's next refresh reads them
+
+i  /home/me/.local/share/bilbo/notes holds 1 Markdown file: bilbo's next refresh reads it
+
+i  the model is claude-sonnet-5-5
+   change it with bilbo config set llm.anthropic.model <model>
+
+i  no model is set: llm.anthropic.model is empty
+   set one with bilbo config set llm.anthropic.model <model>
+
+i  no name was given: nothing is sent while derive.in is empty
+   set it with bilbo config set derive.in '["<a word>"]'
+
+i  no command was saved: the unit setup writes carries no key
+   save one with bilbo config set llm.anthropic.api.key_command '["/bin/sh", "-c", "<the command>"]'
+
+i  BILBO_DERIVE_ENABLED is set and wins over derive.enabled: setup leaves it and does not ask
+
+i  saved the answers in /home/me/.config/bilbo/config.toml
+
+!  saved the answers in /home/me/.config/bilbo/config.toml; its folder could not be synced: Input/output error
+
+i  no answer changed
+
+i  nothing saved and no step run: the input ended before the last answer
+
+x  the config changed while setup asked; run bilbo setup again
+
+x  cannot save the answers in /home/me/.config/bilbo/config.toml: it is read-only; set them by hand:
+   derive.enabled = true
+   take out the [[follow]] table of /home/me/.codex/sessions, kind session
+   add these lines to it:
+   [[follow]]
+   path = "/home/me/vault"
+   kind = "markdown"
+
+x  cannot save the answers in /home/me/.config/bilbo/config.toml: it is read-only; set them by hand:
+   follow = []
+
+x  cannot save the answers in /home/me/.config/bilbo/config.toml: it declares follow as an inline array; set them by hand:
+   take out of the follow array the item of /home/me/.codex/sessions, kind session
+   add this table to its follow array:
+   { path = "/home/me/vault", kind = "markdown" }
+
+x  cannot save the answers in /home/me/.config/bilbo/config.toml: derive.enabled: line 1 sets it with a dotted key; set them by hand:
+   derive.enabled = true

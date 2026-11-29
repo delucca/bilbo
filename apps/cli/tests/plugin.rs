@@ -493,6 +493,7 @@ fn a_skills_allowed_tools_are_the_ones_the_plan_lists() {
     assert_eq!(
         allowed(&read("plugins/bilbo/skills/note/SKILL.md")),
         [
+            "Bash(bilbo config setup.notes)",
             "Bash(bilbo config follow)",
             "Bash(bilbo remember *)",
             "Bash(bilbo recall *)",
@@ -545,6 +546,7 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
     assert_eq!(
         commands(&note),
         [
+            "bilbo config setup.notes",
             "bilbo config follow",
             "bilbo remember '<their folder>' --kind markdown --follow",
             "realpath '<the notes folder>'",
@@ -577,6 +579,59 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
     ] {
         assert!(note.contains(&format!("`{text}`")), "note: {text}");
     }
+}
+
+#[test]
+fn the_note_skill_finds_one_notes_folder_or_stops() {
+    let note = read("plugins/bilbo/skills/note/SKILL.md");
+    let at = |text: &str| {
+        note.find(text)
+            .unwrap_or_else(|| panic!("the skill holds {text:?}"))
+    };
+    let order = [
+        "```bash\n   bilbo config setup.notes\n   ```",
+        "```bash\n   bilbo config follow\n   ```",
+        "- The first command printed an empty line: there is no notes folder.",
+        "- A followed Markdown folder resolves to the path the first command's path resolves to:",
+        "- No followed Markdown folder does, and the follows hold exactly one `path` whose `kind` is `markdown`, counted also when it does not resolve:",
+        "- No Markdown folder is followed: the machine was not set up.",
+        "- Anything else: stop, and say that you cannot tell where notes go",
+        "Then resolve the notes folder's path once:",
+    ];
+    let places: Vec<usize> = order.iter().map(|text| at(text)).collect();
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "{places:?}"
+    );
+    let within = |text: &str, from: &str, to: &str| {
+        let (start, end) = (at(from), at(to));
+        let found = at(text);
+        assert!(start < found && found < end, "{text}");
+    };
+    within(
+        "A hit whose file stands under one of the paths kept in step 1, a folder of the person's own inside <folder>, is no note of this folder either: pass it over the same way.",
+        "3. **Find a note on the subject.**",
+        "4. **A new note.**",
+    );
+    within(
+        "First resolve the file's path, and for a move its new path too: when either stands under one of the paths kept in step 1, touch nothing, say that the file is in a folder of the person's own, which this skill only reads, and stop.",
+        "## Before it touches a file",
+        "1. **The entry.**",
+    );
+    assert!(note.contains(
+        "One that holds the notes folder is the person's own only outside the notes folder"
+    ));
+    assert!(!note.contains("exactly one Markdown folder is followed"));
+    assert!(!note.contains("With several, ask which."));
+    let tools = allowed(&note);
+    assert_eq!(
+        tools[..2],
+        [
+            "Bash(bilbo config setup.notes)",
+            "Bash(bilbo config follow)"
+        ]
+    );
+    assert!(!tools.contains(&"Bash(bilbo config)".to_owned()));
 }
 
 #[test]

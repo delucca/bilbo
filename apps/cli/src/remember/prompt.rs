@@ -1,9 +1,9 @@
-use std::io::{self, BufRead};
+use std::io::BufRead;
 use std::path::PathBuf;
 
 use bilbo_settings::folder::typed;
 
-use super::refused;
+use crate::console::answer::{Line, line};
 use crate::console::env::Env;
 use crate::console::message::{Detail, Message};
 use crate::console::outcome::{Failure, Outcome};
@@ -13,13 +13,6 @@ pub trait Ways {
     fn typed(&mut self, env: &mut Env, input: &mut dyn BufRead) -> Result<Outcome, Failure>;
     fn editor(&mut self, env: &mut Env) -> Result<Outcome, Failure>;
     fn file(&mut self, env: &mut Env, target: PathBuf) -> Result<Outcome, Failure>;
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Line {
-    End,
-    Text(String),
-    NotText,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -40,17 +33,6 @@ pub fn question() -> Message {
             "Type 1, 2 or 3, then Enter. An empty answer keeps nothing.".to_owned(),
         )],
     }
-}
-
-pub fn line(input: &mut dyn BufRead) -> Result<Line, Failure> {
-    let mut bytes = Vec::new();
-    let read = input
-        .read_until(b'\n', &mut bytes)
-        .map_err(|error: io::Error| refused(&format!("cannot read the answer: {error}")))?;
-    if read == 0 {
-        return Ok(Line::End);
-    }
-    Ok(String::from_utf8(bytes).map_or(Line::NotText, |text| Line::Text(text.trim().to_owned())))
 }
 
 pub fn answer(input: &mut dyn BufRead) -> Result<Answer, Failure> {

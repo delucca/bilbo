@@ -742,7 +742,8 @@ fn no_answer_in_time_and_no_connection_are_busy() {
 #[test]
 fn prepare_reads_the_key_once_and_refuses_what_is_missing() {
     let scratch = Scratch::new("openai");
-    let file = File::parse(Path::new("/c/config.toml"), b"").expect("toml");
+    let file =
+        File::parse(Path::new("/c/config.toml"), b"llm.openai.model = \"\"\n").expect("toml");
     let var = |_: &str| None;
     let section = api::section(&Source {
         var: &var,

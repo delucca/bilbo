@@ -466,7 +466,7 @@ def api_deadline_and_redirect():
 def endpoint_rule():
     def refused(endpoint):
         saved = os.environ.get("BILBO_EVAL_DERIVE")
-        os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "settings": {"llm.anthropic.api.endpoint": endpoint}})
+        os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": endpoint}})
         try:
             build.derive_env()
         except SystemExit as stopped:
@@ -520,7 +520,7 @@ def main_order():
     build.STORE.mkdir(parents=True)
     (build.WORK / "key.txt").write_text("key\nsessions all\n")
     os.environ["BILBO_EVAL_SCOPE"] = "all"
-    os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "cache": {"write": True}})
+    os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "cache": {"write": True}, "settings": {"llm.anthropic.model": "m"}})
     real_hold, real_drop, real_archive = saved["hold"], saved["drop_failures"], saved["archive"]
 
     class Held:
@@ -566,7 +566,7 @@ def bilbo_starts():
     os.environ["BILBO_EVAL_SCOPE"] = "all"
     os.environ["BILBO_EVAL_DERIVE_KEY"] = FAKE_KEY
     os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "cache": {"write": True},
-                                                  "settings": {"llm.anthropic.api.endpoint": "http://127.0.0.1:1/v1/messages"}})
+                                                  "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": "http://127.0.0.1:1/v1/messages"}})
 
     def one_life(groups, by_repo, derive, life):
         life.record.write_text("")
@@ -626,7 +626,7 @@ def tags_refusals():
         os.environ["BILBO_EVAL_SCOPE"] = "all"
         os.environ["BILBO_EVAL_DERIVE_KEY"] = FAKE_KEY
         os.environ["BILBO_EVAL_DERIVE"] = json.dumps({"provider": "anthropic", "cache": {"write": True},
-                                                      "settings": {"llm.anthropic.via": "tool", "llm.anthropic.tool.program": "/bin/sh", **settings}})
+                                                      "settings": {"llm.anthropic.model": "m", "llm.anthropic.via": "tool", "llm.anthropic.tool.program": "/bin/sh", **settings}})
 
         def one_life(groups, by_repo, derive, life):
             life.record.write_text("")
@@ -1419,43 +1419,56 @@ def settings_stops():
     check("the provider claude is refused by name", error and "'claude' is none of anthropic and openai" in error, error)
     errors = [refused({"provider": ["anthropic"]}), refused({"provider": {"anthropic": 1}})]
     check("a provider that is no text is refused by name", all(error and "is none of anthropic and openai" in error for error in errors), errors)
-    check("anthropic by the way tool is taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.via": "tool"}}) is None)
-    error = refused({"provider": "openai", "settings": {"llm.openai.via": "tool"}})
+    check("anthropic by the way tool is taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.via": "tool"}}) is None)
+    error = refused({"provider": "openai", "settings": {"llm.openai.model": "m", "llm.openai.via": "tool"}})
     check("openai by the way tool is refused", error and "the provider 'openai' has no way 'tool'" in error, error)
-    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.via": "cli"}})
+    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.via": "cli"}})
     check("a way that is none is refused by name", error and "the way 'cli' is none of api and tool" in error, error)
     check("the folder of a build is its provider and its way",
           (build.folder_of({"provider": "anthropic"}), build.folder_of({"provider": "anthropic", "settings": {"llm.anthropic.via": "tool"}}),
            build.folder_of({"provider": "openai", "settings": {}})) == ("anthropic-api", "anthropic-tool", "openai-api"))
     error = refused({"provider": "gemini"})
     check("another provider is refused by name", error and "'gemini' is none of anthropic and openai" in error, error)
-    error = refused({"provider": "anthropic", "settings": {"llm.provider": "openai"}})
+    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.provider": "openai"}})
     check("settings that name another provider than the cache's are refused", error and "the settings name the provider 'openai', not 'anthropic'" in error, error)
-    check("settings that name the same provider are taken", refused({"provider": "anthropic", "settings": {"llm.provider": "anthropic"}}) is None)
-    error = refused({"provider": "anthropic", "settings": {'llm."provider"': "openai"}})
+    check("settings that name the same provider are taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.provider": "anthropic"}}) is None)
+    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", 'llm."provider"': "openai"}})
     check("a leaf of the provider's key spelt in quotes makes a config that does not parse", error and "the settings make a config that does not parse" in error, error)
-    error = refused({"provider": "anthropic", "settings": {"llm": {"provider": "openai"}}})
+    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm": {"provider": "openai"}}})
     check("a table given as a value makes a config that does not parse", error and "the settings make a config that does not parse" in error, error)
     check("the config the build writes is the arm's keys, then the settings",
           build.bilbo_config({"provider": "anthropic", "settings": {}}, ["a"], {"derive.tries": 2})
           == 'follow = []\n\n[derive]\nenabled = true\nin = ["a"]\ntries = 2\n\n[derive.summary]\nenabled = false\n\n[llm]\nprovider = "anthropic"\n\n[llm.anthropic]\nvia = "api"\n')
     secret = "https://user:hunter2@api.example.com/v1"
-    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.api.endpoint": secret}})
+    error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": secret}})
     check("an endpoint with an @ is refused, and its value is in no text", error and "no user name or password" in error and "hunter2" not in error, error)
     for where in ("https://bob:2024?x@127.0.0.1/v1", "https://bob:2024#x@127.0.0.1/v1", "https://127.0.0.1/v1?a=b@c"):
-        error = refused({"provider": "anthropic", "settings": {"llm.anthropic.api.endpoint": where}})
+        error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": where}})
         check(f"an endpoint with an @ anywhere is refused: {where.split('@')[0][-12:]}@", error and "no user name or password" in error and "2024" not in error, error)
     for spelling in ({"derive.tags.enabled": True}, {"derive.tags": {"enabled": True}}, {'derive."tags".enabled': True}, {"derive.tags": {}}):
-        error = refused({"provider": "anthropic", "settings": spelling})
+        error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m"} | spelling})
         check(f"a settings table that makes a tags table under derive is refused by the default way: {list(spelling)[0]}",
               error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag", error)
     for spelling in ({"derive.summary.enabled": True}, {"derive.summary": {"enabled": True}}, {'derive."summary".enabled': True},
                      {"derive.summary": {}}, {"derive.summary.most": 100}):
-        error = refused({"provider": "anthropic", "settings": spelling})
+        error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m"} | spelling})
         check(f"a settings table that makes a summary table under derive is refused by the default way: {list(spelling)[0]}",
               error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not summarise", error)
-    check("a settings table with no tags is taken by the default way", refused({"provider": "anthropic", "settings": {"derive.tries": 2}}) is None)
-    check("an endpoint with no @ is taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.api.endpoint": "https://api.example.com/v1"}}) is None)
+    check("a settings table with no tags is taken by the default way", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "derive.tries": 2}}) is None)
+    check("an endpoint with no @ is taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": "https://api.example.com/v1"}}) is None)
+    names = {"anthropic": "openai", "openai": "anthropic"}
+    cases = []
+    for provider, other in names.items():
+        line = f"bilbo-next: BILBO_EVAL_DERIVE: the settings name no model in llm.{provider}.model"
+        key, other_key = f"llm.{provider}.model", f"llm.{other}.model"
+        stopped = [{"provider": provider}, {"provider": provider, "settings": {"derive.tries": 2}}, {"provider": provider, "settings": {key: ""}},
+                   {"provider": provider, "settings": {key: 1}}, {"provider": provider, "settings": {key: None}},
+                   {"provider": provider, "settings": {other_key: "m"}}]
+        taken = [{"provider": provider, "settings": {key: "m"}}, {"provider": provider, "settings": {key: "m", other_key: ""}}]
+        cases.append(all(refused(case) == line for case in stopped) and all(refused(case) is None for case in taken))
+    check("an experiment that names no model is refused", all(cases), cases)
+    error = refused({"provider": "anthropic", "settings": {"derive.tags.enabled": True}})
+    check("another fault is said before a missing model", error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag", error)
     check("the key's variable is the setting's key_env, else the provider's own (L17)",
           (build.key_variable({"provider": "openai"}, {}), build.key_variable({"provider": "anthropic"}, {}),
            build.key_variable({"provider": "openai"}, {"llm.openai.api.key_env": "MY_KEY"})) == ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "MY_KEY"))

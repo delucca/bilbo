@@ -7,6 +7,21 @@ use crate::program::{self, Bounds, End, Ran, first_stderr_line};
 use crate::report::Status;
 use crate::timer::{Files, Job, Left, Loaded, LogPath, Manager, Scheduler};
 
+pub fn kept_out(home: Option<&Path>, path: &Path) -> Option<PathBuf> {
+    home.into_iter()
+        .flat_map(|home| {
+            [
+                "Documents",
+                "Desktop",
+                "Downloads",
+                "Library/Mobile Documents",
+            ]
+            .map(|place| home.join(place))
+        })
+        .chain([PathBuf::from("/Volumes")])
+        .find(|place| path.starts_with(place))
+}
+
 pub fn label(job: &Job) -> String {
     format!("io.github.delucca.bilbo.{}", job.verb)
 }
@@ -220,7 +235,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use super::{Launchd, failure, label, render};
+    use super::{Launchd, failure, kept_out, label, render};
     use crate::program::{Bounds, End, Ran};
     use crate::timer::samples::job;
 
@@ -341,5 +356,37 @@ mod tests {
         let mut two_hours = job("refresh");
         two_hours.interval = Duration::from_secs(7200);
         assert!(render(&two_hours).contains("<integer>7200</integer>"));
+    }
+
+    #[test]
+    fn macos_keeps_a_timer_out_of_five_places_and_of_nothing_beside_them() {
+        let home = Path::new("/home/me");
+        for place in [
+            "/home/me/Documents",
+            "/home/me/Desktop",
+            "/home/me/Downloads",
+            "/home/me/Library/Mobile Documents",
+            "/Volumes",
+        ] {
+            let place = PathBuf::from(place);
+            assert_eq!(kept_out(Some(home), &place), Some(place.clone()));
+            assert_eq!(
+                kept_out(Some(home), &place.join("vault/inner")),
+                Some(place.clone())
+            );
+        }
+        for apart in [
+            "/home/me/Documents-old/vault",
+            "/home/me/Library/Application Support/obsidian",
+            "/Volumesx/disk",
+            "/home/me/notes",
+        ] {
+            assert_eq!(kept_out(Some(home), Path::new(apart)), None, "{apart}");
+        }
+        assert_eq!(
+            kept_out(None, Path::new("/Volumes/disk/notes")),
+            Some(PathBuf::from("/Volumes"))
+        );
+        assert_eq!(kept_out(None, Path::new("/home/me/Documents/vault")), None);
     }
 }

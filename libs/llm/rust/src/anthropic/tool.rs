@@ -670,7 +670,7 @@ mod tests {
     fn each_default_is_its_documented_value() {
         let section = resolve("").expect("defaults");
         assert_eq!(section.program.value, "claude");
-        assert_eq!(section.model.value, "");
+        assert_eq!(section.model.value, "claude-sonnet-5-5");
         assert_eq!(section.effort.value, "medium");
         assert_eq!(
             section.arguments.value,

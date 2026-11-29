@@ -149,7 +149,9 @@ def bilbo_config(derive, labels, settings, own_summary=True):
 
 def config_stops(derive):
     try:
-        parsed = tomllib.loads(bilbo_config(derive, [], derive.get("settings", {}), own_summary=False))
+        model_key = f"llm.{derive['provider']}.model"
+        settings = {key: value for key, value in derive.get("settings", {}).items() if (key, value) != (model_key, None)}
+        parsed = tomllib.loads(bilbo_config(derive, [], settings, own_summary=False))
     except tomllib.TOMLDecodeError:
         sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the settings make a config that does not parse")
     named = parsed.get("llm", {}).get("provider")
@@ -159,6 +161,9 @@ def config_stops(derive):
         sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag")
     if "summary" in parsed.get("derive", {}):
         sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the arm does not summarise")
+    model = parsed.get("llm", {}).get(derive["provider"], {}).get("model")
+    if not isinstance(model, str) or not model:
+        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the settings name no model in llm.{derive['provider']}.model")
 
 
 def way_of(derive):

@@ -88,7 +88,7 @@
           };
         };
 
-      # Must name every setup key of apps/cli/src/console/settings.rs and libs/setup/rust/src/keys.rs.
+      # Must name every setup key that has a variable, of apps/cli/src/console/settings.rs and libs/setup/rust/src/keys.rs.
       setupVariables = [
         "BILBO_SETUP_AGY_ENABLED"
         "BILBO_SETUP_AGY_PROGRAM"
@@ -188,6 +188,7 @@
                 ++ flag "agy"
                 ++ flag "notes"
               ))
+              "</dev/null"
               "|| warnEcho \"bilbo setup left a step undone: its lines above say which; activate again to try it again, since a bilbo setup run by hand has not this activation's tools, folders and PATH\""
             ];
         in
@@ -374,6 +375,10 @@
                   in
                   at "linkGeneration" >= 0 && at "linkGeneration" < at "bilboSetup"
                 );
+            }
+            {
+              name = "the activation gives setup no terminal to ask at";
+              ok = lib.hasInfix " </dev/null || warnEcho " text;
             }
             {
               name = "a failed setup is a warning";

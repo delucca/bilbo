@@ -29,7 +29,9 @@ const ADAPTERS: [(&str, &[&str]); 4] = [
     ("bilbo_search", &["qwen", "tantivy", "whichlang"]),
     (
         "bilbo_setup",
-        &["agy", "claude", "codex", "launchd", "systemd"],
+        &[
+            "agy", "claude", "codex", "launchd", "obsidian", "program", "systemd",
+        ],
     ),
 ];
 const INDEX_TEST: &str = "reindex.rs";

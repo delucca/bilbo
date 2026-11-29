@@ -175,6 +175,25 @@ fn a_bare_remember_in_both_views() {
 }
 
 #[test]
+fn ask_as_a_usage_error_in_both_views() {
+    let both = |view: &View| {
+        format!(
+            "{}{}",
+            stderr_of_a_verb(&["setup", "--ask", "--remove"], view),
+            stderr_of_a_verb(&["setup", "--ask"], view)
+        )
+    };
+    assert_eq!(
+        both(&View::PLAIN),
+        include_str!("snapshots/usage-setup-ask.txt")
+    );
+    assert_eq!(
+        both(&View::HUMAN),
+        include_str!("snapshots/usage-setup-ask.human.ansi")
+    );
+}
+
+#[test]
 fn the_prompt_in_both_views() {
     let question = bilbo_cli::remember::prompt::question();
     let shown = |view: &View| format!("{}\n", question.lines(view).join("\n"));
@@ -1584,5 +1603,221 @@ fn the_digest_rows_with_summaries_in_both_views() {
     assert_eq!(
         bilbo_cli::digest::view::lists(&shown, &View::HUMAN),
         include_str!("snapshots/digest-summaries.human.ansi")
+    );
+}
+
+fn rendered(messages: &[bilbo_cli::console::message::Message], view: &View) -> String {
+    messages
+        .iter()
+        .map(|message| format!("{}\n", message.lines(view).join("\n")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn setup_questions() -> Vec<bilbo_cli::console::message::Message> {
+    use bilbo_cli::setup::question::{self as q, Count};
+    use std::path::Path;
+    let files = |files, unread| Count::Files { files, unread };
+    let sessions = [
+        (
+            "claude",
+            Path::new("/home/me/.claude/projects"),
+            files(212, 0),
+        ),
+        ("codex", Path::new("/home/me/.codex/sessions"), files(0, 0)),
+    ];
+    let counted = [
+        (
+            "claude",
+            Path::new("/home/me/.claude/projects"),
+            files(1, 0),
+        ),
+        ("codex", Path::new("/home/me/.codex/sessions"), files(38, 3)),
+    ];
+    let unreadable = [
+        (
+            "claude",
+            Path::new("/home/me/.claude/projects"),
+            Count::Unreadable,
+        ),
+        ("codex", Path::new("/home/me/.codex/sessions"), files(0, 2)),
+    ];
+    let vault = Path::new("/home/me/vault");
+    let notes = Path::new("/home/me/notes");
+    let own = Path::new("/home/me/.local/share/bilbo/notes");
+    let offers = [
+        "through Claude Code and its own login",
+        "through Anthropic's API, with a key",
+        "through OpenAI's API, with a key",
+    ];
+    vec![
+        q::tools(&["claude", "codex", "agy"], None),
+        q::tools(&["codex", "agy"], None),
+        q::tools(&["claude", "codex", "agy"], Some("1, 2 and 3")),
+        q::sessions(&sessions, None),
+        q::sessions(&counted, None),
+        q::sessions(&unreadable, None),
+        q::sessions(&sessions, Some("1 and 2")),
+        q::notes(&[(vault, Some("an Obsidian vault")), (notes, None)]),
+        q::notes(&[]),
+        q::another_folder(true),
+        q::another_folder(false),
+        q::destination(&[(own, true), (vault, false), (notes, false)], None),
+        q::destination(&[(own, true), (vault, false)], Some("1")),
+        q::destination(&[(own, true)], Some("none")),
+        q::model_writes(&offers, None),
+        q::model_writes(&offers[1..], Some("3")),
+        q::model_writes(&offers, Some("anthropic by api")),
+        q::names(None),
+        q::names(Some("garden, shed")),
+        q::names(Some("none")),
+        q::another_name(),
+        q::command(None),
+        q::command(Some("/opt/keys/print 'anthropic key'")),
+        q::command(Some("print 'two words'")),
+        q::command(Some("none")),
+    ]
+}
+
+fn setup_lines() -> Vec<bilbo_cli::console::message::Message> {
+    use bilbo_cli::setup::question as q;
+    use std::path::Path;
+    let vault = Path::new("/home/me/vault");
+    let config = Path::new("/home/me/.config/bilbo/config.toml");
+    vec![
+        q::not_a_number("5", &[1, 2, 3]),
+        q::not_text(),
+        bilbo_cli::console::message::Message::warning("'~/notes' needs HOME, which is not set"),
+        q::not_absolute("notes"),
+        q::dotted("/home/me/../x"),
+        q::control(Path::new("/home/me/a\nb"), '\n'),
+        q::not_a_folder(Path::new("/home/me/nots")),
+        q::unreadable(Path::new("/home/me/locked"), "Permission denied"),
+        bilbo_cli::console::message::Message::warning(
+            "/home/me/.local/share/bilbo/notes is not a folder",
+        ),
+        q::in_root(
+            Path::new("/home/me/.local/share/bilbo/store/x"),
+            Path::new("/home/me/.local/share/bilbo/store"),
+        ),
+        q::followed(
+            Path::new("/home/me/.codex/sessions"),
+            Some("markdown"),
+            "a folder of sessions",
+            "session",
+        ),
+        q::followed(
+            Path::new("/home/me/.codex/sessions"),
+            None,
+            "a folder of sessions",
+            "session",
+        ),
+        q::followed(
+            Path::new("/home/me/x"),
+            Some("session"),
+            "a folder of notes",
+            "markdown",
+        ),
+        q::followed(
+            Path::new("/home/me/x"),
+            None,
+            "a folder of notes",
+            "markdown",
+        ),
+        q::inside_destination(Path::new("/home/me/notes/x"), Path::new("/home/me/notes")),
+        q::holds_destination(Path::new("/home/me"), Path::new("/home/me/notes")),
+        q::holds_read_only(vault, Path::new("/home/me/vault/daily")),
+        q::inside_read_only(Path::new("/home/me/vault/daily"), vault),
+        q::no_letter("."),
+        q::not_tag("tag:Bad Name"),
+        q::agy_not_kept(),
+        q::kept_out(
+            Path::new("/home/me/Documents/vault"),
+            Path::new("/home/me/Documents"),
+        ),
+        q::notes_there(Path::new("/home/me/.local/share/bilbo/notes"), 40),
+        q::notes_there(Path::new("/home/me/.local/share/bilbo/notes"), 1),
+        q::model("llm.anthropic.model", "claude-sonnet-5-5"),
+        q::model("llm.anthropic.model", ""),
+        q::nothing_named("derive.in"),
+        q::no_command("llm.anthropic.api.key_command", "/bin/sh"),
+        q::variable_wins("BILBO_DERIVE_ENABLED", "derive.enabled"),
+        q::saved(config),
+        q::saved_unsynced(config, "Input/output error"),
+        q::no_change(),
+        q::ended(),
+        q::changed(),
+        q::refused(
+            config,
+            "it is read-only",
+            &[
+                "derive.enabled = true".to_owned(),
+                "take out the [[follow]] table of /home/me/.codex/sessions, kind session"
+                    .to_owned(),
+                "add these lines to it:".to_owned(),
+                "[[follow]]\npath = \"/home/me/vault\"\nkind = \"markdown\"".to_owned(),
+            ],
+        ),
+        q::refused(config, "it is read-only", &["follow = []".to_owned()]),
+        q::refused(
+            config,
+            "it declares follow as an inline array",
+            &[
+                "take out of the follow array the item of /home/me/.codex/sessions, kind session"
+                    .to_owned(),
+                "add this table to its follow array:".to_owned(),
+                "{ path = \"/home/me/vault\", kind = \"markdown\" }".to_owned(),
+            ],
+        ),
+        q::refused(
+            config,
+            "derive.enabled: line 1 sets it with a dotted key",
+            &["derive.enabled = true".to_owned()],
+        ),
+    ]
+}
+
+#[test]
+fn the_setup_questions_in_three_views() {
+    let messages = setup_questions();
+    let plain = View::PLAIN;
+    let ascii = View {
+        paint: false,
+        unicode: false,
+        ..View::HUMAN
+    };
+    assert_eq!(
+        rendered(&messages, &View::HUMAN),
+        include_str!("snapshots/setup-questions.human.ansi")
+    );
+    assert_eq!(
+        rendered(&messages, &ascii),
+        include_str!("snapshots/setup-questions.txt")
+    );
+    assert_eq!(
+        rendered(&messages, &plain),
+        include_str!("snapshots/setup-questions.plain.txt")
+    );
+}
+
+#[test]
+fn the_setup_lines_in_three_views() {
+    let messages = setup_lines();
+    let ascii = View {
+        paint: false,
+        unicode: false,
+        ..View::HUMAN
+    };
+    assert_eq!(
+        rendered(&messages, &View::HUMAN),
+        include_str!("snapshots/setup-lines.human.ansi")
+    );
+    assert_eq!(
+        rendered(&messages, &ascii),
+        include_str!("snapshots/setup-lines.txt")
+    );
+    assert_eq!(
+        rendered(&messages, &View::PLAIN),
+        include_str!("snapshots/setup-lines.plain.txt")
     );
 }

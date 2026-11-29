@@ -13,9 +13,9 @@ pub const MODEL: Key<String> = Key {
     about: About {
         name: "llm.anthropic.model",
         variable: Some("BILBO_LLM_ANTHROPIC_MODEL"),
-        default: Default::Toml(r#""""#),
+        default: Default::Toml(r#""claude-sonnet-5-5""#),
         allowed: MODEL_ALLOWED,
-        doc: "The model bilbo asks Anthropic for, by either way. bilbo names none.",
+        doc: "The model bilbo asks Anthropic for, by either way.",
     },
     parse: crate::api::model,
     show: |id| quote(id),
@@ -37,6 +37,10 @@ pub const VIA: Key<Way> = Key {
     },
     show: |way| quote(way.word()),
 };
+
+pub const KEY_COMMAND: Key<Vec<String>> = api::KEY_COMMAND;
+
+pub const TOOL_PROGRAM: Key<String> = tool::PROGRAM;
 
 pub const ABOUT: [&About; 14] = [
     &MODEL.about,
@@ -346,5 +350,17 @@ mod tests {
             "/c/config.toml:5: llm.anthropic.api.version must be 1 to 32 letters, digits and dashes"
         );
         assert!(listed("[llm.anthropic.tool]\narguments = [\"--bad\"]\n").is_ok());
+    }
+
+    #[test]
+    fn anthropics_model_defaults_to_claude_sonnet_5_5_and_the_empty_text_is_none() {
+        let default = resolve("").unwrap();
+        assert_eq!(default.api.model.value, "claude-sonnet-5-5");
+        assert_eq!(default.tool.model.value, "claude-sonnet-5-5");
+        assert_eq!(default.api.model.origin, Origin::Default);
+        let empty = resolve("[llm.anthropic]\nmodel = \"\"\n").unwrap();
+        assert_eq!(empty.api.model.value, "");
+        assert_eq!(empty.tool.model.value, "");
+        assert!(matches!(empty.api.model.origin, Origin::File { .. }));
     }
 }

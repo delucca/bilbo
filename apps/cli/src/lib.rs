@@ -352,13 +352,17 @@ fn markdown_name() -> &'static str {
     bilbo_entries::markdown::Markdown::default().name()
 }
 
+fn session_name() -> &'static str {
+    bilbo_entries::session::Session::default().kind()
+}
+
 pub fn lists<'a>(
     settings: &Settings,
     readers: &[Box<dyn Reader>],
     shows: bilbo_search::digest::Line<'a>,
 ) -> Result<Vec<digest::Shelf<'a>>, Failure> {
     let markdown = markdown_name();
-    let session = bilbo_entries::session::Session::default().kind();
+    let session = session_name();
     let shown = &settings.digest;
     readers
         .iter()
@@ -553,12 +557,131 @@ fn platform() -> Option<(&'static str, Status)> {
     }
 }
 
+fn kept_out(home: Option<&std::path::Path>, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "macos") {
+        bilbo_setup::launchd::kept_out(home, path)
+    } else {
+        None
+    }
+}
+
+fn apps(var: &setup::Vars<'_>) -> Vec<Box<dyn bilbo_setup::suggest::Listed>> {
+    bilbo_setup::obsidian::Obsidian::new(var, cfg!(target_os = "macos"))
+        .map(|app| Box::new(app) as Box<dyn bilbo_setup::suggest::Listed>)
+        .into_iter()
+        .collect()
+}
+
+fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered, Failure> {
+    use bilbo_llm::model::Way;
+    use bilbo_settings::key::Origin;
+    let source = unit.source(var);
+    let provider = unit.llm.provider.value.as_str();
+    let anthropic = bilbo_llm::anthropic::section(&source)?;
+    let openai = bilbo_llm::openai::section(&source)?;
+    let set = |origin: &Origin| !matches!(origin, Origin::Default);
+    let way = match provider {
+        bilbo_llm::anthropic::NAME => Some(anthropic.via.value.word()),
+        bilbo_llm::openai::NAME => Some(openai.via.value.word()),
+        _ => None,
+    };
+    let offers = vec![
+        setup::ask::Offer {
+            text: "through Claude Code and its own login".to_owned(),
+            provider: bilbo_llm::anthropic::NAME,
+            way: Way::Tool,
+            via_key: bilbo_llm::anthropic::VIA.about.name,
+            via: (bilbo_llm::anthropic::VIA.show)(&Way::Tool),
+            via_now: anthropic.via.value == Way::Tool,
+            model_key: bilbo_llm::anthropic::MODEL.about.name,
+            model: anthropic.api.model.value.clone(),
+            now: provider == bilbo_llm::anthropic::NAME && anthropic.via.value == Way::Tool,
+            command: None,
+            tool: Some(setup::ask::ToolWay {
+                key: bilbo_llm::anthropic::TOOL_PROGRAM.about.name,
+                program: anthropic.tool.program.value.clone(),
+                set: set(&anthropic.tool.program.origin),
+                found: None,
+                show: bilbo_llm::anthropic::TOOL_PROGRAM.show,
+            }),
+        },
+        setup::ask::Offer {
+            text: "through Anthropic's API, with a key".to_owned(),
+            provider: bilbo_llm::anthropic::NAME,
+            way: Way::Api,
+            via_key: bilbo_llm::anthropic::VIA.about.name,
+            via: (bilbo_llm::anthropic::VIA.show)(&Way::Api),
+            via_now: anthropic.via.value == Way::Api,
+            model_key: bilbo_llm::anthropic::MODEL.about.name,
+            model: anthropic.api.model.value.clone(),
+            now: provider == bilbo_llm::anthropic::NAME && anthropic.via.value == Way::Api,
+            command: Some(setup::ask::CommandWay {
+                key: bilbo_llm::anthropic::KEY_COMMAND.about.name,
+                value: anthropic.api.key_command.value.clone(),
+                set: set(&anthropic.api.key_command.origin),
+                show: bilbo_llm::anthropic::KEY_COMMAND.show,
+            }),
+            tool: None,
+        },
+        setup::ask::Offer {
+            text: "through OpenAI's API, with a key".to_owned(),
+            provider: bilbo_llm::openai::NAME,
+            way: Way::Api,
+            via_key: bilbo_llm::openai::VIA.about.name,
+            via: (bilbo_llm::openai::VIA.show)(&Way::Api),
+            via_now: openai.via.value == Way::Api,
+            model_key: bilbo_llm::openai::MODEL.about.name,
+            model: openai.api.model.value.clone(),
+            now: provider == bilbo_llm::openai::NAME && openai.via.value == Way::Api,
+            command: Some(setup::ask::CommandWay {
+                key: bilbo_llm::openai::KEY_COMMAND.about.name,
+                value: openai.api.key_command.value.clone(),
+                set: set(&openai.api.key_command.origin),
+                show: bilbo_llm::openai::KEY_COMMAND.show,
+            }),
+            tool: None,
+        },
+    ];
+    Ok(setup::ask::Offered { offers, way })
+}
+
+fn vias(
+    run: &Settings,
+    var: &setup::Vars<'_>,
+) -> Result<Option<(&'static str, &'static str)>, Failure> {
+    use bilbo_settings::key::Origin;
+    let source = run.source(var);
+    for (origin, key) in [
+        (
+            bilbo_llm::anthropic::section(&source)?.via.origin,
+            bilbo_llm::anthropic::VIA.about.name,
+        ),
+        (
+            bilbo_llm::openai::section(&source)?.via.origin,
+            bilbo_llm::openai::VIA.about.name,
+        ),
+    ] {
+        if let Origin::Variable(name) = origin {
+            return Ok(Some((name, key)));
+        }
+    }
+    Ok(None)
+}
+
+fn bounds_of(section: &bilbo_setup::keys::Section) -> Bounds {
+    Bounds {
+        wait: section.wait.value,
+        poll: section.poll.value,
+    }
+}
+
 fn agent(
     step: &'static str,
     program: std::path::PathBuf,
     home: Option<&std::path::Path>,
-    bounds: Bounds,
+    section: &bilbo_setup::keys::Section,
 ) -> Box<dyn bilbo_setup::plugin::Agent> {
+    let bounds = bounds_of(section);
     match step {
         "claude" => Box::new(Claude::new(program, bounds)),
         "codex" => match home {
@@ -581,8 +704,9 @@ fn agent(
 fn scheduler(
     program: std::path::PathBuf,
     units: std::path::PathBuf,
-    bounds: Bounds,
+    section: &bilbo_setup::keys::Section,
 ) -> Box<dyn bilbo_setup::timer::Scheduler> {
+    let bounds = bounds_of(section);
     if cfg!(target_os = "macos") {
         Box::new(Launchd::new(
             Some(program),
@@ -658,6 +782,7 @@ fn dispatch(
             }
             if let Verb::Setup(args) = &verb {
                 setup::removal_alone(root, args)?;
+                setup::ask_alone(root, args, env)?;
             }
             let settings = settings?;
             match verb {
@@ -880,12 +1005,12 @@ fn dispatch(
                     let kind = kind_keys();
                     let provider = provider_keys();
                     let follow_kind = markdown_name();
-                    let saver = |folder: &std::path::Path| {
+                    let saver = |settings: &Settings, folder: &std::path::Path| {
                         let follow = bilbo_entries::follows::Follow {
                             path: folder.to_path_buf(),
                             kind: Some(follow_kind.to_owned()),
                         };
-                        match remember::save::save(&settings, &follow, &|name| var(name)) {
+                        match remember::save::save(settings, &follow, &|name| var(name)) {
                             Ok(remember::save::Saved::Added {
                                 config,
                                 defaults,
@@ -902,14 +1027,59 @@ fn dispatch(
                             },
                         }
                     };
+                    let count = |folder: &std::path::Path, kind: &str| {
+                        let Ok(kinds) = kinds(&settings) else {
+                            return setup::question::Count::Unreadable;
+                        };
+                        let follow = bilbo_entries::follows::Follow {
+                            path: folder.to_path_buf(),
+                            kind: Some(kind.to_owned()),
+                        };
+                        match bilbo_entries::follows::plan(&[follow], &kinds, &remember::disk::Disk)
+                            .pop()
+                        {
+                            Some(bilbo_entries::follows::Planned::Ready(_, plan))
+                                if plan
+                                    .refused
+                                    .iter()
+                                    .any(|(path, _)| path == &plan.target || path == folder) =>
+                            {
+                                setup::question::Count::Unreadable
+                            }
+                            Some(bilbo_entries::follows::Planned::Ready(_, plan)) => {
+                                setup::question::Count::Files {
+                                    files: plan.claims.len() as u64,
+                                    unread: plan.refused.len() as u64,
+                                }
+                            }
+                            Some(bilbo_entries::follows::Planned::Failed(..)) => {
+                                setup::question::Count::Unreadable
+                            }
+                            _ => setup::question::Count::Files {
+                                files: 0,
+                                unread: 0,
+                            },
+                        }
+                    };
                     let hand = setup::Hand {
                         kind: follow_kind,
+                        sessions: session_name(),
+                        shell: remember::edit::SHELL,
                         save: &saver,
+                        table: &remember::save::table,
+                        count: &count,
+                        apps: &apps,
+                        kept_out: &kept_out,
+                        offers: &offers,
+                        vias: &vias,
                         schedule,
                         kinds: &kind,
                         providers: &provider,
                         agent: &agent,
                         scheduler: &scheduler,
+                        find: &|value, path| bilbo_setup::program::find(value, path),
+                        check: &bilbo_store::segments::Store::check,
+                        read: &bilbo_settings::edit::read_regular,
                     };
                     setup::run(root, &args, env, &settings, &hand)
                 }

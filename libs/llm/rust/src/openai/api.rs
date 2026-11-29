@@ -595,7 +595,7 @@ mod tests {
     #[test]
     fn each_default_is_its_documented_value() {
         let section = given("");
-        assert_eq!(section.model.value, "");
+        assert_eq!(section.model.value, "gpt-6.1-sol");
         assert_eq!(
             section.endpoint.value.as_str(),
             "https://api.openai.com/v1/responses"

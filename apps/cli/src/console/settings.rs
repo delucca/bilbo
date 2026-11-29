@@ -12,7 +12,7 @@ use bilbo_settings::error::Error;
 use bilbo_settings::file::{File, Named};
 use bilbo_settings::folder::{self, Absolute, Folder};
 use bilbo_settings::key::{
-    About, Default, First, Key, Origin, Resolved, Shown, Source, Value, quote,
+    About, Default, First, Key, Origin, Resolved, Shown, Source, Value, quote, show_list,
 };
 use bilbo_settings::size::{self, MIB};
 use bilbo_store::keys;
@@ -129,6 +129,8 @@ pub const FOLLOW: Key<Vec<Follow>> = Key {
     parse: follows,
     show: |list| show_follows(list),
 };
+
+pub const FOLLOW_TOOLS: [&str; 2] = ["claude", "codex"];
 
 pub const DIGEST_MARKDOWN_MOST: Key<usize> = Key {
     about: About {
@@ -419,6 +421,7 @@ pub fn keys(kind: &[&'static KindKey], groups: &[&'static Group]) -> Vec<&'stati
         .chain([
             &SETUP_PLUGIN.about,
             &SETUP_NOTES.about,
+            &SETUP_SUGGEST.about,
             &SETUP_CLAUDE_ENABLED.about,
             &SETUP_CLAUDE_PROGRAM.about,
             &SETUP_CODEX_ENABLED.about,
@@ -542,6 +545,44 @@ pub const SETUP_NOTES: Key<Option<PathBuf>> = Key {
     show: shown_path,
 };
 
+pub const SETUP_SUGGEST: Key<Vec<String>> = Key {
+    about: About {
+        name: "setup.suggest",
+        variable: None,
+        default: Default::Toml(r#"["~/notes", "~/Notes"]"#),
+        allowed: "a list of paths, each absolute or starting with ~/",
+        doc: "The folders bilbo setup offers, when they are there, at its question about the notes you already have.",
+    },
+    parse: spellings,
+    show: |list| show_list(list),
+};
+
+fn spellings(value: &Value<'_>) -> Result<Vec<String>, Error> {
+    let items = value.items().ok_or_else(|| value.refuse())?;
+    items
+        .iter()
+        .map(|item| {
+            let text = item
+                .text()
+                .filter(|text| !text.is_empty() && !text.contains('\0'))
+                .ok_or_else(|| item.refuse())?;
+            if !(text.starts_with('/') || text.starts_with("~/")) {
+                return Err(Error::Relative {
+                    at: item.at().clone(),
+                    value: OsString::from(text),
+                });
+            }
+            if folder::dotted(OsStr::new(text)) {
+                return Err(Error::Dotted {
+                    at: item.at().clone(),
+                    value: OsString::from(text),
+                });
+            }
+            Ok(text.to_owned())
+        })
+        .collect()
+}
+
 pub const SETUP_CLAUDE_ENABLED: Key<bool> = Key {
     about: About {
         name: "setup.claude.enabled",
@@ -630,6 +671,7 @@ pub const SETUP_TIMER_LOGS: Key<Option<PathBuf>> = Key {
 pub struct Setup {
     pub plugin: Resolved<Option<PathBuf>>,
     pub notes: Resolved<Option<PathBuf>>,
+    pub suggest: Resolved<Vec<String>>,
     pub claude_enabled: Resolved<bool>,
     pub claude_program: Resolved<PathBuf>,
     pub codex_enabled: Resolved<bool>,
@@ -750,6 +792,7 @@ impl Settings {
         shown.extend([
             SETUP_PLUGIN.shown(&self.setup.plugin),
             SETUP_NOTES.shown(&self.setup.notes),
+            SETUP_SUGGEST.shown(&self.setup.suggest),
             SETUP_CLAUDE_ENABLED.shown(&self.setup.claude_enabled),
             SETUP_CLAUDE_PROGRAM.shown(&self.setup.claude_program),
             SETUP_CODEX_ENABLED.shown(&self.setup.codex_enabled),
@@ -861,6 +904,7 @@ pub fn load(
         setup: Setup {
             plugin: SETUP_PLUGIN.resolve(&source)?,
             notes: SETUP_NOTES.resolve(&source)?,
+            suggest: SETUP_SUGGEST.resolve(&source)?,
             claude_enabled: SETUP_CLAUDE_ENABLED.resolve(&source)?,
             claude_program: SETUP_CLAUDE_PROGRAM.resolve(&source)?,
             codex_enabled: SETUP_CODEX_ENABLED.resolve(&source)?,
@@ -897,6 +941,7 @@ mod tests {
     use std::os::unix::ffi::OsStringExt;
 
     use bilbo_settings::error::{At, Error};
+    use bilbo_settings::file::File;
     use bilbo_settings::key::{About, Default, Key, Origin, Shown, Source};
 
     use bilbo_entries::follows::Follow;
@@ -1150,6 +1195,7 @@ mod tests {
                 "derive.summary.least",
                 "setup.plugin",
                 "setup.notes",
+                "setup.suggest",
                 "setup.claude.enabled",
                 "setup.claude.program",
                 "setup.codex.enabled",
@@ -1221,6 +1267,108 @@ mod tests {
     }
 
     #[test]
+    fn each_follow_of_the_default_has_its_tool() {
+        let file = File::default();
+        let given = super::FOLLOW
+            .resolve(&Source {
+                var: &|name| (name == "HOME").then(|| OsString::from("/h")),
+                file: &file,
+            })
+            .expect("resolves");
+        let follows: Vec<(PathBuf, &str)> = given
+            .value
+            .iter()
+            .map(|follow| follow.path.clone())
+            .zip(super::FOLLOW_TOOLS)
+            .collect();
+        assert_eq!(given.value.len(), super::FOLLOW_TOOLS.len());
+        assert_eq!(
+            follows,
+            [
+                (PathBuf::from("/h/.claude/projects"), "claude"),
+                (PathBuf::from("/h/.codex/sessions"), "codex"),
+            ]
+        );
+    }
+
+    #[test]
+    fn setup_suggest_is_checked_at_load_and_not_expanded() {
+        let resolve = |text: &str| {
+            let file = File::parse(Path::new("/c.toml"), text.as_bytes()).expect("toml");
+            super::SETUP_SUGGEST.resolve(&Source {
+                var: &|_| None,
+                file: &file,
+            })
+        };
+        let none = resolve("").expect("resolves with no HOME");
+        assert_eq!(none.value, ["~/notes", "~/Notes"]);
+        assert_eq!(none.origin, Origin::Default);
+        let set = resolve("[setup]\nsuggest = [\"~/shed\", \"/home/me/garden\"]\n")
+            .expect("resolves with no HOME");
+        assert_eq!(set.value, ["~/shed", "/home/me/garden"]);
+        assert_eq!(
+            super::SETUP_SUGGEST.shown(&set).value,
+            "[\"~/shed\", \"/home/me/garden\"]"
+        );
+        assert!(
+            resolve("[setup]\nsuggest = []\n")
+                .expect("empty")
+                .value
+                .is_empty()
+        );
+        for (bad, said) in [
+            (
+                "\"/a/../b\"",
+                "setup.suggest has a . or .. component: /a/../b",
+            ),
+            ("\"~/./b\"", "setup.suggest has a . or .. component: ~/./b"),
+            ("\"notes\"", "setup.suggest is not an absolute path: notes"),
+            (
+                "\"~garden\"",
+                "setup.suggest is not an absolute path: ~garden",
+            ),
+            (
+                "\"\"",
+                "setup.suggest must be a list of paths, each absolute or starting with ~/, got \"\"",
+            ),
+            (
+                "7",
+                "setup.suggest must be a list of paths, each absolute or starting with ~/, got 7",
+            ),
+            (
+                "\"/a\\u0000b\"",
+                "setup.suggest must be a list of paths, each absolute or starting with ~/, got \"/a\\u0000b\"",
+            ),
+        ] {
+            let text = format!("[setup]\nsuggest = [\n  \"~/ok\",\n  {bad},\n]\n");
+            assert_eq!(
+                resolve(&text).expect_err("refused").to_string(),
+                format!("/c.toml:4: {said}"),
+                "{bad}"
+            );
+        }
+        let listed = settings(
+            &[
+                ("BILBO_HOME", "/h/root"),
+                ("XDG_STATE_HOME", "/h/state"),
+                ("XDG_CACHE_HOME", "/h/cache"),
+                ("BILBO_CONFIG", "/c.toml"),
+            ],
+            &[(
+                "/c.toml",
+                "follow = [{ path = \"/h/notes\", kind = \"markdown\" }]\n\n[setup]\nnotes = \"\"\nsuggest = [\"~/shed\"]\n",
+            )],
+        )
+        .expect("loads with no HOME");
+        let shown = listed.shown();
+        let row = shown
+            .iter()
+            .find(|row| row.name == "setup.suggest")
+            .expect("a row");
+        assert_eq!(row.value, "[\"~/shed\"]");
+    }
+
+    #[test]
     fn an_unknown_key_is_refused_before_any_value_is_read() {
         assert_eq!(
             settings(
@@ -1230,7 +1378,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
+                 paths.cache, paths.temp, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
                     .to_owned()
             )
         );

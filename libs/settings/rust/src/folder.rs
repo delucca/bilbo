@@ -146,7 +146,7 @@ pub fn show(path: &Path) -> String {
     quote(&path.to_string_lossy())
 }
 
-fn dotted(value: &OsStr) -> bool {
+pub fn dotted(value: &OsStr) -> bool {
     value
         .as_bytes()
         .split(|&byte| byte == b'/')

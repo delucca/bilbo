@@ -239,7 +239,10 @@ fn a_failed_call_exits_1_and_a_config_error_exits_2() {
     assert_eq!(run.code, 1, "{}", run.stderr);
     put(
         &scratch,
-        &config(&provider.url(), "").replace("llm.anthropic.model = \"claude-test-1\"\n", ""),
+        &config(&provider.url(), "").replace(
+            "llm.anthropic.model = \"claude-test-1\"\n",
+            "llm.anthropic.model = \"\"\n",
+        ),
     );
     let run = derive(&scratch, &["derive"]);
     assert_eq!(run.code, 2, "{}", run.stderr);

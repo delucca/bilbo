@@ -753,7 +753,7 @@ Whatever the kind and whatever the instruction, what derive writes is notes: par
 
 ### Turning it on
 
-Three keys must be set before anything is sent: `derive.enabled`, `llm.provider` and `derive.in`. No bilbo verb but `derive` sends anything, and `derive` sends nothing while one of the three is unset. For a provider reached by its API:
+`bilbo setup` asks for these at a terminal ([The questions](#the-questions)); by hand: three keys must be set before anything is sent: `derive.enabled`, `llm.provider` and `derive.in`. No bilbo verb but `derive` sends anything, and `derive` sends nothing while one of the three is unset. For a provider reached by its API:
 
 ```sh
 bilbo config set llm.provider anthropic
@@ -763,6 +763,8 @@ bilbo derive --dry-run
 bilbo config set derive.enabled true
 ```
 
+`llm.anthropic.model` defaults to `claude-sonnet-5-5` and `llm.openai.model` to `gpt-6.1-sol`: the second line of the block names another.
+
 For the words of a label, `derive.in` and `derive.not_in` follow the rules of `recall --in`: both reach a session by the folders it worked in and by the folders it was given.
 
 `derive.in` also names the entries a summary may be written of, and that is every kind: with the instructions bilbo ships, a Markdown file that `derive.in` names can be sent for its summary though no note is written of it ([Summaries](#summaries) says when). A kind you give an instruction in `derive.instructions` gets notes, and its summary is then written of them. A word that names sessions by their folder names the files kept from that folder too. The dry run's `summaries:` line counts what is due before anything is sent, and `derive.summary.enabled = false` asks for none.
@@ -771,7 +773,7 @@ Run `--dry-run` before `derive.enabled`: it says what a run would send, and send
 
 ### Providers
 
-A provider is who makes the models, and `llm.<provider>.via` is the way bilbo reaches them: `api` sends a request to the provider's API with a key, `tool` starts the provider's tool with its own login. Both providers take both. The provider's table, `[llm.anthropic]` or `[llm.openai]`, holds `model` and `via`. `model` has no default, and both ways read it. Each way has a table of its own under it, and only the one `via` names is used; a value in the other is still checked. Each key is in the [configuration page](configuration.md#keys).
+A provider is who makes the models, and `llm.<provider>.via` is the way bilbo reaches them: `api` sends a request to the provider's API with a key, `tool` starts the provider's tool with its own login. Both providers take both. The provider's table, `[llm.anthropic]` or `[llm.openai]`, holds `model` and `via`. `model` has a default, and both ways read it. Each way has a table of its own under it, and only the one `via` names is used; a value in the other is still checked. Each key is in the [configuration page](configuration.md#keys).
 
 By `api` a provider needs a `model` and a key. `[llm.anthropic.api]` holds `endpoint`, `version`, `key_env`, `key_command`, `headers` and `extra`; `[llm.openai.api]` holds the same without `version`. `extra` adds fields to the body of every request, and `headers` adds headers:
 
@@ -821,7 +823,7 @@ Three things no argument rules. A file of the machine that configures codex what
 
 An API key is never a value of the config file: `bilbo config` prints every value. Name the variable that holds it with `key_env`, or a program that prints it with `key_command`, both in the provider's `api` table; the program's output is in no message. The program is your own: it gets bilbo's environment as it is and runs in bilbo's state folder, within `llm.timeout`. An endpoint is printed by `bilbo config` and in errors like any value, so no key belongs in it. When a run has read the key, a setting that goes into the request and holds it (`model`, or `version`, `headers` or `extra` of the `api` table) stops the run before anything is sent, and the message names the setting, never its value; the endpoint is the exception, which the guard does not read, so no key belongs in it.
 
-A timer's run has no shell environment, so a variable your shell sets is not there. Give the key through `key_command`, with the program's full path. With systemd the unit can instead name a file of your own with `EnvironmentFile=`. Make that file private before the key goes into it:
+A timer's run has no shell environment, so a variable your shell sets is not there. Give the key through `key_command`, with the program's full path. The command typed at `bilbo setup` is saved as `["/bin/sh", "-c", "<the line>"]`. With systemd the unit can instead name a file of your own with `EnvironmentFile=`. Make that file private before the key goes into it:
 
 ```sh
 install -m 600 /dev/null <the file>
@@ -962,17 +964,41 @@ tokens in <n>, tokens out <n>, seconds <n>
 ## setup
 
 ```text
-bilbo setup [--claude <program>] [--codex <program>]
+bilbo setup [--ask] [--claude <program>] [--codex <program>]
             [--agy <program>] [--notes <folder>] [--plugin <folder>]
 bilbo setup --remove [--claude <program>] [--codex <program>]
             [--agy <program>]
 ```
 
-Makes a machine ready for bilbo: a notes folder that is followed, the plugin in Claude Code, Codex and AGY, the plugin's hooks trusted in Codex, and two timers, one that runs [`bilbo refresh`](#refresh) and one that runs [`bilbo derive`](#derive). It says what it did, a row a step. Run it again at any time, and after every new bilbo: a step that is as it should be is `kept`. `--remove` takes the plugin and the timers out again ([Removing it](#removing-it)).
+Makes a machine ready for bilbo: a notes folder that is followed, the plugin in Claude Code, Codex and AGY, the plugin's hooks trusted in Codex, and two timers, one that runs [`bilbo refresh`](#refresh) and one that runs [`bilbo derive`](#derive). It says what it did, a row a step. Run by a person at a terminal, it first asks what is not decided yet ([The questions](#the-questions)). Run it again at any time, and after every new bilbo: a step that is as it should be is `kept`. `--remove` takes the plugin and the timers out again ([Removing it](#removing-it)).
+
+### The questions
+
+`bilbo setup` asks only a person: standard input and stderr are terminals and no agent runs bilbo, as for [the prompt](#the-prompt) of `bilbo remember`. Anywhere else it asks nothing and runs from the config file, the variables, the flags and the defaults.
+
+It asks a question only while what the question would set is at its default: a key the config file, a variable or a flag sets is decided. So a second run asks nothing of what the first answered, and a tool installed later is asked about then. The questions, in order:
+
+| Question | Asked while | Writes |
+|---|---|---|
+| Which tools get the plugin | a tool that is found has its `setup.<tool>.enabled` at the default | that key, for each tool listed |
+| Whose sessions bilbo keeps | no config file declares `follow` | the `[[follow]]` tables |
+| Which folders of Markdown notes it reads | the same | the same |
+| Where agents write new notes | the question before added a folder and `setup.notes` is at its default | `setup.notes` |
+| Whether a model writes notes | `derive.enabled` is at its default, and no variable sets `llm.provider` or a provider's `via` | `derive.enabled`; with a yes also `llm.provider`, the provider's `via`, `derive.in` and, for an API, its `key_command`, each where the answer changes it; through Claude Code's login also `llm.anthropic.tool.program`, while you have not set it |
+
+An answer is typed, then Enter: numbers apart by spaces or commas, `0` for none, a path (a leading `~/` is your home folder) or a word. An empty answer takes what the question says it takes, and that is saved too: a no to the last question is `derive.enabled = false`. A list `follow` that a file already declares is decided, whoever wrote it: `bilbo setup --ask` asks about it.
+
+The third question offers the vaults Obsidian lists and the folders of [`setup.suggest`](configuration.md#keys) that are there, and takes a path a line, as many as you type. To find them it reads Obsidian's `obsidian.json` and looks whether each folder is there; it walks no folder. On macOS it neither offers nor takes a folder in `~/Documents`, `~/Desktop`, `~/Downloads`, `~/Library/Mobile Documents` (iCloud Drive) or `/Volumes`: macOS keeps a timer's run out of them, whatever a terminal can read. Setup says so for a suggested folder and for a folder typed to be added; a folder bilbo follows already is kept as it is, and nothing is said for it. Move it, or give bilbo access in System Settings and follow it by hand with [`bilbo remember --follow`](#follows). bilbo writes no file in a folder you add here. The fourth is asked only then: it names the one folder the note skill writes in, bilbo's own or one you added. With `--notes` it is not asked: when you added a folder at the third, the flag's folder is saved in `setup.notes` when no variable sets it and its path holds no control character, so the note skill still finds one notes folder. A folder that lies in that one or holds it is refused, and so is a path that holds a control character.
+
+The last question is the one that sends text, and among the file's keys it goes by `derive.enabled` alone: a provider, a `via` or a `key_command` you set by hand decides nothing, and you are still asked. With a no, bilbo sends nothing to a model. With a yes, the `derive` timer can send the text of what you then name to a model of that provider, as it stops growing; the model writes notes, and summaries while they are on, and bilbo keeps them. A yes asks what may be sent, a name a line, in the words [`derive.in`](#turning-it-on) takes, and for an API the command that prints the key ([The key](#the-key)). Words name every session whose file's path, or a folder it worked in, holds them, every Markdown file whose path holds them, in a folder's name or its own, and every entry tagged with them: a project's name also names the notes under any folder of that name, bilbo's own notes folder among them when its path holds the word. The command is saved to run through `/bin/sh`, as `key_command = ["/bin/sh", "-c", "<what you typed>"]`, so it is quoted as in a shell; give its program's full path, since a timer's run has none of your shell's `PATH`. Never put the key itself in the command: the config file keeps the command as typed, and `bilbo config` prints it. Have the command read the key from a keychain or a private file. Where one of the two is set already, an empty answer keeps it. A yes writes no model: `llm.<provider>.model` has a default. Claude Code's login is offered when setup finds the program `llm.anthropic.tool.program` names, a name on its `PATH` or a full path; a yes through it saves that program's full path in the key, unless you set the key yourself, so a timer's run starts it whatever its `PATH`. Codex's own login is not offered: it is the step by hand of [Providers](#providers).
+
+Nothing is saved and nothing is installed before the last answer. The end of input at a question ends the run there, with exit 0 and the machine as it was. After the last answer, what the answers change goes into the config file in one write, stderr says `saved the answers in <file>`, and the steps run; an `--ask` run whose answers change nothing says `no answer changed` and saves no answer; the steps then run as in a run that asks nothing, and the `notes` step can still make its folder and save its follow. Only what an answer changes is written: a line for a key the file did not set, a new value for a key you answered otherwise, a `[[follow]]` table at the file's end, and under `--ask` a session folder's table taken out. The write goes only while the file is still what setup read before the first question; otherwise nothing is written, the run says `the config changed while setup asked; run bilbo setup again`, and exits 2. A file bilbo does not write (a link, as a Nix-managed one is; a read-only file; a key where [`bilbo config set`](#set) would refuse it; a `follow` written as an inline array that an answer would change) is left as it was: the run prints the keys and the tables to set by hand, runs no step and exits 2. For a file something generates, set them in what generates it.
+
+`bilbo setup --ask` asks every question again, with what is set now as the empty answer, and changes only what you answer; it can take a session folder out of `follow`. A key a variable sets is said, and left as it is. `bilbo config set` changes one answer. `--ask` with no person at a terminal is a usage error. `bilbo setup --remove` asks nothing and clears no answer.
 
 ### Before it writes
 
-A usage or config error, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, and a folder setup would make or write notes into inside the root, by its own path or through a link, end the run with exit 2 before anything is written or started. Those folders are the notes folder, one that is followed already among them; the config file's folder, when a follow is to be saved; the timers' logs; and the units' folder. It opens no store and waits for no bilbo that writes one.
+A usage or config error, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, and a folder setup would make or write notes into inside the root, by its own path or through a link, end the run with exit 2 before anything is written or started. Those folders are the notes folder, one that is followed already among them; the config file's folder, when a follow is to be saved; the timers' logs; and the units' folder. It opens no store and waits for no bilbo that writes one. With a person at a terminal these checks are made before the first question, and again on what the answers give before they are saved: an answer setup would refuse saves nothing, and no step runs. The config file's folder is then checked whatever the notes step would do.
 
 ### The steps
 
@@ -980,7 +1006,7 @@ Seven, in this order. No step stops the next, but `codex-hooks`, which runs only
 
 | Step | What it sees to |
 |---|---|
-| `notes` | The folder [`setup.notes`](configuration.md#keys) names is there and is a `[[follow]]` of the kind `markdown` in the config file, written as [`bilbo remember --follow`](#follows) writes one. With the key at its default and a Markdown folder followed already, that folder is kept and none is made. A folder followed as another kind, or with no kind, fails the step: give its follow `kind = "markdown"`. |
+| `notes` | The folder [`setup.notes`](configuration.md#keys) names is there and is a `[[follow]]` of the kind `markdown` in the config file, written as [`bilbo remember --follow`](#follows) writes one. With the key at its default and a Markdown folder followed already, that folder is kept and none is made. A folder followed as another kind, or with no kind, fails the step: give its follow `kind = "markdown"`. After a run that saved answers, a follow this step would have saved went in with them: the row then says only that the folder was made, or that it is kept. |
 | `claude` | Claude Code has the marketplace `bilbo` from the plugin's folder and the plugin `bilbo@bilbo` from it, in the user's scope, turned on. |
 | `codex` | The same in Codex, at this bilbo's version and installed from the plugin's folder. |
 | `codex-hooks` | Codex lists exactly the hooks the plugin's `hooks/hooks.json` declares, each with that file's command, matcher and timeout, turned on, not run in the background (`async`) and with no limit on the context it adds, and trusts them: Codex skips a plugin's hook it does not trust, in silence. A hook Codex lists with another command, as `async` or with such a limit is not trusted, and the step fails. The trust is written through `codex app-server`, for bilbo's hooks alone, beside every other entry Codex keeps. |
@@ -1018,7 +1044,7 @@ refresh-timer<TAB>installed<TAB>every 10m, log /home/me/.local/state/bilbo/timer
 derive-timer<TAB>installed<TAB>every 30m, log /home/me/.local/state/bilbo/timer/derive.log; derive.enabled is false in the config and the unit
 ```
 
-The second field is `installed` (it was not there), `updated` (it was there and not as wanted; the detail says how), `kept`, `skipped` (it cannot be done here, or you keep the tool out) or `failed` (the detail says why). A step is `installed` or `updated` only after setup looked again and found it so. The `derive-timer` row ends with the first of `derive.enabled`, `llm.provider` and `derive.in` that the config file and the unit leave false or empty; `derive` sends nothing while one is. The row reads the config file and the variables the unit carries, and none of your shell's `BILBO_DERIVE_` or `BILBO_LLM_` variables. It speaks for those two alone: a variable a systemd drop-in or the manager's own environment sets for the service is not in it. A tab or a line feed in a path is written `\t` or `\n`. When a step failed, standard error says which: `1 step failed: codex; bilbo setup tries it again` (`bilbo setup --remove tries it again` after a removal). Before that line, standard error holds what the `notes` step's save said, in the words of `bilbo remember --follow`: the lines to add to a config file setup cannot write, or a warning that the file's folder could not be synced.
+The second field is `installed` (it was not there), `updated` (it was there and not as wanted; the detail says how), `kept`, `skipped` (it cannot be done here, or you keep the tool out) or `failed` (the detail says why). A step is `installed` or `updated` only after setup looked again and found it so. The `derive-timer` row ends with the first of `derive.enabled`, `llm.provider` and `derive.in` that the config file and the unit leave false or empty; `derive` sends nothing while one is. The row reads the config file and the variables the unit carries, and none of your shell's `BILBO_DERIVE_` or `BILBO_LLM_` variables. It speaks for those two alone: a variable a systemd drop-in or the manager's own environment sets for the service is not in it. A tab or a line feed in a path is written `\t` or `\n`. When a step failed, standard error says which: `1 step failed: codex; bilbo setup tries it again` (`bilbo setup --remove tries it again` after a removal). Before that line, standard error holds what the `notes` step's save said, in the words of `bilbo remember --follow`: the lines to add to a config file setup cannot write, or a warning that the file's folder could not be synced. A run whose answers were saved says the saved line on standard error before the first row.
 
 ### Removing it
 
@@ -1038,12 +1064,12 @@ It leaves the notes folder and its files, the `[[follow]]` and every other line 
 
 ### With home-manager
 
-The flake's `homeManagerModules.default` puts the package on the profile and runs `bilbo setup` at each activation, with a `PATH` that opens with the profile's `bin`, so a tool the profile holds is found; `programs.bilbo.claude`, `.codex` and `.agy` name a program that is elsewhere, and `.notes` the notes folder. `programs.bilbo.tools.claude`, `.codex` and `.agy` are each false or true: false keeps bilbo setup off that tool; true leaves it to `setup.<tool>.enabled` in the config file, which is true unless set. It sets the four `XDG_` folders to home-manager's and unsets `BILBO_HOME` and `BILBO_CONFIG`, so the units hold the same folders whatever shell activates. It unsets every `BILBO_SETUP_` variable of the shell that activates before it sets its own: in an activation these options and the config file are the only sources of setup's keys. And it gives `CODEX_HOME` and `CLAUDE_CONFIG_DIR` the values `home.sessionVariables` has for them, unset when it has none, so an activation from a shell and one from a service install into the same tool homes. It writes no config file and has no option for a removal. A setup that fails does not fail the activation: its rows and its last line say what is left. Activate again to try a failed step again. A `bilbo setup` typed into a shell is not the same run: it has not the activation's switches, folders and `PATH`, and would install into a tool `tools.<tool>` keeps out.
+The flake's `homeManagerModules.default` puts the package on the profile and runs `bilbo setup` at each activation, with a `PATH` that opens with the profile's `bin`, so a tool the profile holds is found; `programs.bilbo.claude`, `.codex` and `.agy` name a program that is elsewhere, and `.notes` the notes folder. `programs.bilbo.tools.claude`, `.codex` and `.agy` are each false or true: false keeps bilbo setup off that tool; true leaves it to `setup.<tool>.enabled` in the config file, which is true unless set. It sets the four `XDG_` folders to home-manager's and unsets `BILBO_HOME` and `BILBO_CONFIG`, so the units hold the same folders whatever shell activates. It unsets every `BILBO_SETUP_` variable of the shell that activates before it sets its own: in an activation these options and the config file are the only sources of setup's keys. And it gives `CODEX_HOME` and `CLAUDE_CONFIG_DIR` the values `home.sessionVariables` has for them, unset when it has none, so an activation from a shell and one from a service install into the same tool homes. It writes no config file and has no option for a removal. A setup that fails does not fail the activation: its rows and its last line say what is left. Activate again to try a failed step again. A `bilbo setup` typed into a shell is not the same run: it has not the activation's switches, folders and `PATH`, and would install into a tool `tools.<tool>` keeps out. The activation gives setup no terminal at standard input, so it asks nothing, also when you type home-manager switch.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | no step failed |
-| 1 | a step failed |
-| 2 | usage or config error, `--notes` or `--plugin` with `--remove`, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, or a folder setup would make or write notes into inside the root |
+| 0 | no step failed, or the input ended at a question |
+| 1 | a step failed, or an answer could not be read, or a `--notes` folder refused before the save |
+| 2 | usage or config error, `--notes` or `--plugin` with `--remove`, `--ask` with `--remove` or with no person at a terminal, a config file the answers cannot be written into, or one that changed while setup asked, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, or a folder setup would make or write notes into inside the root |

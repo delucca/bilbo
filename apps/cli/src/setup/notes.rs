@@ -40,7 +40,7 @@ pub struct Decision {
     pub followed: bool,
 }
 
-fn canonical_of(path: &Path) -> PathBuf {
+pub(super) fn canonical_of(path: &Path) -> PathBuf {
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let mut here = path.to_path_buf();
     loop {
@@ -62,7 +62,7 @@ fn canonical_of(path: &Path) -> PathBuf {
     }
 }
 
-fn looked_at(path: &Path) -> Result<Option<bool>, std::io::Error> {
+pub(super) fn looked_at(path: &Path) -> Result<Option<bool>, std::io::Error> {
     match fs::metadata(path) {
         Ok(meta) => Ok(Some(meta.is_dir())),
         Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {

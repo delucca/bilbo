@@ -38,11 +38,13 @@ pub trait Steps {
     fn keep(&mut self, text: &str, draft: &mut Draft<'_>) -> Result<Outcome, Failure>;
 }
 
+pub const SHELL: &str = "/bin/sh";
+
 pub fn command(editor: &OsStr, file: &Path) -> (&'static str, Vec<OsString>) {
     let mut text = editor.to_os_string();
     text.push(" \"$@\"");
     (
-        "/bin/sh",
+        SHELL,
         vec![
             OsString::from("-c"),
             text,
