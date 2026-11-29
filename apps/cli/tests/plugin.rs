@@ -498,9 +498,6 @@ fn a_skills_allowed_tools_are_the_ones_the_plan_lists() {
             "Bash(bilbo remember *)",
             "Bash(bilbo recall *)",
             "Bash(bilbo read *)",
-            "Bash(test -e *)",
-            "Bash(test -f *)",
-            "Bash(test -L *)",
             "Bash(realpath *)",
             "Bash(ls *)",
             "Bash(mv -n *)",
@@ -554,8 +551,8 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
             "bilbo read '<that part>'",
             "bilbo recall --page 2 --in='<folder>' --kind markdown -- '<words of the subject>'",
             "ls -R '<folder>'",
-            "test -e '<path>'",
-            "test -L '<path>'",
+            "bilbo remember '<folder>' --kind markdown",
+            "realpath '<path>'",
             "bilbo remember '<path>'",
             "bilbo remember '<path>'",
             "bilbo read '<id>'",
@@ -632,6 +629,157 @@ fn the_note_skill_finds_one_notes_folder_or_stops() {
         ]
     );
     assert!(!tools.contains(&"Bash(bilbo config)".to_owned()));
+}
+
+#[test]
+fn the_note_skill_tells_a_free_name_by_a_look_whose_answer_shows() {
+    let note = read("plugins/bilbo/skills/note/SKILL.md");
+    let start = note.find("4. **A new note.**").expect("step 4");
+    let end = note.find("5. **An update.**").expect("step 5");
+    let step = &note[start..end];
+    let at = |text: &str| {
+        step.find(text)
+            .unwrap_or_else(|| panic!("step 4 holds {text:?}"))
+    };
+    let free = at("The name is free only when Read answers that no file is there.");
+    let write = at("2. Write the file with Write");
+    let block = at("```bash\n      realpath '<path>'\n      ```");
+    let keep = at("3. Keep it");
+    let prints = at("It prints `<path>` again, byte for byte.");
+    assert!(free < write && write < block && block < prints && prints < keep);
+    assert!(!step.contains("test -e"));
+    assert!(!step.contains("test -L"));
+    let link = at("`realpath '<path>'`. When it prints a path other than `<path>`");
+    let unread = at("Read nothing there");
+    let reads = at("read `<path>` with Read");
+    assert!(link < unread && unread < reads && reads < free);
+    let refused = at("When the session refused `realpath`, you cannot tell a link at the name");
+    assert!(link < refused && refused < free);
+    assert!(!step[..link].contains("Read"));
+}
+
+#[test]
+fn the_note_skill_takes_a_folder_for_empty_only_when_bilbo_saw_all_of_it() {
+    let note = read("plugins/bilbo/skills/note/SKILL.md");
+    let start = note
+        .find("3. **Find a note on the subject.**")
+        .expect("step 3");
+    let end = note.find("4. **A new note.**").expect("step 4");
+    let step = &note[start..end];
+    let block = step
+        .find("bilbo remember '<folder>' --kind markdown\n   ```")
+        .expect("the remember block");
+    let after = &step[block..];
+    let close = after.find("**With the note,**").expect("the way on");
+    let items = &after[..close];
+    let first = items
+        .find(
+            "- `refused 0` and the line `nothing to keep: markdown claims no file under <folder>`",
+        )
+        .expect("the first item");
+    let second = items
+        .find("- `refused 0` and no such line")
+        .expect("the second item");
+    let third = items.find("- Any other count").expect("the third item");
+    let fourth = items
+        .find("- No such first line: bilbo did not say what it saw")
+        .expect("the fourth item");
+    assert!(first < second && second < third && third < fourth);
+    assert!(step.contains("(`Permission denied`)"));
+    assert!(!step.contains("bilbo now keeps every note"));
+    assert!(items[first..second].contains("Do not search again"));
+    assert!(items[third..].contains("you do not know that there is none"));
+    let said = "nothing to keep: markdown claims no file under <folder>";
+    assert_eq!(step.matches(said).count(), 1);
+    assert!(items[first..second].contains(said));
+}
+
+#[test]
+fn the_note_skill_asks_no_look_whose_answer_does_not_show() {
+    let note = read("plugins/bilbo/skills/note/SKILL.md");
+    for test in ["test -e", "test -f", "test -L"] {
+        assert!(!note.contains(test), "the skill asks {test:?}");
+    }
+    let part = |from: &str, to: &str| {
+        let start = note.find(from).unwrap_or_else(|| panic!("{from:?}"));
+        let end = start + note[start..].find(to).unwrap_or_else(|| panic!("{to:?}"));
+        &note[start..end]
+    };
+    let rename = part("6. **A rename.**", "7. **A delete.**");
+    let link = rename
+        .find("`realpath '<new path>'`. When it prints a path other than `<new path>`")
+        .expect("the rename's link look");
+    let unread = rename.find("read nothing there").expect("the stop unread");
+    let free = rename
+        .find("read `<new path>` with Read, and go on only when it answers that no file is there")
+        .expect("the rename's free name");
+    let moved = rename.find("mv -n '<old path>'").expect("the move");
+    let seen = rename
+        .find("Read answers that no file is at `<old path>`; `realpath '<new path>'` prints `<new path>` again, byte for byte; and Read shows the note's text at `<new path>`")
+        .expect("the rename's three looks");
+    assert!(link < unread && unread < free && free < moved && moved < seen);
+    let refused = rename
+        .find("When a look is refused, you do not know what the move did")
+        .expect("the rename's refused look");
+    assert!(seen < refused);
+    let stopped = rename
+        .find("When the session refused `realpath`, stop the rename, and read nothing there.")
+        .expect("the rename's refused realpath");
+    assert!(free < stopped && stopped < moved);
+    let delete = part("7. **A delete.**", "8. **A note with no file.**");
+    let rm = delete.find("rm '<path>'").expect("the rm");
+    let gone = delete
+        .find("say that the file was not removed")
+        .expect("the delete's stop");
+    let refused = delete
+        .find("When the read is refused, you do not know whether the file is gone")
+        .expect("the delete's refused read");
+    assert!(rm < gone && gone < refused);
+    assert!(!delete.contains("or Read does not answer that no file is at"));
+    for (name, text, operand, instruction) in [
+        (
+            "From a file to its entry",
+            part("## From a file to its entry", "## Before it touches a file"),
+            "realpath '<its path>'",
+            "read it with Read",
+        ),
+        (
+            "the second check",
+            part(
+                "2. **The path is a file.**",
+                "3. **The path is the label's.**",
+            ),
+            "realpath '<path>'",
+            "then Read shows",
+        ),
+    ] {
+        let link = text.find(operand).expect(name);
+        let read = text.find("Read").expect(name);
+        let reading = text.find(instruction).expect(name);
+        assert!(
+            link < read && link < reading,
+            "{name}: the link is asked before any read"
+        );
+    }
+    let entry = part("## From a file to its entry", "## Before it touches a file");
+    let refused = entry
+        .find("A read that is refused is no answer")
+        .expect("the refused read");
+    let passed = entry
+        .find("A file that fails one of them")
+        .expect("the file passed over");
+    assert!(refused < passed);
+    let unknown = entry
+        .find("When the session refused `realpath`, you do not know: do not pass the file over")
+        .expect("the refused link look");
+    assert!(unknown < passed);
+    let place = part("## Before a write in place", "## After every keep");
+    let count = place.find("`ls -ld '<path>'`").expect("the count");
+    let refused = place
+        .find("When the session refuses `ls` there")
+        .expect("the refused look");
+    let stop = place.find("write nothing into the file").expect("the stop");
+    assert!(count < refused && refused < stop);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 name: note
 description: Keeps what a later session should know as a bilbo note, which is a Markdown file in the notes folder bilbo follows, such as a decision, gotcha, plan or finding. Use for "note this", "save this as a decision/gotcha/plan", "keep this for later sessions", or when this session settled something durable. NOT for a passing "note that..." in conversation, or for searching notes (recall).
 license: Apache-2.0
-allowed-tools: Bash(bilbo config setup.notes), Bash(bilbo config follow), Bash(bilbo remember *), Bash(bilbo recall *), Bash(bilbo read *), Bash(test -e *), Bash(test -f *), Bash(test -L *), Bash(realpath *), Bash(ls *), Bash(mv -n *), Read, Write, Edit
+allowed-tools: Bash(bilbo config setup.notes), Bash(bilbo config follow), Bash(bilbo remember *), Bash(bilbo recall *), Bash(bilbo read *), Bash(realpath *), Bash(ls *), Bash(mv -n *), Read, Write, Edit
 ---
 
 # note
@@ -110,19 +110,33 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
 
    Take each file there whose name bears on the subject through "From a file to its entry", below the steps. Open none of them before: that section first sees that a file is a note's file of this folder, and only then reads it and hands it to bilbo. When it gives the entry of a file on the subject, that file is the note. When no file there is on the subject, there is no note.
 
+   When the session refuses the listing, as a headless one does outside its working directories, or the listing says that it could not read a folder in it (`Permission denied`), have bilbo look in its place:
+
+   ```bash
+   bilbo remember '<folder>' --kind markdown
+   ```
+
+   Go by the first line it prints on standard output, which ends in `refused <n>`, and by its lines on stderr:
+
+   - `refused 0` and the line `nothing to keep: markdown claims no file under <folder>`: bilbo saw the whole folder, and it holds no note. There is no note. Do not search again: with no store yet the search would say `no store` once more.
+   - `refused 0` and no such line: bilbo saw the whole folder. Run the search of this step again from its start, and go by it. When it still sends you to the folder, you cannot look: report what both printed, and stop. Write no new note.
+   - Any other count: bilbo did not see the whole folder, and a note on the subject can stand in the part it did not see. Run the search again all the same: a note it finds on the subject is the note. When it finds none, or sends you to the folder again, you do not know that there is none: report the lines that say `refused`, and stop. Write no new note.
+   - No such first line: bilbo did not say what it saw. Report what it printed on stderr, whole, and stop. Write no new note.
+
    **With the note,** go on with what you came for: an update (step 5), a rename (step 6) or a delete (step 7). **With no note,** write a new one (step 4) when you came to write. When you came to rename or delete, say that no note on the subject was found, and stop: write none.
 
 4. **A new note.** Only when step 3 found no note and you came to write one.
 
-   1. Pick `<folder>/<kind>-<topic>.md`: `<kind>-<topic>.md` is one name, with no `/`, no backslash and no control character, that ends in `.md` in lower case, and the file stands directly in `<folder>`. This is `<path>`. See that nothing is at it: both of these must fail.
+   1. Pick `<folder>/<kind>-<topic>.md`: `<kind>-<topic>.md` is one name, with no `/`, no backslash and no control character, that ends in `.md` in lower case, and the file stands directly in `<folder>`. This is `<path>`. See that nothing is at it, the link first: `realpath '<path>'`. When it prints a path other than `<path>`, the name answers for another path, through a link or through another spelling: it is not free. Read nothing there, and pick another name. When it printed `<path>` again, or ran and said that there is no such file, read `<path>` with Read. When the session refused `realpath`, you cannot tell a link at the name: read nothing there, and pick another name; when every look is refused, stop and say so. The name is free only when Read answers that no file is there. Do not ask `test` here: it prints nothing, and some sessions show no exit code for it.
+
+      When Read shows a file's text, the name is taken: use none of that text. A name that is taken is another note's. Take the file at it through "From a file to its entry", with no look at the folder: when it is on the subject and its entry is found, it is the note, and what you do is an update (step 5). When it is not on the subject, or is no note's file of this folder, pick another name. When Read answers anything else, a refusal or a folder, you do not know that the name is free: pick another name, and when every read is refused, stop and say so. A name where a look saw something is never written: nothing you saw is ever overwritten. A name that another writer takes between this look and your write is the limit "Where the guards stop" names.
+   2. Write the file with Write: plain Markdown that starts with its `# ` title, with no frontmatter. Then see that it stands at its own name:
 
       ```bash
-      test -e '<path>'
-      test -L '<path>'
+      realpath '<path>'
       ```
 
-      The second catches a link that points nowhere, which the first takes for a free name. A name that is taken is another note's. Take the file at it through "From a file to its entry", with no look at the folder: when it is on the subject and its entry is found, it is the note, and what you do is an update (step 5). When it is not on the subject, or is no note's file of this folder, pick another name. A name where a look saw something is never written: nothing you saw is ever overwritten. A name that another writer takes between these looks and your write is the limit "Where the guards stop" names.
-   2. Write the file with Write: plain Markdown that starts with its `# ` title, with no frontmatter.
+      It prints `<path>` again, byte for byte. Any other path means a link that points nowhere stood at the name, which Read takes for a free one, and your text went to the path that printed: say so, with both paths, keep nothing, and stop.
    3. Keep it, then say what "After every keep" asks:
 
       ```bash
@@ -158,7 +172,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
       - **Its extension:** the name ends in `.md`, in lower case, after a name of its own that does not start with a dot: a note renamed to `n.MD` or to `.md` would be withdrawn and never kept again.
       - **Its characters:** the whole of `<new path>`, its folders' names too, holds no backslash and no control character, so its label can be read back.
 
-      Then see that nothing is at the new path: `test -e '<new path>'` and `test -L '<new path>'` both fail. A name that is taken stops the rename. A new name that differs from the old one only in case is taken where the volume folds case: this skill does no such rename, so stop there too and say so.
+      Then see that nothing is at the new path, the link first: `realpath '<new path>'`. When it prints a path other than `<new path>`, the name answers for another path, through a link or through another spelling: stop the rename, and read nothing there. When it printed `<new path>` again, or ran and said that there is no such file, read `<new path>` with Read, and go on only when it answers that no file is there. When the session refused `realpath`, stop the rename, and read nothing there. A name that is taken stops the rename, and so does any other answer. A new name that differs from the old one only in case is taken where the volume folds case: this skill does no such rename, so stop there too and say so.
    3. Read the file's own id, as the fourth check reads it.
       - **None:** see that the file has one name only ("Before a write in place"), then write the entry's id. A file with no frontmatter gets three lines at its very top, `---`, `id: <id>`, `---`, and an empty line before its title; a file with a frontmatter block gets the line `id: <id>` right after the opening `---`. The line is `id:`, one space, the 26 characters, and nothing after. Then read the file's own id again: it must now be the entry's. If it is not, stop and say so, and move nothing.
       - **The entry's id:** go on.
@@ -166,7 +180,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
    4. ```bash
       mv -n '<old path>' '<new path>'
       ```
-   5. See what the move did: nothing answers at the old name any more (`test -e '<old path>'` and `test -L '<old path>'` both fail) and a regular file is at the new one (`test -f '<new path>'` holds). When the look does not show the move, stop and say so: the `mv` was not run, or it failed, or another file took the name first.
+   5. See what the move did, with looks that answer in words: Read answers that no file is at `<old path>`; `realpath '<new path>'` prints `<new path>` again, byte for byte; and Read shows the note's text at `<new path>`. When a look shows another thing, stop and say so: the `mv` was not run, or it failed, or another file took the name first. When a look is refused, you do not know what the move did: stop too, say what `mv` printed and which look was refused, and name no cause.
    6. ```bash
       bilbo remember '<new path>'
       ```
@@ -185,7 +199,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
    3. ```bash
       rm '<path>'
       ```
-      When `rm` was not run, or fails, or something is still at the path after it (`test -e '<path>'` or `test -L '<path>'` holds), stop here: say that the file was not removed, and run neither step 4 nor step 5.
+      After it, read `<path>` with Read, and go on only when it answers that no file is there. When `rm` was not run, or fails, or the read shows that something is still at `<path>`, stop here: say that the file was not removed, and run neither step 4 nor step 5. When the read is refused, you do not know whether the file is gone: stop here too, say what `rm` printed and that the look after it was refused, and say neither that the file was removed nor that it was not.
    4. ```bash
       bilbo forget '<id>'
       ```
@@ -219,8 +233,8 @@ A file you found on disk, in the folder's list (step 3) or at a name you wanted 
 
 1. **See that it is a note's file of this folder, before you open it or hand it to bilbo:**
    - its name ends in `.md`, in lower case, and neither the name nor a folder between `<folder>` and the file starts with a dot;
-   - it is a regular file and no link: `test -f '<its path>'` holds and `test -L '<its path>'` fails;
-   - `realpath '<its path>'` prints `<its path>` again, byte for byte.
+   - it is no link: `realpath '<its path>'` prints `<its path>` again, byte for byte. A link at the name prints another path, or none. When the session refused `realpath`, you do not know: do not pass the file over. Stop, say so, and write no new note;
+   - it is a regular file: read it with Read only now, after the look above. Read shows its text; for a folder, or a name with no file, it answers otherwise. A read that is refused is no answer: you do not know what the file holds, so do not pass it over. Stop, say so, and write no new note.
 
    A file that fails one of them is no note of this folder: neither read nor keep it. Pass it over, and say which look failed when it is the one file you came for. A link in the notes folder can name a file anywhere on the machine, and `bilbo remember` would keep that file under its real path.
 2. **Read it.** A byte-order mark at its start stops you here, as at the fourth check. Otherwise see whether it is on the subject. When it is not, it is another note: go back to the step that sent you here.
@@ -247,7 +261,7 @@ Before it edits, renames or removes a note's file it shows all of these, in this
 First resolve the file's path, and for a move its new path too: when either stands under one of the paths kept in step 1, touch nothing, say that the file is in a folder of the person's own, which this skill only reads, and stop.
 
 1. **The entry.** `bilbo read` gave an entry of the kind `markdown` whose label is `file:<path>`. The printed path holds no backslash: `bilbo read` prints a control character inside a name (a line end, a tab) as an escape that starts with a backslash, and a real backslash as itself, so a path with a backslash in it can be the name of two different files. Stop there, before any change, and say so.
-2. **The path is a file.** `<path>` itself is a regular file and no link (`test -f '<path>'`, and `test -L '<path>'` fails), and lies inside the notes folder.
+2. **The path is a file.** `<path>` itself is a regular file and no link, and lies inside the notes folder. Two looks say so, each in words, in this order: `realpath '<path>'` prints `<path>` again, byte for byte, where a link at the name prints another path, or none; then Read shows the file's text, where a folder, or a name with no file, gets another answer.
 3. **The path is the label's.** `realpath '<path>'` prints `<path>` again, byte for byte. A folder above the file that became a link, or another spelling that answers for the name, fails here.
 4. **The file's own id.** A byte-order mark at the file's start stops you here: bilbo reads an id behind it, and this check does not. A file gives an id only in a block at its top: its very first line is `---`, and the first later line that is `---` closes it. Look at the first line between the two that starts with `id:`:
    - there is none, or the file opens with no such block: the file gives no id. Go on.
@@ -266,7 +280,7 @@ A hit that fails one of them is no note you may touch; say which check failed.
 
 ## Before a write in place
 
-Before you write into a file in place (the edit of step 5, or the `id` line of step 6), see that it has one name only: `ls -ld '<path>'` shows a link count of 1. A file with a second name is another path's file too, and a write in place would change both: stop and say so. A delete and a move need no such look.
+Before you write into a file in place (the edit of step 5, or the `id` line of step 6), see that it has one name only: `ls -ld '<path>'` shows a link count of 1. A file with a second name is another path's file too, and a write in place would change both: stop and say so. No other look this skill may run counts a file's names. When the session refuses `ls` there, as a headless one does outside its working directories, you do not know the count: write nothing into the file, say that the look was refused and that a session started in the notes folder, or given it, can make the change, and stop. A delete and a move need no such look.
 
 ## After every keep
 
