@@ -2,7 +2,10 @@ use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::process::{Command, Stdio};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +16,7 @@ use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 
 use super::binary;
 
-const ENV: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("LANG", "en_US.UTF-8")];
+pub(crate) const ENV: [(&str, &str); 2] = [("TERM", "xterm-256color"), ("LANG", "en_US.UTF-8")];
 
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -29,12 +32,7 @@ struct Seen {
     terminal: String,
 }
 
-fn capture(command: Command, tty: &Tty) -> Seen {
-    capture_within(command, tty, Stdio::piped(), DEADLINE)
-}
-
-fn capture_within(mut command: Command, tty: &Tty, other: Stdio, deadline: Duration) -> Seen {
-    command.stdin(Stdio::null());
+fn open_pty() -> (rustix::fd::OwnedFd, File) {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pty master");
     grantpt(&master).expect("grantpt");
     unlockpt(&master).expect("unlockpt");
@@ -44,6 +42,31 @@ fn capture_within(mut command: Command, tty: &Tty, other: Stdio, deadline: Durat
         .write(true)
         .open(OsStr::from_bytes(name.to_bytes()))
         .expect("the pty slave");
+    (master, slave)
+}
+
+fn drain(master: &rustix::fd::OwnedFd, into: &mut Vec<u8>, wait: Duration) -> usize {
+    let wait = Timespec {
+        tv_sec: i64::try_from(wait.as_secs()).expect("seconds"),
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    };
+    poll(&mut [PollFd::new(master, PollFlags::IN)], Some(&wait)).expect("poll");
+    let mut buffer = [0u8; 4096];
+    let mut got = 0;
+    while let Ok(count) = read(master, &mut buffer) {
+        into.extend_from_slice(&buffer[..count]);
+        got += count;
+    }
+    got
+}
+
+fn capture(command: Command, tty: &Tty) -> Seen {
+    capture_within(command, tty, Stdio::piped(), DEADLINE)
+}
+
+fn capture_within(mut command: Command, tty: &Tty, other: Stdio, deadline: Duration) -> Seen {
+    command.stdin(Stdio::null());
+    let (master, slave) = open_pty();
     let on_terminal = || Stdio::from(slave.try_clone().expect("a slave handle"));
     match tty {
         Tty::Stdout => command.stdout(on_terminal()).stderr(other),
@@ -65,21 +88,11 @@ fn capture_within(mut command: Command, tty: &Tty, other: Stdio, deadline: Durat
     fcntl_setfl(&master, flags | OFlags::NONBLOCK).expect("nonblocking");
     let started = Instant::now();
     let mut terminal = Vec::new();
-    let mut buffer = [0u8; 4096];
     let status = loop {
         // Asked before the drain: whatever the command wrote before it exited is then drained.
         let exited = child.try_wait().expect("try_wait");
-        let wait = Timespec {
-            tv_sec: 0,
-            tv_nsec: 20_000_000,
-        };
-        poll(&mut [PollFd::new(&master, PollFlags::IN)], Some(&wait)).expect("poll");
-        let mut got = 0;
         // The slave stays open here, so a drained master would block, not end.
-        while let Ok(count) = read(&master, &mut buffer) {
-            terminal.extend_from_slice(&buffer[..count]);
-            got += count;
-        }
+        let got = drain(&master, &mut terminal, Duration::from_millis(20));
         match exited {
             Some(status) if got == 0 => break status,
             Some(_) => {}
@@ -405,4 +418,306 @@ fn a_setup_whose_standard_input_is_no_terminal_asks_nothing() {
     assert_eq!(seen.code, code);
     assert_eq!(seen.piped, rows);
     assert_eq!(seen.terminal, terminal);
+}
+
+pub(crate) enum Step<'a> {
+    Wait(&'a str),
+    Type(&'a str),
+    End,
+    Interrupt,
+    Do(&'a mut dyn FnMut()),
+}
+
+#[derive(Debug)]
+pub(crate) struct Talk {
+    pub(crate) code: Option<i32>,
+    pub(crate) signal: Option<i32>,
+    pub(crate) piped: String,
+    pub(crate) terminal: String,
+}
+
+fn unpainted(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
+    let mut plain = String::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('\x1b') {
+        plain.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let paint = rest.strip_prefix("\x1b[").and_then(|tail| {
+            let digits = tail.find(|c: char| !c.is_ascii_digit() && c != ';')?;
+            tail[digits..].starts_with('m').then_some(digits + 3)
+        });
+        match paint {
+            Some(length) => rest = &rest[length..],
+            None => {
+                plain.push('\x1b');
+                rest = &rest[1..];
+            }
+        }
+    }
+    plain.push_str(rest);
+    plain
+}
+
+fn ended(child: &Child) -> bool {
+    use rustix::process::{WaitId, WaitIdOptions, waitid};
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    waitid(
+        WaitId::Pid(rustix::process::Pid::from_child(child)),
+        options,
+    )
+    .expect("waitid")
+    .is_some()
+}
+
+fn stop(child: &mut Child) -> Option<ExitStatus> {
+    let _ = rustix::process::kill_process_group(
+        rustix::process::Pid::from_child(child),
+        rustix::process::Signal::KILL,
+    );
+    let _ = child.kill();
+    child.wait().ok()
+}
+
+fn give_up(child: &mut Child, terminal: &[u8], why: &str) -> ! {
+    stop(child);
+    panic!("{why}; the terminal had {:?}", unpainted(terminal));
+}
+
+fn typed(master: &rustix::fd::OwnedFd, bytes: &[u8]) {
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let count = rustix::io::write(master, rest).expect("a write to the pty");
+        rest = &rest[count..];
+    }
+}
+
+pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Duration) -> Talk {
+    let (master, slave) = open_pty();
+    let on_terminal = || Stdio::from(slave.try_clone().expect("a slave handle"));
+    command
+        .stdin(on_terminal())
+        .stderr(on_terminal())
+        .stdout(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().expect("the command starts");
+    drop(command);
+    let pipe = child.stdout.take();
+    let (sender, piped) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut text).expect("reads the pipe");
+        }
+        let _ = sender.send(text);
+    });
+    let flags = fcntl_getfl(&master).expect("flags");
+    fcntl_setfl(&master, flags | OFlags::NONBLOCK).expect("nonblocking");
+    let started = Instant::now();
+    let mut terminal = Vec::new();
+    let mut from = 0;
+    for step in steps {
+        match step {
+            Step::Wait(text) => loop {
+                drain(&master, &mut terminal, Duration::from_millis(20));
+                let view = unpainted(&terminal);
+                if let Some(at) = view.get(from..).and_then(|rest| rest.find(text)) {
+                    from += at + text.len();
+                    break;
+                }
+                if ended(&child) {
+                    drain(&master, &mut terminal, Duration::from_millis(20));
+                    if !unpainted(&terminal)
+                        .get(from..)
+                        .is_some_and(|rest| rest.contains(text))
+                    {
+                        give_up(
+                            &mut child,
+                            &terminal,
+                            &format!("the command ended while it waited for {text:?}"),
+                        );
+                    }
+                } else if started.elapsed() >= bound {
+                    give_up(
+                        &mut child,
+                        &terminal,
+                        &format!("no {text:?} came within {bound:?}"),
+                    );
+                }
+            },
+            Step::Type(line) => typed(&master, format!("{line}\n").as_bytes()),
+            Step::End => typed(&master, &[4]),
+            Step::Interrupt => {
+                rustix::process::kill_process(
+                    rustix::process::Pid::from_child(&child),
+                    rustix::process::Signal::INT,
+                )
+                .expect("the interrupt is sent");
+            }
+            Step::Do(act) => act(),
+        }
+    }
+    loop {
+        drain(&master, &mut terminal, Duration::from_millis(20));
+        if ended(&child) {
+            break;
+        }
+        if started.elapsed() >= bound {
+            give_up(
+                &mut child,
+                &terminal,
+                &format!("still running after {bound:?}"),
+            );
+        }
+    }
+    drain(&master, &mut terminal, Duration::from_millis(20));
+    drop(slave);
+    let piped = piped
+        .recv_timeout(bound.saturating_sub(started.elapsed()))
+        .unwrap_or_else(|_| {
+            give_up(
+                &mut child,
+                &terminal,
+                &format!("standard output was still open after {bound:?}"),
+            )
+        });
+    let status = stop(&mut child).expect("an exit status");
+    Talk {
+        code: status.code(),
+        signal: status.signal(),
+        piped: String::from_utf8(piped).expect("UTF-8"),
+        terminal: unpainted(&terminal),
+    }
+}
+
+#[test]
+fn an_answer_typed_at_the_pty_reaches_a_command_whose_standard_input_is_that_terminal() {
+    let mut command = Command::new("/bin/sh");
+    command.env_clear().args([
+        "-c",
+        "[ -t 0 ] || exit 3; printf '\\033[1m\\033[2Kname?\\033[0m\\n' >&2; read line; echo \"got $line\" >&2",
+    ]);
+    let talk = converse(
+        command,
+        vec![
+            Step::Wait("name?\n"),
+            Step::Type("hello"),
+            Step::Wait("got hello\n"),
+        ],
+        Duration::from_secs(20),
+    );
+    assert_eq!((talk.code, talk.signal), (Some(0), None), "{talk:?}");
+    let echo = talk.terminal.find("hello\n").expect("the echo");
+    let line = talk
+        .terminal
+        .find("got hello\n")
+        .expect("the line it printed");
+    assert!(echo < line, "{:?}", talk.terminal);
+    assert!(
+        talk.terminal.starts_with("\x1b[2Kname?\n"),
+        "{:?}",
+        talk.terminal
+    );
+}
+
+#[test]
+fn the_end_of_input_and_an_interrupt_each_end_a_command_that_waits_at_the_pty() {
+    let mut cat = Command::new("/bin/cat");
+    cat.env_clear();
+    let talk = converse(cat, vec![Step::End], Duration::from_secs(20));
+    assert_eq!((talk.code, talk.signal), (Some(0), None), "{talk:?}");
+    let mut sleep = Command::new("/bin/sleep");
+    sleep.env_clear().arg("37");
+    let talk = converse(sleep, vec![Step::Interrupt], Duration::from_secs(20));
+    assert_eq!((talk.code, talk.signal), (None, Some(2)), "{talk:?}");
+}
+
+#[test]
+fn a_text_that_never_comes_ends_the_command_and_fails_the_test() {
+    let mut command = Command::new("/bin/sh");
+    command
+        .env_clear()
+        .args(["-c", "echo pid=$$ >&2; exec /bin/sleep 37"]);
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        converse(
+            command,
+            vec![Step::Wait("never\n")],
+            Duration::from_millis(500),
+        )
+    }))
+    .expect_err("a wait that is not met fails the test");
+    let message = failure
+        .downcast_ref::<String>()
+        .expect("a formatted panic message");
+    assert!(
+        message.contains("no \"never\\n\" came within 500ms"),
+        "{message}"
+    );
+    let gone = |message: &str| {
+        let pid = message
+            .split("pid=")
+            .nth(1)
+            .and_then(|rest| rest.split("\\n").next())
+            .expect("the terminal held the command's pid");
+        for _ in 0..50 {
+            let alive = Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .expect("kill runs");
+            if !alive.success() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        panic!("process {pid} is still running");
+    };
+    gone(message);
+
+    let scratch = super::scratch::Scratch::new("tty_fifo");
+    let fifo = scratch.dir.join("held");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "mkfifo");
+    let mut watcher = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::NONBLOCK.bits() as i32)
+        .open(&fifo)
+        .expect("the reading end");
+    let mut holder = Command::new("/bin/sh");
+    holder.env_clear().args([
+        "-c",
+        "exec 3>\"$1\"; /bin/sleep 37 & echo pid=$! >&2",
+        "sh",
+        fifo.to_str().expect("UTF-8"),
+    ]);
+    let started = Instant::now();
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        converse(holder, vec![], Duration::from_millis(500))
+    }))
+    .expect_err("a descendant that holds standard output fails the test");
+    let message = failure
+        .downcast_ref::<String>()
+        .expect("a formatted panic message");
+    assert!(
+        message.contains("standard output was still open after 500ms"),
+        "{message}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(10), "{message}");
+    assert!(
+        message.contains("pid="),
+        "the holder had opened the fifo: {message}"
+    );
+    for _ in 0..50 {
+        match watcher.read(&mut [0u8; 1]) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => panic!("reading the fifo: {error}"),
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the descendant still holds the fifo: {message}");
 }

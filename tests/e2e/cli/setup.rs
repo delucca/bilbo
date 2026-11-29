@@ -3,10 +3,13 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use bilbo_programs::{Fail, Programs, plugin_folder};
 
 use super::scratch::{Scratch, closed};
+use super::sessions::write_sessions;
+use super::tty::{self, Step, Talk};
 use super::{Run, binary};
 
 const NAMES: [&str; 5] = ["claude", "codex", "agy", "launchctl", "systemctl"];
@@ -24,7 +27,11 @@ struct World {
 type Row = (String, String, String);
 
 fn rows(run: &Run) -> Vec<Row> {
-    run.stdout
+    rows_of(&run.stdout)
+}
+
+fn rows_of(stdout: &str) -> Vec<Row> {
+    stdout
         .lines()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
@@ -1582,4 +1589,564 @@ fn unit_path(text: &str) -> String {
             .expect("a PATH in the service");
         line.strip_suffix('"').expect("a closing quote").to_owned()
     }
+}
+
+const Q1: &str = "An empty answer takes every tool listed.\n";
+const Q2: &str = "bilbo keeps them in its store, on this machine.\n";
+const Q3: &str = "agents write in the notes folder alone.\n";
+const MORE: &str = "Type its number or its path, then Enter. An empty answer goes on.\n";
+const Q4: &str = "The note skill writes there and in no other folder.\n";
+const Q5: &str = "The model writes notes, and summaries while they are on, and bilbo keeps them.\n";
+const TAGGED: &str = "and every entry tagged with them.\n";
+const ANOTHER: &str = "An empty answer goes on.\n";
+
+impl World {
+    fn config_file(&self) -> PathBuf {
+        self.scratch.dir.join("config/config.toml")
+    }
+
+    fn lock_file(&self) -> PathBuf {
+        self.scratch.dir.join("config/config.toml.lock")
+    }
+
+    fn notes_folder(&self) -> PathBuf {
+        self.home().join(".local/share/bilbo/notes")
+    }
+
+    fn furnish(&self) {
+        write_sessions(&self.scratch.dir);
+        let home = self.home();
+        for folder in ["vault", "Documents/vault", "Notes"] {
+            fs::create_dir_all(home.join(folder)).expect("a folder");
+        }
+        let settings = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/obsidian")
+        } else {
+            home.join(".config/obsidian")
+        };
+        fs::create_dir_all(&settings).expect("obsidian's folder");
+        fs::write(
+            settings.join("obsidian.json"),
+            format!(
+                "{{\"vaults\":{{\"a\":{{\"path\":\"{h}/vault\"}},\"b\":{{\"path\":\"{h}/Documents/vault\"}}}}}}",
+                h = home.display()
+            ),
+        )
+        .expect("obsidian.json");
+    }
+
+    fn talk(&self, words: &[&str], extra: &[(&str, &str)], steps: Vec<Step<'_>>) -> Talk {
+        let mut command = Command::new(&self.bin);
+        command.env_clear();
+        for (name, value) in self.scratch.env() {
+            command.env(name, value);
+        }
+        command.env("PATH", &self.tools).envs(tty::ENV);
+        for (name, value) in extra {
+            command.env(name, value);
+        }
+        command.args(words);
+        tty::converse(command, steps, Duration::from_secs(60))
+    }
+
+    fn flag(&self) -> String {
+        self.fixture.display().to_string()
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.since(&[0; 5])
+    }
+
+    fn first_run(&self) -> Talk {
+        self.scratch.config("");
+        let fixture = self.flag();
+        let missing = self.home().join("missing").display().to_string();
+        let vault = if cfg!(target_os = "macos") { "1" } else { "2" };
+        self.talk(
+            &["setup", "--plugin", &fixture],
+            &[],
+            vec![
+                Step::Wait(Q1),
+                Step::Type("9"),
+                Step::Wait(Q1),
+                Step::Type("1"),
+                Step::Wait(Q2),
+                Step::Type(""),
+                Step::Wait(Q3),
+                Step::Type(&missing),
+                Step::Wait(Q3),
+                Step::Type("relative"),
+                Step::Wait(Q3),
+                Step::Type(vault),
+                Step::Wait(MORE),
+                Step::Type(""),
+                Step::Wait(Q4),
+                Step::Type(""),
+                Step::Wait(Q5),
+                Step::Type("2"),
+                Step::Wait(TAGGED),
+                Step::Type("."),
+                Step::Wait(TAGGED),
+                Step::Type("garden"),
+                Step::Wait(ANOTHER),
+                Step::Type(""),
+            ],
+        )
+    }
+
+    fn valid_first_run(&self) -> Talk {
+        self.scratch.config("");
+        let fixture = self.flag();
+        let vault = if cfg!(target_os = "macos") { "1" } else { "2" };
+        self.talk(
+            &["setup", "--plugin", &fixture],
+            &[],
+            vec![
+                Step::Wait(Q1),
+                Step::Type("1"),
+                Step::Wait(Q2),
+                Step::Type(""),
+                Step::Wait(Q3),
+                Step::Type(vault),
+                Step::Wait(MORE),
+                Step::Type(""),
+                Step::Wait(Q4),
+                Step::Type(""),
+                Step::Wait(Q5),
+                Step::Type("2"),
+                Step::Wait(TAGGED),
+                Step::Type("garden"),
+                Step::Wait(ANOTHER),
+                Step::Type(""),
+            ],
+        )
+    }
+
+    fn first_run_text(&self) -> String {
+        let h = self.home().display().to_string();
+        let guard = if cfg!(target_os = "macos") {
+            format!(
+                "\u{25cf}  {h}/Documents/vault is not followed: macOS keeps bilbo's timer out of {h}/Documents; move the folder, or follow it by hand once bilbo has access in System Settings\n"
+            )
+        } else {
+            String::new()
+        };
+        let (suggested, vault) = if cfg!(target_os = "macos") {
+            (
+                format!("   1  {h}/vault, an Obsidian vault\n   2  {h}/Notes\n"),
+                "1",
+            )
+        } else {
+            (
+                format!(
+                    "   1  {h}/Documents/vault, an Obsidian vault\n   2  {h}/vault, an Obsidian vault\n   3  {h}/Notes\n"
+                ),
+                "2",
+            )
+        };
+        let q1 = "\u{25cf}  Which tools should get bilbo's plugin?\n   1  Claude Code\n   2  Codex, where bilbo also trusts the plugin's hooks\n   3  AGY\n   Type the numbers, then Enter; 0 for none. An empty answer takes every tool listed.\n";
+        let q2 = format!(
+            "\u{25cf}  Whose sessions should bilbo keep?\n   1  Claude Code's, in {h}/.claude/projects: 3 session files\n   2  Codex's, in {h}/.codex/sessions: 1 session file\n   Type the numbers, then Enter; 0 for none. An empty answer takes every folder listed.\n   bilbo keeps them in its store, on this machine.\n"
+        );
+        let q3 = format!(
+            "\u{25cf}  Which folders of Markdown notes should bilbo read?\n{suggested}   Type the numbers, or one folder's path, then Enter. An empty answer adds none.\n   bilbo reads these folders and writes no file in them; agents write in the notes folder alone.\n"
+        );
+        let q4 = format!(
+            "\u{25cf}  Where should agents write new notes?\n   1  {h}/.local/share/bilbo/notes, bilbo's own folder\n   2  {h}/vault\n   Type 1 or 2, then Enter. An empty answer takes 1.\n   The note skill writes there and in no other folder.\n"
+        );
+        let q5 = "\u{25cf}  Should a model write notes about your sessions?\n   1  no\n   2  yes, through Claude Code and its own login\n   3  yes, through Anthropic's API, with a key\n   4  yes, through OpenAI's API, with a key\n   Type 1, 2, 3 or 4, then Enter. An empty answer is no: bilbo sends nothing to a model.\n   With a yes, a timer can send the text of what you name next to a model of that provider, as it stops growing. The model writes notes, and summaries while they are on, and bilbo keeps them.\n";
+        let names = "\u{25cf}  What may be sent?\n   Type words of a path, then Enter: a project's name, or a folder's. An entry's id names that one entry. An empty answer names none.\n   The words name every session whose file's path, or a folder it worked in, holds them, every Markdown file whose path holds them, in a folder's name or its own, and every entry tagged with them.\n";
+        format!(
+            "{q1}9\n\u{25b2}  '9' is not 1, 2 or 3\n{q1}1\n{q2}\n{guard}{q3}{h}/missing\n\u{25b2}  {h}/missing is not a folder\n{q3}relative\n\u{25b2}  'relative' is not an absolute path\n{q3}{vault}\n\u{25cf}  Another folder?\n   Type its number or its path, then Enter. An empty answer goes on.\n\n{q4}\n{q5}2\n\u{25cf}  the model is claude-sonnet-5-5\n   change it with bilbo config set llm.anthropic.model <model>\n{names}.\n\u{25b2}  '.' has no letter or digit\n{names}garden\n\u{25cf}  Another name?\n   An empty answer goes on.\n\n\u{25cf}  saved the answers in {config}\n",
+            config = self.config_file().display()
+        )
+    }
+
+    fn after_the_first_run(&self) -> String {
+        let h = self.home().display().to_string();
+        format!(
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = false\n\n[setup.agy]\nenabled = false\n\n[setup]\nnotes = \"{notes}\"\n\n[derive]\nenabled = true\nin = [\"garden\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = \"{tools}/claude\"\n\n[[follow]]\npath = \"{h}/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"{h}/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"{h}/vault\"\nkind = \"markdown\"\n\n[[follow]]\npath = \"{notes}\"\nkind = \"markdown\"\n",
+            notes = self.notes_folder().display(),
+            tools = self.tools.display()
+        )
+    }
+}
+
+fn as_pairs(rows: &[Row]) -> Vec<(&str, &str)> {
+    rows.iter()
+        .map(|(step, status, _)| (step.as_str(), status.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_person_at_a_terminal_answers_every_question_and_setup_does_as_answered() {
+    let world = World::new("setup-pty-first");
+    world.furnish();
+    let talk = world.first_run();
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    assert_eq!(talk.terminal, world.first_run_text());
+    let fixture = world.fixture.display().to_string();
+    let rows = rows_of(&talk.piped);
+    let detail = |step: &str| {
+        rows.iter()
+            .find(|(name, _, _)| name == step)
+            .map(|(_, _, detail)| detail.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        as_pairs(&rows),
+        [
+            ("notes", "installed"),
+            ("claude", "installed"),
+            ("codex", "skipped"),
+            ("codex-hooks", "skipped"),
+            ("agy", "skipped"),
+            ("refresh-timer", "installed"),
+            ("derive-timer", "installed"),
+        ]
+    );
+    assert_eq!(
+        detail("notes"),
+        format!("made {}", world.notes_folder().display())
+    );
+    assert_eq!(detail("claude"), format!("{MARKETPLACE_ID} from {fixture}"));
+    assert_eq!(detail("codex"), "setup.codex.enabled is false");
+    assert_eq!(detail("codex-hooks"), "the codex step was skipped");
+    assert_eq!(detail("agy"), "setup.agy.enabled is false");
+    assert_eq!(detail("refresh-timer"), world.timer_line("refresh", "10m"));
+    assert_eq!(detail("derive-timer"), world.timer_line("derive", "30m"));
+    assert_eq!(
+        fs::read_to_string(world.config_file()).expect("the config"),
+        world.after_the_first_run()
+    );
+    assert!(world.programs.log("codex").is_empty());
+    assert!(world.programs.log("agy").is_empty());
+}
+
+#[test]
+fn after_the_answers_a_second_run_and_a_removal_ask_nothing_and_change_no_byte_of_the_config() {
+    let world = World::new("setup-pty-second");
+    world.furnish();
+    let first = world.valid_first_run();
+    assert_eq!(first.code, Some(0), "{}", first.terminal);
+    let bytes = fs::read(world.config_file()).expect("the config");
+    let fixture = world.flag();
+
+    let second = world.talk(&["setup", "--plugin", &fixture], &[], vec![]);
+    assert_eq!((second.code, second.signal), (Some(0), None));
+    assert_eq!(second.terminal, "");
+    assert_eq!(
+        as_pairs(&rows_of(&second.piped)),
+        [
+            ("notes", "kept"),
+            ("claude", "kept"),
+            ("codex", "skipped"),
+            ("codex-hooks", "skipped"),
+            ("agy", "skipped"),
+            ("refresh-timer", "kept"),
+            ("derive-timer", "kept"),
+        ]
+    );
+    assert_eq!(fs::read(world.config_file()).expect("the config"), bytes);
+
+    let removal = world.talk(&["setup", "--remove"], &[], vec![]);
+    assert_eq!((removal.code, removal.signal), (Some(0), None));
+    assert_eq!(removal.terminal, "");
+    assert_eq!(
+        as_pairs(&rows_of(&removal.piped)),
+        [
+            ("claude", "removed"),
+            ("codex-hooks", "skipped"),
+            ("codex", "skipped"),
+            ("agy", "skipped"),
+            ("refresh-timer", "removed"),
+            ("derive-timer", "removed"),
+        ]
+    );
+    assert_eq!(fs::read(world.config_file()).expect("the config"), bytes);
+}
+
+#[test]
+fn ask_at_a_terminal_shows_what_is_set_and_writes_the_one_answer_that_changed() {
+    let world = World::new("setup-pty-ask");
+    world.furnish();
+    let first = world.valid_first_run();
+    assert_eq!(first.code, Some(0), "{}", first.terminal);
+    let single = "provider = 'anthropic'\n";
+    let before = fs::read_to_string(world.config_file())
+        .expect("the config")
+        .replace("provider = \"anthropic\"\n", single);
+    assert!(before.contains(single), "{before}");
+    fs::write(world.config_file(), &before).expect("the config in another spelling");
+    let fixture = world.flag();
+    let talk = world.talk(
+        &["setup", "--ask", "--plugin", &fixture],
+        &[],
+        vec![
+            Step::Wait("keeps what is set now: 1.\n"),
+            Step::Type(""),
+            Step::Wait(Q2),
+            Step::Type("1"),
+            Step::Wait(Q3),
+            Step::Type(""),
+            Step::Wait(Q4),
+            Step::Type(""),
+            Step::Wait(Q5),
+            Step::Type(""),
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let h = world.home().display().to_string();
+    let at = |text: &str| {
+        talk.terminal
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} in {}", talk.terminal))
+    };
+    let order = [
+        "Which tools should get bilbo's plugin?",
+        "An empty answer keeps what is set now: 1.\n",
+        "Whose sessions should bilbo keep?",
+        "An empty answer keeps what is set now: 1 and 2.\n",
+        "Which folders of Markdown notes should bilbo read?",
+        &format!("{h}/Notes\n"),
+        "Where should agents write new notes?",
+        "Type 1 or 2, then Enter. An empty answer keeps what is set now: 1.\n",
+        "Should a model write notes about your sessions?",
+        "An empty answer keeps what is set now: 2.\n",
+        &format!("saved the answers in {}\n", world.config_file().display()),
+    ];
+    let places: Vec<usize> = order.iter().map(|text| at(text)).collect();
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "{places:?}"
+    );
+    assert_eq!(
+        as_pairs(&rows_of(&talk.piped)),
+        [
+            ("notes", "kept"),
+            ("claude", "kept"),
+            ("codex", "skipped"),
+            ("codex-hooks", "skipped"),
+            ("agy", "skipped"),
+            ("refresh-timer", "kept"),
+            ("derive-timer", "kept"),
+        ]
+    );
+    let codex = format!("[[follow]]\npath = \"{h}/.codex/sessions\"\nkind = \"session\"\n\n");
+    assert_eq!(
+        fs::read_to_string(world.config_file()).expect("the config"),
+        before.replace(&codex, "")
+    );
+    assert!(
+        fs::read_to_string(world.config_file())
+            .expect("the config")
+            .contains(single)
+    );
+}
+
+#[test]
+fn the_end_of_input_or_an_interrupt_at_a_question_leaves_the_machine_as_it_was() {
+    let untouched = |world: &World, talk: &Talk| {
+        assert_eq!(talk.piped, "");
+        assert_eq!(
+            fs::read_to_string(world.config_file()).expect("the config"),
+            ""
+        );
+        assert!(!world.lock_file().exists());
+        assert!(!world.notes_folder().exists());
+        assert!(world.calls().is_empty(), "{:?}", world.calls());
+    };
+    let world = World::new("setup-pty-end");
+    world.scratch.config("");
+    let fixture = world.flag();
+    let talk = world.talk(
+        &["setup", "--plugin", &fixture],
+        &[],
+        vec![Step::Wait(Q1), Step::End],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let asked = talk.terminal.find(Q1).expect("the question");
+    let said = talk
+        .terminal
+        .find("nothing saved and no step run: the input ended before the last answer")
+        .expect("the line");
+    assert!(asked < said, "{}", talk.terminal);
+    untouched(&world, &talk);
+
+    let world = World::new("setup-pty-interrupt");
+    world.scratch.config("");
+    let fixture = world.flag();
+    let talk = world.talk(
+        &["setup", "--plugin", &fixture],
+        &[],
+        vec![
+            Step::Wait(Q1),
+            Step::Type(""),
+            Step::Wait(Q2),
+            Step::Interrupt,
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (None, Some(2)),
+        "{}",
+        talk.terminal
+    );
+    untouched(&world, &talk);
+}
+
+#[test]
+fn a_linked_config_gets_the_lines_to_set_by_hand_and_with_them_the_next_run_asks_nothing() {
+    let world = World::new("setup-pty-link");
+    write_sessions(&world.scratch.dir);
+    let target = world.scratch.dir.join("managed.toml");
+    fs::write(&target, "").expect("a target");
+    fs::remove_file(world.config_file()).expect("the scratch's config goes");
+    std::os::unix::fs::symlink(&target, world.config_file()).expect("a link");
+    let fixture = world.flag();
+    let talk = world.talk(
+        &["setup", "--plugin", &fixture],
+        &[],
+        vec![
+            Step::Wait(Q1),
+            Step::Type(""),
+            Step::Wait(Q2),
+            Step::Type(""),
+            Step::Wait(Q3),
+            Step::Type(""),
+            Step::Wait(Q5),
+            Step::Type(""),
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(2), None),
+        "{}",
+        talk.terminal
+    );
+    assert_eq!(talk.piped, "");
+    assert!(world.calls().is_empty(), "{:?}", world.calls());
+    assert_eq!(fs::read_to_string(&target).expect("the target"), "");
+    let h = world.home().display().to_string();
+    let end = format!(
+        "\u{25a0}  cannot save the answers in {}: it is a symbolic link; set them by hand:\n   setup.claude.enabled = true\n   setup.codex.enabled = true\n   setup.agy.enabled = true\n   derive.enabled = false\n   add these lines to it:\n   [[follow]]\n   path = \"{h}/.claude/projects\"\n   kind = \"session\"\n\n   [[follow]]\n   path = \"{h}/.codex/sessions\"\n   kind = \"session\"\n\n   [[follow]]\n   path = \"{}\"\n   kind = \"markdown\"\n",
+        world.config_file().display(),
+        world.notes_folder().display()
+    );
+    assert!(talk.terminal.ends_with(&end), "{}", talk.terminal);
+
+    let at = end.find("   setup.claude").expect("the first detail");
+    let mut by_hand = String::new();
+    for line in end[at..].lines() {
+        let line = line.strip_prefix("   ").unwrap_or(line);
+        if line != "add these lines to it:" {
+            by_hand.push_str(line);
+            by_hand.push('\n');
+        }
+    }
+    fs::write(&target, by_hand).expect("the lines set by hand");
+    let again = world.talk(&["setup", "--plugin", &fixture], &[], vec![]);
+    assert_eq!(
+        (again.code, again.signal),
+        (Some(0), None),
+        "{}",
+        again.terminal
+    );
+    assert_eq!(again.terminal, "");
+    let rows = rows_of(&again.piped);
+    assert_eq!(rows.len(), 7);
+    assert!(
+        rows.iter().all(|(_, status, _)| status == "installed"),
+        "{rows:?}"
+    );
+    let follow = world.run_with(&world.bin, &["config", "follow"], &[]);
+    assert_eq!(
+        follow.stdout,
+        format!(
+            "[{{ path = \"{h}/.claude/projects\", kind = \"session\" }}, {{ path = \"{h}/.codex/sessions\", kind = \"session\" }}, {{ path = \"{}\", kind = \"markdown\" }}]\n",
+            world.notes_folder().display()
+        )
+    );
+}
+
+#[test]
+fn a_config_made_while_setup_asks_is_left_to_its_writer() {
+    let world = World::new("setup-pty-changed");
+    world.scratch.config("");
+    let config = world.config_file();
+    let fixture = world.flag();
+    let mut write_it = || fs::write(&config, "# another writer\n").expect("a write");
+    let talk = world.talk(
+        &["setup", "--plugin", &fixture],
+        &[],
+        vec![
+            Step::Wait(Q1),
+            Step::Type(""),
+            Step::Wait(Q2),
+            Step::Do(&mut write_it),
+            Step::Type(""),
+            Step::Wait(Q3),
+            Step::Type(""),
+            Step::Wait(Q5),
+            Step::Type(""),
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(2), None),
+        "{}",
+        talk.terminal
+    );
+    assert!(
+        talk.terminal
+            .ends_with("\u{25a0}  the config changed while setup asked; run bilbo setup again\n"),
+        "{}",
+        talk.terminal
+    );
+    assert!(!talk.terminal.contains("saved the answers"));
+    assert_eq!(talk.piped, "");
+    assert!(world.calls().is_empty(), "{:?}", world.calls());
+    assert_eq!(
+        fs::read_to_string(world.config_file()).expect("the config"),
+        "# another writer\n"
+    );
+}
+
+#[test]
+fn an_agent_at_a_terminal_is_asked_nothing() {
+    let world = World::new("setup-pty-agent");
+    let fixture = world.flag();
+    let talk = world.talk(
+        &["setup", "--plugin", &fixture],
+        &[("AI_AGENT", "1")],
+        vec![],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    assert_eq!(talk.terminal, "");
+    let rows = rows_of(&talk.piped);
+    assert_eq!(rows.len(), 7);
+    assert!(
+        rows.iter().all(|(_, status, _)| status == "installed"),
+        "{rows:?}"
+    );
 }

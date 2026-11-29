@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::Run;
 use super::scratch::{CLAUDE, MAIN, SUBAGENT, Scratch};
@@ -34,12 +34,8 @@ pub(crate) fn counts(
     )
 }
 
-/// Every run of the binary gets this HOME, never the real one.
-fn harness(test: &str) -> Scratch {
-    let scratch = Scratch::new(test);
-    let project = scratch
-        .dir
-        .join("home/.claude/projects/-home-me-src-garden");
+pub(crate) fn write_sessions(dir: &Path) {
+    let project = dir.join("home/.claude/projects/-home-me-src-garden");
     for (path, bytes) in [
         (project.join(format!("{MAIN}.jsonl")), CLAUDE),
         (
@@ -67,16 +63,19 @@ fn harness(test: &str) -> Scratch {
             SUBAGENT,
         ),
         (
-            scratch
-                .dir
-                .join("home/.codex/sessions/2026/11/06")
-                .join(ROLLOUT),
+            dir.join("home/.codex/sessions/2026/11/06").join(ROLLOUT),
             CODEX,
         ),
     ] {
         fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
         fs::write(path, bytes).expect("a fixture");
     }
+}
+
+/// Every run of the binary gets this HOME, never the real one.
+fn harness(test: &str) -> Scratch {
+    let scratch = Scratch::new(test);
+    write_sessions(&scratch.dir);
     scratch
 }
 

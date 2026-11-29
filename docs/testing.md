@@ -34,13 +34,13 @@ Acceptance provides primary feature coverage with fakes: no real disk, AppKit or
 
 Keep e2e to a few smoke flows:
 
-- **CLI:** real `bilbo`, isolated temporary directory; assert stdout, exit code, files, relevant stderr.
+- **CLI:** real `bilbo`, isolated temporary directory; assert stdout, exit code, files, relevant stderr. A question bilbo asks a person is answered at a pty the test opens (tests/e2e/cli/tty.rs).
 - **Serve:** real binary, isolated state; stdio JSON-RPC responses and process behavior.
 - **macOS:** real `.app` through Accessibility; Swift Testing `swift_test` targets. Only these use pinned, signed AXorcist `axorc`, through one wrapper in `tests/e2e/macos/`. Harness owns launch/waits/assertions; driver needs Accessibility permission.
 
 CLI/serve e2e need no desktop.
 
-The CLI e2e target, `//libs/store/rust:unit` and `//libs/search/rust:unit` are `size = "medium"` whatever their layer says, all sized for a full parallel run (the store's unit tests take 8 s alone and up to 40 s beside the rest; search's, which load the tokenizer, 4 s alone, up to 30 s beside the rest and 51 s with two other builds running). The e2e target runs the real binary, which loads the tokenizer in every indexing run and cannot share one, so it takes about 20 s alone and over 50 s beside the rest of the suite, too near the 60 s of `small`. `apps/cli/tests/reindex.rs` loads one tokenizer for the whole binary and asks for two workers, for the same reason.
+The CLI e2e target, `//libs/store/rust:unit` and `//libs/search/rust:unit` are `size = "medium"` whatever their layer says, all sized for a full parallel run (the store's unit tests take 8 s alone and up to 40 s beside the rest; search's, which load the tokenizer, 4 s alone, up to 30 s beside the rest and 51 s with two other builds running). The e2e target runs the real binary, which loads the tokenizer in every indexing run and cannot share one, so it takes about 33 s alone and about 67 s beside the rest of the suite, past the 60 s of `small`. `apps/cli/tests/reindex.rs` loads one tokenizer for the whole binary and asks for two workers, for the same reason.
 
 ## Run tests
 
