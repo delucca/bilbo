@@ -67,7 +67,7 @@ REINDEX = re.compile(r"^entries (\d+), chunks (\d+), unread (\d+), failed (\d+)\
 
 
 def log(msg):
-    print(f"bilbo-next: {msg}", file=sys.stderr, flush=True)
+    print(f"bilbo: {msg}", file=sys.stderr, flush=True)
 
 
 def stamp(entry):
@@ -110,7 +110,7 @@ def bilbo(name, *args):
 
 def sure(what, code, out, err):
     if code:
-        sys.exit(f"bilbo-next: {what} exited {code}, not 0\nstdout: {out}\nstderr: {err}")
+        sys.exit(f"bilbo: {what} exited {code}, not 0\nstdout: {out}\nstderr: {err}")
 
 
 def derive_env():
@@ -120,19 +120,19 @@ def derive_env():
     given = json.loads(text)
     unknown = sorted(set(given) - {"provider", "settings", "cache", "ceilings", "calls_per_run"})
     if unknown or not given.get("provider"):
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: {'unknown key ' + unknown[0] if unknown else 'no provider'}")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: {'unknown key ' + unknown[0] if unknown else 'no provider'}")
     if given["provider"] not in tuple(KEY_VARIABLES):
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the provider {given['provider']!r} is none of anthropic and openai")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: the provider {given['provider']!r} is none of anthropic and openai")
     way = way_of(given)
     if way not in ("api", "tool"):
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the way {way!r} is none of api and tool")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: the way {way!r} is none of api and tool")
     if way == "tool" and given["provider"] not in TOOLS:
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the provider {given['provider']!r} has no way 'tool'")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: the provider {given['provider']!r} has no way 'tool'")
     endpoint = given.get("settings", {}).get(f"llm.{given['provider']}.api.endpoint", "")
     if "@" in endpoint:
-        sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the endpoint must hold no user name or password")
+        sys.exit("bilbo: BILBO_EVAL_DERIVE: the endpoint must hold no user name or password")
     if endpoint and not loopback_or_https(urlsplit(endpoint)):
-        sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the endpoint must be an https URL, or an http URL at a loopback address")
+        sys.exit("bilbo: BILBO_EVAL_DERIVE: the endpoint must be an https URL, or an http URL at a loopback address")
     derive = DERIVE_DEFAULTS | given | {"ceilings": DERIVE_DEFAULTS["ceilings"] | given.get("ceilings", {}),
                                         "cache": DERIVE_DEFAULTS["cache"] | given.get("cache", {})}
     config_stops(derive)
@@ -153,17 +153,17 @@ def config_stops(derive):
         settings = {key: value for key, value in derive.get("settings", {}).items() if (key, value) != (model_key, None)}
         parsed = tomllib.loads(bilbo_config(derive, [], settings, own_summary=False))
     except tomllib.TOMLDecodeError:
-        sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the settings make a config that does not parse")
+        sys.exit("bilbo: BILBO_EVAL_DERIVE: the settings make a config that does not parse")
     named = parsed.get("llm", {}).get("provider")
     if named != derive["provider"]:
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the settings name the provider {named!r}, not {derive['provider']!r}")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: the settings name the provider {named!r}, not {derive['provider']!r}")
     if "tags" in parsed.get("derive", {}):
-        sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag")
+        sys.exit("bilbo: BILBO_EVAL_DERIVE: the arm does not tag")
     if "summary" in parsed.get("derive", {}):
-        sys.exit("bilbo-next: BILBO_EVAL_DERIVE: the arm does not summarise")
+        sys.exit("bilbo: BILBO_EVAL_DERIVE: the arm does not summarise")
     model = parsed.get("llm", {}).get(derive["provider"], {}).get("model")
     if not isinstance(model, str) or not model:
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: the settings name no model in llm.{derive['provider']}.model")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: the settings name no model in llm.{derive['provider']}.model")
 
 
 def way_of(derive):
@@ -185,7 +185,7 @@ def toml_value(value):
         return "[" + ", ".join(toml_value(v) for v in value) + "]"
     if isinstance(value, dict):
         return "{ " + ", ".join(f"{json.dumps(k)} = {toml_value(v)}" for k, v in sorted(value.items())) + " }"
-    sys.exit(f"bilbo-next: a derive setting of the type {type(value).__name__}")
+    sys.exit(f"bilbo: a derive setting of the type {type(value).__name__}")
 
 
 def toml_tables(settings):
@@ -221,11 +221,11 @@ def tool_behind(provider, settings):
     program = settings.get(f"llm.{provider}.tool.program", TOOLS[provider])
     real = shutil.which(program)
     if not real:
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: no program {program!r} to stand behind the cache")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: no program {program!r} to stand behind the cache")
     done = subprocess.run([real, "--version"], env=environment(None) | {"HOME": "/tmp", "DISABLE_AUTOUPDATER": "1"},
                           capture_output=True, text=True, check=False)
     if done.returncode or not done.stdout.strip():
-        sys.exit(f"bilbo-next: {real} --version exited {done.returncode}\nstdout: {done.stdout}\nstderr: {done.stderr}")
+        sys.exit(f"bilbo: {real} --version exited {done.returncode}\nstdout: {done.stdout}\nstderr: {done.stderr}")
     return real, f"{TOOLS[provider]} {done.stdout.strip()}"
 
 
@@ -247,7 +247,7 @@ def start_cache(derive):
     else:
         key = f"llm.{derive['provider']}.api.endpoint"
         if key not in settings:
-            sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: settings hold no {key}")
+            sys.exit(f"bilbo: BILBO_EVAL_DERIVE: settings hold no {key}")
         real = urlsplit(settings[key])
         upstream = f"{real.scheme}://{real.netloc}"
         command += ["--upstream", upstream]
@@ -256,7 +256,7 @@ def start_cache(derive):
     environment = dict(os.environ)
     if option["write"]:
         if not os.environ.get("BILBO_EVAL_DERIVE_KEY"):
-            sys.exit("bilbo-next: BILBO_EVAL_DERIVE: a build with a writer behind the cache needs BILBO_EVAL_DERIVE_KEY")
+            sys.exit("bilbo: BILBO_EVAL_DERIVE: a build with a writer behind the cache needs BILBO_EVAL_DERIVE_KEY")
         environment["BILBO_EVAL_CACHE_KEY"] = os.environ["BILBO_EVAL_DERIVE_KEY"]
     else:
         environment.pop("BILBO_EVAL_CACHE_KEY", None)
@@ -265,7 +265,7 @@ def start_cache(derive):
     line = server.stdout.readline()
     if not line.startswith("port "):
         server.kill()
-        sys.exit(f"bilbo-next: cache.py printed {line!r}, not its port")
+        sys.exit(f"bilbo: cache.py printed {line!r}, not its port")
     port = line.split()[1]
     if way_of(derive) == "tool":
         launcher(port, here)
@@ -278,14 +278,14 @@ def start_cache(derive):
 def dry_run(out):
     due = DERIVE_DUE.search(out)
     if not due:
-        sys.exit(f"bilbo-next: the dry run printed no `due:` line: {out!r}")
+        sys.exit(f"bilbo: the dry run printed no `due:` line: {out!r}")
     entries = []
     for line in out.split("\n"):
         if line.startswith("entry\t"):
             fields = line.split("\t")
             if len(fields) != 5 or not ENTRY_ID.match(fields[1]) or fields[2] not in STATES or not fields[4].isdigit() or not (
                     fields[3] == "-" or ENTRY_ID.match(fields[3])):
-                sys.exit(f"bilbo-next: an entry line of the dry run is not five fields: {line!r}")
+                sys.exit(f"bilbo: an entry line of the dry run is not five fields: {line!r}")
             entries.append((fields[1], fields[2], None if fields[3] == "-" else fields[3], int(fields[4])))
     kinds = DERIVE_KINDS.search(out)
     return int(due.group(1)), kinds.group(0) if kinds else None, entries
@@ -294,7 +294,7 @@ def dry_run(out):
 def this_run(out):
     found = DERIVE_THIS.search(out)
     if not found:
-        sys.exit(f"bilbo-next: the dry run printed no `this run:` line: {out!r}")
+        sys.exit(f"bilbo: the dry run printed no `this run:` line: {out!r}")
     return tuple(map(int, found.groups()))
 
 
@@ -334,7 +334,7 @@ def spend(folder, line):
 def seconds_of(config):
     found = DERIVE_TIMEOUT.search(config)
     if not found:
-        sys.exit(f"bilbo-next: bilbo config printed no llm.timeout: {config!r}")
+        sys.exit(f"bilbo: bilbo config printed no llm.timeout: {config!r}")
     return int(found.group(1)) * {"ms": 0.001, "s": 1, "m": 60}[found.group(2)]
 
 
@@ -348,11 +348,11 @@ def derive_step(name, repos, ids, derive, settings, life):
     sure("config", code, out, err)
     tries = DERIVE_TRIES.search(out)
     if not tries:
-        sys.exit(f"bilbo-next: bilbo config printed no derive.tries: {out!r}")
+        sys.exit(f"bilbo: bilbo config printed no derive.tries: {out!r}")
     tries = int(tries.group(1))
     allowed = seconds_of(out)
     if derive["cache"]["timeout"] >= allowed:
-        sys.exit(f"bilbo-next: BILBO_EVAL_DERIVE: cache.timeout {derive['cache']['timeout']} is not under llm.timeout, {allowed:g} seconds")
+        sys.exit(f"bilbo: BILBO_EVAL_DERIVE: cache.timeout {derive['cache']['timeout']} is not under llm.timeout, {allowed:g} seconds")
     for repo in repos:
         before, wrote, still, last = None, 0, 0, ""
         while True:
@@ -364,26 +364,26 @@ def derive_step(name, repos, ids, derive, settings, life):
             if before is not None:
                 still = 0 if wrote or dry != before else still + 1
                 if still >= tries:
-                    sys.exit(f"bilbo-next: {still} runs in a row changed nothing in {repo} with {due} entries due; last run:\n{last}")
+                    sys.exit(f"bilbo: {still} runs in a row changed nothing in {repo} with {due} entries due; last run:\n{last}")
             if due == 0:
                 break
             if (STORE / "STOP").exists():
-                sys.exit(f"bilbo-next: stopped by {STORE / 'STOP'} with {due} entries of {repo} due")
+                sys.exit(f"bilbo: stopped by {STORE / 'STOP'} with {due} entries of {repo} due")
             spent = spent_by(life.folder)
             if life.writer and (spent["tokens_in"] + spent["tokens_out"] >= ceilings["tokens"] or spent["refused"] >= ceilings["refusals"]):
-                sys.exit(f"bilbo-next: a ceiling of the build is reached with {due} entries of {repo} due: {spent}, ceilings {ceilings}")
+                sys.exit(f"bilbo: a ceiling of the build is reached with {due} entries of {repo} due: {spent}, ceilings {ceilings}")
             code, out, err = bilbo(name, "derive", "--calls", str(per_run), *ids[repo])
             fresh = life.lines()
             if any(line[0] == "asked" and line[2] == "key" for line in fresh):
-                sys.exit("bilbo-next: a response held the key, so nothing of it was kept and the build stops: the key is in what was "
+                sys.exit("bilbo: a response held the key, so nothing of it was kept and the build stops: the key is in what was "
                          "sent, or the provider sends it back; build again with another key")
             if any(line[0] == "missed" for line in fresh):
                 if life.writer:
-                    sys.exit(f"bilbo-next: a ceiling of the build is reached with {due} entries of {repo} due: {spent_by(life.folder)}, ceilings {ceilings}")
-                sys.exit(f"bilbo-next: no kept answer for a request of {repo}, and no writer is behind the cache")
+                    sys.exit(f"bilbo: a ceiling of the build is reached with {due} entries of {repo} due: {spent_by(life.folder)}, ceilings {ceilings}")
+                sys.exit(f"bilbo: no kept answer for a request of {repo}, and no writer is behind the cache")
             m = DERIVE_RUN.match(out.strip())
             if code not in (0, 1) or not m:
-                sys.exit(f"bilbo-next: derive exited {code} in {repo} with {due} entries due, with its two lines or without\nstdout: {out}\nstderr: {err}")
+                sys.exit(f"bilbo: derive exited {code} in {repo} with {due} entries due, with its two lines or without\nstdout: {out}\nstderr: {err}")
             numbers = tuple(map(int, m.groups()))
             entries, calls, notes, dropped, refused, failed, tin, tout, _ = numbers
             life.runs.append({"store": name, "repo": repo, "exit": code, **dict(zip(RUN_FIELDS, numbers))})
@@ -395,7 +395,7 @@ def derive_step(name, repos, ids, derive, settings, life):
             log(f"{repo}: derive run {totals['runs']}: {calls} calls, {notes} notes, {refused} refused; {due} due before it")
             last = f"{out.strip()}\nstderr: {err}"
             if code == 1 and calls and not (notes or refused or failed):
-                sys.exit(f"bilbo-next: the provider ended a run in {repo} before any call was answered with {due} entries due\nstdout: {out}\nstderr: {err}")
+                sys.exit(f"bilbo: the provider ended a run in {repo} before any call was answered with {due} entries due\nstdout: {out}\nstderr: {err}")
             before, wrote = dry, notes
     info, kinds = {}, None
     for repo in repos:
@@ -404,7 +404,7 @@ def derive_step(name, repos, ids, derive, settings, life):
         _, kinds, found = dry_run(out)
         wrong = [e for e in found if e[1] not in ("covered", "passed over")]
         if wrong:
-            sys.exit(f"bilbo-next: the entry {wrong[0][0]} of {repo} is {wrong[0][1]!r} after the derive step")
+            sys.exit(f"bilbo: the entry {wrong[0][0]} of {repo} is {wrong[0][1]!r} after the derive step")
         states = {}
         for _, state, _, _ in found:
             states[state] = states.get(state, 0) + 1
@@ -434,24 +434,24 @@ def remember(name, repo, paths, limited):
     first = out.splitlines()[0] if out else ""
     m = REMEMBER.match(first)
     if not m:
-        sys.exit(f"bilbo-next: remember {repo}: unexpected output {out!r}")
+        sys.exit(f"bilbo: remember {repo}: unexpected output {out!r}")
     new, appended, generation, unchanged, refused = map(int, m.groups())
     if refused or appended or generation or new + unchanged != len(paths):
-        sys.exit(f"bilbo-next: remember {repo}: {len(paths)} files but {first!r}; stderr {err!r}")
+        sys.exit(f"bilbo: remember {repo}: {len(paths)} files but {first!r}; stderr {err!r}")
     return new
 
 
 def entry_of(name, repo, path):
     session = SESSION_ID.match(path.name)
     if not session:
-        sys.exit(f"bilbo-next: {repo}/{path.name} has no session id in its name")
+        sys.exit(f"bilbo: {repo}/{path.name} has no session id in its name")
     code, out, err = bilbo(name, "read", session.group(1), "--budget", "256")
     if code == 2:
-        sys.exit(f"bilbo-next: {repo}/{path.name}: the session id names several entries: {err.strip()}")
+        sys.exit(f"bilbo: {repo}/{path.name}: the session id names several entries: {err.strip()}")
     sure(f"read {session.group(1)}", code, out, err)
     head = out.split("\n", 1)[0]
     if not re.fullmatch(r"bilbo:[0-9A-Z]{26}", head):
-        sys.exit(f"bilbo-next: {repo}/{path.name}: read printed {head!r}, not an entry id")
+        sys.exit(f"bilbo: {repo}/{path.name}: read printed {head!r}, not an entry id")
     return head.removeprefix("bilbo:")
 
 
@@ -512,19 +512,19 @@ def one_life(groups, by_repo, derive, life):
             sure("reindex", code, out, err)
             m = REINDEX.match(out.strip())
             if not m:
-                sys.exit(f"bilbo-next: reindex {name}: unexpected output {out!r}")
+                sys.exit(f"bilbo: reindex {name}: unexpected output {out!r}")
             count, chunks, unread, failed, size, _ = map(int, m.groups())
             sessions = sum(len(by_repo[r]) for r in repos)
             want = sessions + note_entries
             if unread or failed or count != want:
-                sys.exit(f"bilbo-next: reindex {name}: {sessions} sessions and {note_entries} note entries, {want} entries, but {out.strip()!r}; stderr {err!r}")
+                sys.exit(f"bilbo: reindex {name}: {sessions} sessions and {note_entries} note entries, {want} entries, but {out.strip()!r}; stderr {err!r}")
             code, out, err = bilbo(name, "recall", "--budget", "4000", "--", "user", "assistant")
             sure(f"recall in {name}", code, out, err)
             (folders(name) / "state" / "bilbo" / "queries.log").unlink(missing_ok=True)
             found = SEARCHED.search(err)
             indexed = int(found.group(1).replace(",", "")) if found else 0
             if not probe_counts(indexed, noted, sessions):
-                sys.exit(f"bilbo-next: recall in {name} searched {indexed} entries; {sessions} sessions and {noted} note entries that hold a note; stderr {err!r}")
+                sys.exit(f"bilbo: recall in {name} searched {indexed} entries; {sessions} sessions and {noted} note entries that hold a note; stderr {err!r}")
             stores[name] = {"repos": repos, "entries": sessions, "note_entries": note_entries, "noted": noted, "indexed": indexed,
                             "chunks": chunks, "index_bytes": size}
             log(f"{name}: {sessions} sessions and {note_entries} note entries, {chunks} chunks, index {size} bytes")
@@ -559,7 +559,7 @@ def lives(derive, life, make):
             return made, found
         if not kept:
             what = ", ".join(f"{count} {kind}" for kind, count in sorted(came.items()))
-            sys.exit(f"bilbo-next: the provider was asked {asked} times in a life and nothing it said could be kept: {what}; a replay would miss them")
+            sys.exit(f"bilbo: the provider was asked {asked} times in a life and nothing it said could be kept: {what}; a replay would miss them")
 
 
 def hold(folder, provider):
@@ -569,7 +569,7 @@ def hold(folder, provider):
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        sys.exit(f"bilbo-next: another build is using the answers of {provider}: {Path(folder) / 'lock'} is held; it must end first")
+        sys.exit(f"bilbo: another build is using the answers of {provider}: {Path(folder) / 'lock'} is held; it must end first")
     return handle
 
 
@@ -593,7 +593,7 @@ def main():
     plan = sessions()
     scope = os.environ["BILBO_EVAL_SCOPE"]
     if scope not in ("all", "repo"):
-        sys.exit(f"bilbo-next: BILBO_EVAL_SCOPE is {scope!r}, not all or repo")
+        sys.exit(f"bilbo: BILBO_EVAL_SCOPE is {scope!r}, not all or repo")
     by_repo = {}
     for repo, path in plan:
         by_repo.setdefault(repo, []).append(path)
@@ -616,7 +616,7 @@ def main():
         derived["runs"], derived["lives"], derived["spent"] = life.runs, found, spent_by(life.folder)
     seen = {(e["store"], e["id"]) for e in entries}
     if len(seen) != len(entries):
-        sys.exit("bilbo-next: two sessions share an entry id in one store")
+        sys.exit("bilbo: two sessions share an entry id in one store")
 
     tmp = STORE / "entries.jsonl.part"
     tmp.write_text("".join(json.dumps(e) + "\n" for e in entries))
@@ -626,7 +626,7 @@ def main():
     sure("--version", code, out, err)
     version = out.strip()
     manifest = {
-        "arm": "bilbo-next",
+        "arm": "bilbo",
         "key": inputs[0],
         "inputs": inputs[1:],
         "scope": scope,

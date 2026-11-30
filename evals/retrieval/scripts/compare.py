@@ -1,4 +1,4 @@
-"""Compare a run of the bilbo-next arm with the bm25 arm's own rows and contexts, without a judge. Report mode needs only
+"""Compare a run of the bilbo arm with the bm25 arm's own rows and contexts, without a judge. Report mode needs only
 the standard library; --gate must run in the scripts' environment (see below).
 
   compare.py [options] <reference search.jsonl> <reference contexts> <run search.jsonl> <run contexts> <chunks.jsonl> <questions.jsonl>

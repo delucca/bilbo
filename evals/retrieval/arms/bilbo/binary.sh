@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build bilbo for Linux from this checkout into arms/bilbo-next/bin/bilbo, which the arm's key hashes.
+# Build bilbo for Linux from this checkout into arms/bilbo/bin/bilbo, which the arm's key hashes.
 #   binary.sh
 set -euo pipefail
 
 arm=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$arm/../../../.." && pwd)
-cache=${BILBO_EVALS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bilbo-evals}/retrieval/bilbo-next-build
+cache=${BILBO_EVALS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bilbo-evals}/retrieval/bilbo-build
 # The toolchain of MODULE.bazel, on the Debian the arm's image runs.
 image=rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07
 

@@ -6,7 +6,7 @@
 # The questions default to agent/questions.txt. The agent runs on CLAUDE_CODE_OAUTH_TOKEN, a `claude setup-token`
 # token, with BILBO_EVAL_AGENT_MODEL (default claude-sonnet-5-5); the judge runs as eval.sh's does. The agent's rows,
 # transcripts, verdicts and comparison are kept in $cache/eval/agent-<arm>-<storekey>-<agentkey>, the agent key hashing
-# what runs in the container (drive.py, budget.py, skills/), the arm's search.py and the model, so a rerun repeats no
+# what runs in the container (drive.py, budget.py), the arm's search.py and the model, so a rerun repeats no
 # session and no judge call already made.
 set -euo pipefail
 
@@ -62,7 +62,7 @@ log "the rule's run"
 key=$("$root/scripts/build-store.sh" "$arm" --key)
 search_sha=$(sha "$root/arms/$arm/search.py")
 rule=$cache/eval/$arm-$key-${search_sha:0:12}
-agent_key=$( (cd "$here" && find drive.py budget.py skills -type f | LC_ALL=C sort | xargs sha256sum
+agent_key=$( (cd "$here" && find drive.py budget.py -type f | LC_ALL=C sort | xargs sha256sum
               echo "search $search_sha model $BILBO_EVAL_AGENT_MODEL") | sha256sum | cut -c1-12)
 run=$cache/eval/agent-$arm-$key-$agent_key
 mkdir -p "$run/transcripts"
@@ -77,7 +77,7 @@ done < "$run/selected.jsonl"
 if [[ -s $run/todo.jsonl ]]; then
   stage=$run/driver
   rm -rf "$stage" && mkdir -p "$stage"
-  cp -R "$here/drive.py" "$here/budget.py" "$here/skills" "$stage/"
+  cp "$here/drive.py" "$here/budget.py" "$stage/"
   cp "$claude" "$stage/claude"
   log "the agent's run: $(wc -l < "$run/todo.jsonl" | tr -d ' ') questions with $BILBO_EVAL_AGENT_MODEL"
   status=0

@@ -1,6 +1,6 @@
 # Retrieval eval
 
-Compare how well twelve memory strategies retrieve information from past coding sessions.
+Compare how well ten memory strategies retrieve information from past coding sessions.
 Each strategy builds a **store** from the same corpus, then retrieves context for questions
 whose answers are in the sessions but absent from the project’s files.
 
@@ -30,12 +30,12 @@ build one; most strategies then need an LLM endpoint. See the
 ## What the score means
 
 Each question has a developer **prompt**, an agent’s search **query**, and evidence-backed
-facts. The eval searches both forms, packs the returned text into 4,000 tokens, and asks
+facts. The eval searches both forms, packs the returned text into 4,000 tokens (bilbo's rows at a pack of their own aside), and asks
 Claude Opus 5.5 which facts are present. A question scores the fraction of its facts found.
 The headline is the weighted mean of class scores on the `query` form.
 
 This measures retrieved context, not the quality of a generated answer. Searches are scoped
-to one project, except bilbo-next’s unscoped row, which searches one store of every project,
+to one project, except bilbo’s rows with no scope, which search one store of every project,
 and some adapters request more results than their tools’ defaults. Read the
 [results and caveats](results/README.md) before comparing strategies.
 

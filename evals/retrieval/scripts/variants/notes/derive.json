@@ -1,0 +1,1 @@
+{"provider":"anthropic","settings":{"llm.anthropic.via":"tool","llm.anthropic.model":"claude-sonnet-5-5"},"cache":{"write":false}}

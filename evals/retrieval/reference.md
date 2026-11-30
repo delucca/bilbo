@@ -11,12 +11,13 @@ Start with the [overview](README.md) for a short introduction.
   - [mem0](#mem0)
   - [dense](#dense)
   - [bm25](#bm25)
-  - [bilbo next](#bilbo-next)
+  - [bilbo](#bilbo)
+    - [bilbo's rows](#bilbos-rows)
+    - [bilbo's earlier rows](#bilbos-earlier-rows)
   - [graphiti](#graphiti)
   - [ai-memory](#ai-memory)
   - [hindsight](#hindsight)
   - [claude-mem](#claude-mem)
-  - [bilbo 0.19](#bilbo-019)
   - [mempalace](#mempalace)
   - [auto-memory](#auto-memory)
 - [The questions](#the-questions)
@@ -33,15 +34,11 @@ Start with the [overview](README.md) for a short introduction.
 - [Nix](https://nixos.org/download) with flakes enabled.
 - To build or check a store: [Docker](https://docs.docker.com/get-started/get-docker/). The shell pins the client,
   Compose and buildx; the engine is yours. A buildx installed by Docker Desktop or OrbStack takes precedence.
-- To build a store with an LLM (every arm but dense, bm25, bilbo-next, mempalace and auto-memory): an OpenAI-compatible
-  LLM endpoint with `GET /models` and JSON mode, and tool calls for the bilbo 0.19 arms. The claude-mem arm runs Claude
-  Code instead, and needs a Claude subscription token from `claude setup-token` or an Anthropic API key.
-- To run the embedder on the GPU: NVIDIA's
-  [container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/).
-- To rebuild the corpus from SWE-chat or to publish: a [Hugging Face token](https://huggingface.co/settings/tokens).
-  Rebuilding needs an account that accepted [SWE-chat](https://huggingface.co/datasets/SALT-NLP/SWE-chat)'s terms;
-  publishing, write access to the dataset.
-- To run the eval: Claude Code logged in to a Claude subscription.
+- To build a store with an LLM (every arm but dense, bm25, bilbo, mempalace and auto-memory): an OpenAI-compatible LLM
+  endpoint with `GET /models` and JSON mode. The claude-mem arm runs Claude Code instead, and needs a Claude
+  subscription token from `claude setup-token` or an Anthropic API key. The bilbo arm's notes store needs the token of
+  `claude setup-token` (or a provider key, for a build by the API way) to write its notes, and none to replay kept
+  answers.
 
 ## The shell
 
@@ -92,7 +89,8 @@ A store is the memory one strategy builds from the corpus, `dataset/store-<arm>-
 needs no store-building LLM; judging retrieval still calls an LLM. The key hashes what shapes a store: the corpus, the embedder, the LLM for an arm that uses one, and the
 files under `arms/<arm>/`. Change any of them and the key changes.
 
-`dataset.lock` pins a store built from this corpus for every arm but bilbo-next, and a store of every arm but bm25 built
+`dataset.lock` pins a store built from this corpus for every arm but bilbo, and a store of every arm but bm25 and
+bilbo built
 from an earlier one, `corpus-1235aec0592a`, the first five projects.
 
 | Arm | Strategy | LLM | Published store |
@@ -100,13 +98,11 @@ from an earlier one, `corpus-1235aec0592a`, the first five projects.
 | [mem0](#mem0) | mem0, fed by its Claude Code plugin | yes | built with Claude Opus 5.5 |
 | [dense](#dense) | the sessions in chunks, embedded | no | yes |
 | [bm25](#bm25) | the same chunks, BM25 over each project's | no | yes |
-| [bilbo-next](#bilbo-next) | the sessions as bilbo's `recall` ranks them, through the built bilbo | no | no, built on the machine |
+| [bilbo](#bilbo) | the sessions as bilbo's `recall` ranks them, through the built bilbo | no, but the stores of the notes rows are written by Claude Sonnet 5.5 (replayed from kept answers, no call) | no, built on the machine |
 | [graphiti](#graphiti) | Graphiti's knowledge graph, fed one turn at a time | yes | built with Claude 5.5, then Gemini |
 | [ai-memory](#ai-memory) | ai-memory, fed by its Claude Code hooks | yes | built with Claude Opus 5.5 |
 | [hindsight](#hindsight) | Hindsight, fed by its Claude Code integration | yes | built with Claude Sonnet 5.5 |
 | [claude-mem](#claude-mem) | claude-mem, fed by its Claude Code hooks | yes | built with Claude Haiku 5.5 |
-| [bilbo-agent-v0_19](#bilbo-019) | notes the agent writes with bilbo's note skill | yes | built with Claude Opus 5.5 |
-| [bilbo-assisted-v0_19](#bilbo-019) | the same, plus a `/note` at each session's end | yes | built with Claude Opus 5.5 |
 | [mempalace](#mempalace) | MemPalace, fed by its Claude Code plugin hooks plus `mempalace sweep` | no | yes |
 | [auto-memory](#auto-memory) | the memory files the developers' Claude Code wrote | no | yes |
 
@@ -117,8 +113,7 @@ To get a store:
 Without `BILBO_EVAL_LLM_MODEL`, the script takes the store in `dataset.lock` built from the current corpus, embedder
 and arm files, and asks for `BILBO_EVAL_LLM_MODEL` (and `BILBO_EVAL_LLM_SMALL_MODEL`) when there are several. A store
 already in `dataset/` is used as it is, with a warning when it is not the one in the lock, as after a local build. When
-there is none, the script builds it, which needs the LLM for every arm but dense, bm25, bilbo-next, mempalace and
-auto-memory:
+there is none, the script builds it, which needs the LLM for every arm but dense, bm25, bilbo, mempalace and auto-memory:
 
     BILBO_EVAL_LLM_URL=http://host.docker.internal:8080/v1 BILBO_EVAL_LLM_KEY=... BILBO_EVAL_LLM_MODEL=... \
       evals/retrieval/scripts/build-store.sh mem0
@@ -155,8 +150,8 @@ rerun resumes each lane from its own checkpoint.
 - `--search <questions.jsonl> <out.jsonl>` restores the store into fresh services and runs `arms/<arm>/search.py` over
   the questions, appending its rows to the output. It never builds, and `search.py` is not part of the store's key.
 
-Every arm but bm25, bilbo-next and auto-memory embeds with Qwen3-Embedding-0.6B, bilbo's embedder, on llama.cpp; bm25 and
-bilbo-next use only its tokenizer.
+Every arm but bm25, bilbo and auto-memory embeds with Qwen3-Embedding-0.6B on llama.cpp; bm25 and bilbo use only its
+tokenizer.
 
 ### mem0
 
@@ -249,11 +244,11 @@ chunks: it must hold as many documents and terms and rank three queries the same
 The store was built from the 403 sessions on a laptop CPU in 18 min: the 114,516 chunks of the dense store, 302,519
 terms over the twenty-two indexes.
 
-### bilbo next
+### bilbo
 
 The sessions as bilbo's own keyword search ranks them, through the bilbo built from the checkout under test. No LLM and no
-embedder. `arms/bilbo-next/binary.sh` builds the Linux binary in Docker (`rust:1.99.1-trixie` pinned by digest, the repository
-mounted read-only, cargo's folders in the eval cache) into `arms/bilbo-next/bin/bilbo`, which git ignores. The store's key
+embedder. `arms/bilbo/binary.sh` builds the Linux binary in Docker (`rust:1.99.1-trixie` pinned by digest, the repository
+mounted read-only, cargo's folders in the eval cache) into `arms/bilbo/bin/bilbo`, which git ignores. The store's key
 hashes that file, so another binary is another store, and the binary is per machine architecture, so the key is too: run
 `binary.sh` before `build-store.sh --key`. Nothing of this arm is published.
 
@@ -264,9 +259,10 @@ follows, which must report `unread 0` and `failed 0`, and then one `bilbo recall
 `entries.jsonl` (store, entry id, repo, session file).
 
 The scope is `BILBO_EVAL_SCOPE`, part of the key: `all` (the default) puts the 22 repositories in one store, the task's arm;
-`repo` makes one store a repository, for the comparison like for like. The judged run in [Results](#results) is the `all`
-scope; the `repo` scope has only the comparison with bm25 without a judge. A store is a folder of `/work/store/stores/<name>/`
-holding `root`, `state`, `cache`, `home` and `config.toml` (`follow = []`); every `bilbo` run sets `HOME`, `BILBO_HOME`,
+`repo` makes one store a repository, for the comparison like for like. The judged runs, in
+[bilbo's earlier rows](#bilbos-earlier-rows), are of the `all` scope; the `repo` scope has only the comparison with bm25
+without a judge. A store is a folder of `/work/store/stores/<name>/` holding `root`, `state`, `cache`, `home` and
+`config.toml` (`follow = []`); every `bilbo` run sets `HOME`, `BILBO_HOME`,
 `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `BILBO_CONFIG` to them, at the same paths in the build, the check and the search, since
 the catalog and the state folder record them. The sessions' frames are in `state`, which the archive holds with `cache`.
 `manifest.json` has the key and inputs, the scope, `remembered` (the folder the sessions were remembered from: `/corpus`, or `/tmp/staged` for a limited build), bilbo's version and the binary's sha256, and each store's repositories,
@@ -289,8 +285,9 @@ printed), `entry` (the 26 characters), `repo`, `session`, `lines`, `part`, `rank
 chunk it is.
 
 The comparison's variants are drivers, each calling `run` with its own settings, and run as
-`evals/retrieval/scripts/build-store.sh bilbo-next --search <questions> <out> --driver evals/retrieval/scripts/variants/<name>`,
-or as `evals/retrieval/scripts/eval.sh bilbo-next --driver evals/retrieval/scripts/variants/<name>`, which keeps the run in a
+`evals/retrieval/scripts/build-store.sh bilbo --search <questions> <out> --driver
+evals/retrieval/scripts/variants/<name>`,
+or as `evals/retrieval/scripts/eval.sh bilbo --driver evals/retrieval/scripts/variants/<name>`, which keeps the run in a
 folder of its own (`<arm>-<store>-<search>-driver-<first 12 hex of the sha256 of drive.py>`), seeds its judge cache from the
 run without a driver, and writes `"driver"` into `score.json`:
 
@@ -306,6 +303,9 @@ run without a driver, and writes `"driver"` into `score.json`:
 | `in-repo-capped` | `in` = repo, 3 candidates: a search cut short on purpose, for `--exhausted` to refuse |
 | `pair-weight` | `pair_weight` = 0.25: the bonus for two query words in a row, at the key's default, said: the same ranking as a run with no driver, with its weight in each row's `run.settings` |
 | `pair-weight-off` | `pair_weight` = 0: the bonus off, the other side of every comparison of it; each row says its weight in `run.settings` |
+
+`scripts/variants/notes/` holds the notes store's setting, `derive.json`, and is no driver: it has no `drive.py`, and
+`--driver` refuses it.
 
 With `in` = repo the stderr line `bilbo: --in kept N entries` is required and N must be the number of `entries.jsonl` rows
 of that repository in the store searched, every result must be of the question's repository, the scope's own `and left out M of the best K` part is accepted, but the stale-hit warning (`left out N hits the store no longer gives as indexed`) and
@@ -331,6 +331,63 @@ one has no chunk) and well-formed headers, that every ref of the probe is a shor
 <contexts-4000.jsonl> <questions.jsonl> <classes.json>` prints the share of a question's facts whose evidence quote is whole
 in the packed context (plain, and weighted by class) and how many contexts `pack.py` cut; `compare.py --hits <search.jsonl>`
 prints the mean number of results a search.
+
+#### bilbo's rows
+
+The arm's rows are the rungs of one ladder over one folder, each with its own scoreboard label and results file. A row
+is three choices: the store (without notes, or with the notes `derive` writes), the search (no driver, or a driver of
+`scripts/variants`) and the pack (`BILBO_EVAL_ROWS`: the chunks' tokens and, after a dash, the notes'). The store with
+notes is built with
+`BILBO_EVAL_DERIVE="$(cat evals/retrieval/scripts/variants/notes/derive.json)"`: its notes were written by Claude
+Sonnet 5.5 through the `claude` tool, and with `"write": false` the build replays the kept answers and asks the
+provider nothing. That setting is another store key, so a store with notes and one without sit side by side. The
+answers of a paid build are found by the arm's folder name, `<cache>/answers/bilbo`, so every row shares them.
+Every command runs from the repository root, with each path written in full: a path relative to `evals/retrieval`
+fails there, and a `cat` of `derive.json` that fails leaves `BILBO_EVAL_DERIVE` empty, so the notes rows would be judged
+on the store with no notes. Each results file is a copy of the score file the command writes in its run folder.
+
+| Row | Scoreboard label | Store | Search | Pack | Command | Copied from |
+|---|---|---|---|---|---|---|
+| `bilbo` | bilbo 1.0.0 | no notes | no scope | `4000` | `evals/retrieval/scripts/eval.sh bilbo` | `score.json` |
+| `bilbo-in` | bilbo 1.0.0, `--in` | no notes | `in-repo` | `4000` | `evals/retrieval/scripts/eval.sh bilbo --driver evals/retrieval/scripts/variants/in-repo` | `score.json` |
+| `bilbo-room` | bilbo 1.0.0, its own answer size | no notes | no scope | `6500` | `BILBO_EVAL_ROWS=6500 evals/retrieval/scripts/eval.sh bilbo` | `score-6500.json` |
+| `bilbo-in-room` | bilbo 1.0.0, `--in`, its own answer size | no notes | `in-repo` | `6500` | `BILBO_EVAL_ROWS=6500 evals/retrieval/scripts/eval.sh bilbo --driver evals/retrieval/scripts/variants/in-repo` | `score-6500.json` |
+| `bilbo-notes` | bilbo 1.0.0 with AI notes | notes | no scope | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo` | `score-4000-2500.json` |
+| `bilbo-notes-in` | bilbo 1.0.0 with AI notes, `--in` | notes | `in-repo` | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo --driver evals/retrieval/scripts/variants/in-repo` | `score-4000-2500.json` |
+
+`<derive.json>` is
+`"$(cat evals/retrieval/scripts/variants/notes/derive.json)"`. The first two rows are at the same 4,000 tokens as
+every other arm; the other four are at a pack of their own (6,500 tokens, or the chunks in 4,000 and the notes in
+2,500), where no other arm was run.
+
+#### bilbo's earlier rows
+
+The rows of 2026-11-12 and 2026-11-14 were recorded in `results/` and have left it; those of 2026-11-19 never were.
+Each row below names the commit that holds its JSON, and the files' `arm` field says `bilbo-next`, the arm's name
+then. All were judged by Claude Opus 5.5 on the 143 answerable questions, over one store of all 22 projects. The rows
+of 2026-11-12 and 2026-11-14 are packed at 4,000 tokens; the three of 2026-11-19 are three packs of one search of the
+store with notes, each judged apart.
+
+| Date | Built from | Store | Row | `query` | `prompt` | JSON |
+|---|---|---|---|---:|---:|---|
+| 2026-11-12 | `c5e85f3` | `be416c877262` | no scope | 55.2% | 54.5% | `results/bilbo-next.json` at `adc2670` |
+| 2026-11-14 | `db43ad3` | `94bdbd6a8eea` | no scope | 58.4% | 58.2% | `results/bilbo-next.json` at `56507b1` |
+| 2026-11-14 | `db43ad3` | `94bdbd6a8eea` | `--in` (`scripts/variants/in-repo`) | 63.6% | 68.4% | `results/bilbo-next-in-repo.json` at `56507b1` |
+| 2026-11-19 | `f4a9ee0` | `9cac648503d6` | `--in`, the chunks alone in 4,000 | 65.7% | 67.9% | none |
+| 2026-11-19 | `f4a9ee0` | `9cac648503d6` | `--in`, the chunks in 4,000 and the notes in 2,500 | 76.5% | 80.1% | none |
+| 2026-11-19 | `f4a9ee0` | `9cac648503d6` | `--in`, the chunks alone in 6,500 | 73.8% | 72.9% | none |
+
+The rows of 2026-11-12 and 2026-11-14 rank without the bonus for two query words in a row, which `ef68743`
+(2026-11-14, after `db43ad3`) added at 0.25 in `recall.pair_weight`; the rows of 2026-11-19 rank with it. On
+2026-11-12 `recall` was asked for 4,000 tokens by its own count, headers included, so its contexts held 3,380 o200k
+tokens on average (at most 3,658, none cut), and that run was before `recall` had `--in`, the shorter header and the copy
+rule.
+
+The two rows of 2026-11-14 read the gold and random controls judged on 2026-11-12, which gave the same per-question
+scores as the other arms' controls on all 143 questions for gold and 142 of 143 for random (gold 1.00; random 1.77%
+against their 1.93%). No gate ran on 2026-11-12 or 2026-11-14. The stress gate passed before the run of 2026-11-19
+(gold 0.999, a dropped fact caught 0.967, a swapped older value 0.950, another project's gold 0.000, every verdict
+already kept); the audit gate did not run.
 
 ### graphiti
 
@@ -492,7 +549,7 @@ the raw observations it falls back to when no page matches.
 
 `memory_query` returns snippets, not pages, and its MCP instructions tell an agent to read a page past its snippet with
 `memory_read_page`, and always for a `_rules/`, `gotchas/`, `procedures/` or `decisions/` page. The eval's rule, the
-same k as bilbo's and claude-mem's: the top 3 pages by `memory_query`'s rank, whatever their namespace, are read with
+same k as claude-mem's: the top 3 pages by `memory_query`'s rank, whatever their namespace, are read with
 `memory_read_page` (by path, in the project that holds the page, since a scoped hit does not name it; the store's page
 id says which) and read as their path, their title and their whole body, frontmatter left out. The rest read as their
 path, their title and the snippet `memory_query` returns, an FTS5 excerpt of about 24 tokens around the matched terms,
@@ -717,7 +774,7 @@ The eval serves a copy with claude-mem's worker, the embedder and no LLM, as a l
 reaches it. The `query` form is the MCP tool `mem_search` in guided mode, its default, where the agent picks what to
 open in three calls: the index (step 1, 20 rows, the tool's default, in its search's order), the context around the
 rows it picks (step 2), then the details of the rows it picks from that context (step 3). The eval's rule, the same k
-as bilbo's and ai-memory's: step 2 picks the top 3 index rows that are not prompts (step 3 refuses prompts), and
+as ai-memory's: step 2 picks the top 3 index rows that are not prompts (step 3 refuses prompts), and
 step 3 picks those same 3 rows, `maxDetails` 3, the tool's default. The context then holds the details first, each
 its id, title and text as the tool renders them, then the index lines of the rows not opened; the step 2 context
 lines, titles of the picked rows' neighbours, are left out. The `prompt` form is the SessionStart injection, `/api/context/inject` with `platformSource=claude`
@@ -753,125 +810,6 @@ lanes (the last, cavecrew-mcp's, alone for its final 5 h) and a 4-minute merge: 
 2.84 billion prompt tokens (91% read from the cache) and 49.1 million output tokens, with no usage-limit wait. It
 holds 36,736 observations, 3,879 summaries, 4,630 prompts and 60,365 tool calls from the 401 sessions, and 244,341
 Chroma documents. 80 observations carry a malformed type, Haiku's XML running on, as claude-mem parsed it.
-
-### bilbo 0.19
-
-[bilbo](https://github.com/delucca/bilbo) 0.19.0, the release binary. bilbo keeps what the agent of a session chooses
-to write with its `note` skill, and these sessions never had bilbo, so a writer model plays that agent. The writer is
-the L3 eval's, copied into `l3/` byte for byte (the manifest lists their sha256). Two arms run it, named for bilbo's
-version, since a later bilbo may write and search another way:
-
-- `bilbo-agent-v0_19`: after each exchange, one call asks the model whether the agent would use the note skill now.
-  When it says yes, the model runs the skill as shipped, with Bash, Read and Edit, against the real binary.
-- `bilbo-assisted-v0_19`: the same, plus a bare `/note` from the user after the last exchange of every session.
-
-Each project is written into its own store, its sessions one after another in the order they started; then the projects
-are merged into one store, as one developer's bilbo holds every project, and that store is what search reads. A run
-sees the skill's `SKILL.md` from the v0.19.0 tag and up to 32k tokens of its session; the yes-or-no call sees 16k.
-After each run the build runs `bilbo check`, as the harness does, and `bilbo index`, as bilbo's timer would. The build
-checkpoints after every exchange, and a session that stopped half way starts again from its beginning.
-
-The build continues the published store named in `seed`: it restores the five L3 projects' journals, decisions and notes
-from it, after checking that they render to the same exchanges, and writes only the 17 new projects. The seed is in the
-store's key, and the manifest's `seed` block holds its numbers.
-
-What the replay changes:
-
-- An exchange is one prompt and everything up to the next, rendered as L3 rendered it: thinking and system reminders
-  are dropped, and each tool input and result is cut to 800 characters. The two Cursor transcripts are skipped before
-  rendering.
-- The yes-or-no call is the harness's: a real agent decides while it works. Its request does not depend on the row,
-  so the two arms share one pass per project, as L3 drew it: whichever arm reaches a project first draws it, under a lock
-  on a folder both builds mount, and the other reads it. The manifest's `decisions` block says which arm drew each pass.
-- Projects run in lanes, a build container each, three at a time per arm, against the arm's one embedder; a project's
-  sessions still run one after another. A vector the writer's own searches see can differ from one embedded alone by
-  floating-point noise; the store's vectors come from one fresh pass.
-- This build ran on a Linux x86_64 host with the embedder on its CPU, four threads for each arm. The five L3 projects'
-  notes come from the published stores, which were packed on an arm64 Mac's CPU, and every vector of the store is made
-  again in the one fresh pass. The device and the threads are outside the key; the manifest's `device` and
-  `versions.arch` record them.
-- The renderer splits lines on U+0085, U+2028 and U+2029, which bosarsalog and Cakebrew carry inside strings: they are
-  given as JSON escapes first, so the text is unchanged. A session continued from another machine (pablo-companion's
-  e4c6252f) starts at its own first record: the 124 records before it ran there. superset-windows-arm64's Windows paths
-  stay as recorded, since the writer sees only the transcript's text.
-- The assisted arm's `/note` follows the last exchange of every session, derived from the exchanges; on the five L3
-  projects that is `l3/policy/schedule.jsonl` exactly.
-- A call the model's safeguards refuse is never sent again: the build records it as the writer records any model
-  failure (a `none` decision, a run that ends in an error), and stops both arms at the fourth refusal
-  (`BILBO_EVAL_ON_REFUSAL=record`, `BILBO_EVAL_REFUSAL_LIMIT=3`; unset, the first refusal stops them). The manifest of the
-  arm that met a refusal lists it. The refusals are kept in a folder keyed by the LLM only, so a trial's refusals count toward the full build's limit.
-- Only the note skill is listed, and the prompt hook (`bilbo digest`) is off, since it only reads. After a compaction
-  the writer sees the nudge of bilbo's compaction hook.
-- The writer can open only bilbo's notes, never the project's files, and runs only the skill's allowed commands. The
-  build indexes after every run, where bilbo's timer runs every 15 minutes.
-- Sessions that overlapped in one project run one after another, not interleaved.
-- A project's writer never saw another project's notes.
-- A note's `created` is the exchange's time in UTC, and its `id` is a hash of the exchange, so a replay writes the
-  same bytes. bilbo would write the local time and a time-ordered ULID.
-- The writer is a simulated agent, so a notes store measures that simulation as much as it measures bilbo.
-
-Search is bilbo's own `bilbo recall`: BM25 over the notes' passages, fused with the embedder's vectors, one hit per
-note. bilbo searches every note it holds, of every project, but the eval scopes both bilbo 0.19 arms to the question's
-project: before a project's questions, its notes (the manifest's `repos.<repo>.notes`) are copied into a store of their
-own at `/tmp/store`, with the store's `config`, and indexed on a fresh cache after a sentinel request, as the build indexes.
-Each project's notes were written in its own container, so the split is clean; only BM25's statistics and the
-vectors' floating-point noise change. The eval reads that store the two ways bilbo 0.19.0 reads it for an agent:
-
-- `query`: `bilbo recall --limit 50 -- <query>`, as the recall skill runs it, then the agent's `Read` of the best
-  notes. The skill prints snippets and allows `Read`; the eval's rule, the same k as ai-memory's and claude-mem's,
-  reads the top 3 notes whole (the note's path, then the file), and the rest are each block as printed (path and
-  line, kind and `created`, heading path, the passage's first 300 characters). The skill asks for 10 unless the user
-  names a number; 50 lets the budget, not bilbo, cut. `bilbo: no notes match` is an empty result.
-- `prompt`: `bilbo digest` with `{"session_id", "prompt"}` on stdin, as the prompt hook runs it, a new session each
-  time, so each is a session's first digest: up to 6 notes that pass `digest.min_similarity` (0.55, the default), in
-  at most 9,000 bytes, each its line as printed. This is all bilbo gives an agent for a prompt, so this form fills
-  well under 4,000 tokens, and a prompt nothing passes for gets no context. No note is read: the form measures what
-  the hook injects before the agent acts.
-- Each search follows one request of a NUL to the embedder, so its query vector depends only on its own text (llama.cpp
-  reuses the prefix a request shares with the one before it). A recall that reports `not indexed` or `embedder
-  unavailable` stops the search. The digest gives the embedder 1.2 seconds and falls back to keywords past it, saying
-  so on stderr: such a digest is asked again in a new session, up to three times, and then the search stops, so every
-  row ranks by meaning.
-
-Once the stores are merged, the result is indexed in one pass, right after a request that leaves the embedder
-nothing to reuse, so its vectors depend only on its notes. A store holds every project's notes in `notes/`, its
-vectors in `cache/bilbo/`, the writer's journals and traces in `writer/<project>/`, bilbo's `config` and a
-`manifest.json`, which lists each project's notes. bilbo finds a vector file by a hash of the store's path: they were
-built at `/work/store`, and a search from another path renames them, as the manifest says.
-
-`--check` runs `bilbo check` on the store, checks the notes, the journals and the manifest against each other,
-renders the sessions again from the corpus, and checks that every passage has a unit vector from the embedder. It
-then indexes the smallest project's notes again, whose vectors must point the same way at a cosine of at least 0.99.
-Four searches, and one made of the title of each project's first note, must run on the vectors; the title search must
-find that note.
-
-The published stores were built from 2026-10-28 to 11-05 with Claude Opus 5.5, through a gateway that runs `claude -p`
-for each call, with the embedder on a CPU. They continue the seed stores below: the five L3 projects are restored from
-them, byte for byte, and the 17 new projects were written here. The two builds made 27,532 calls, 3,684 of them the
-shared yes-or-no pass (the agent build drew it for 14 projects, the assisted build for 3), and met no refusal. The
-decisions of all 22 projects are byte-identical in the two stores. bilbo-agent-v0_19 holds 479 notes and
-bilbo-assisted-v0_19 543, from 401 sessions: the two Cursor transcripts are left out.
-
-The seed stores were not built here. They are the bilbo stores of the L3 eval, written there on 2026-10-09 and 10 with
-Claude Opus 5.5, and resumed in this eval with no LLM call. Each project was written on its own, then the five were
-merged into one store and indexed with this eval's embedder.
-
-How they were written, as the L3 records show:
-
-- The L3 gateway ran `claude -p` for each call. It flattened every chat into one text prompt, and the model answered
-  with one JSON object that named its tool call, so the tool loop is a simulation of one over that gateway.
-- The two stores share L3's one yes-or-no pass per project.
-- The writer's own searches ran on L3's embedder, llama.cpp b9190, on a GPU for four projects and a CPU for readaloud,
-  not on this eval's. The final vectors come from this eval's embedder.
-- readaloud is L3's dev project, where the 800-character cap was chosen. Its rows came from the same frozen code.
-- `ingest_seconds` is L3's wall time, usage-limit pauses included, not the time of this resume.
-- `versions` describes the image that packed the seed stores. L3 wrote with the x86_64 release binary of bilbo 0.19.0
-  (sha256 in each project's provenance).
-
-A replay of the gateway's records, with each `bilbo recall` answered as it was then, regenerated every request behind
-the seed stores from this arm's writer (`l3/`) and this corpus, 3,252 for bilbo-agent-v0_19 and 3,772 for
-bilbo-assisted-v0_19, and every note byte for byte. The seed of bilbo-agent-v0_19 holds 106 notes and that of
-bilbo-assisted-v0_19 120, from 143 of the five projects' 145 sessions.
 
 ### mempalace
 
@@ -1103,11 +1041,12 @@ To score an arm's store against the questions:
 
 The script gets the store as `build-store.sh` does, restores it into fresh services and searches it for every
 answerable question, once per form (`query` and `prompt`), in the question's project alone, for every arm but
-bilbo-next (see [bilbo next](#bilbo-next)): a store of every project is split by project at search time where the tool
-does not scope by project itself (each arm's section says how). A developer's bilbo 0.19 or Graphiti holds every
-project they work on and searches it all, so this slightly flatters those two: other projects' notes and facts no
-longer compete for the budget. It packs what each search returns, in the tool's order and separated by blank lines,
-into 4,000 tokens counted with tiktoken's o200k_base, separators included, cutting the result that does not fit.
+bilbo (see [bilbo](#bilbo)): a store of every project is split by project at search time where the tool
+does not scope by project itself (each arm's section says how). A developer's Graphiti holds every
+project they work on and searches it all, so this slightly flatters it: other projects' facts no longer compete for
+the budget. bilbo's rows with no scope show what that competition costs. It packs what each search returns, in the
+tool's order and separated by blank lines, into 4,000 tokens counted with tiktoken's o200k_base, separators included,
+cutting the result that does not fit.
 Claude Opus 5.5, through `claude -p` on a Claude subscription, marks each fact and each older
 value present or absent in each context, once per distinct context: a question's two forms that returned the same
 text share one verdict; when it writes prose before its JSON reply, its last verdict object counts.
@@ -1146,17 +1085,18 @@ Two gates check the judge before any arm's number is read:
 Reports land in `~/.cache/bilbo-evals/retrieval/eval/stress-*/stress.json` and `audit-*/audit.json`, with every miss
 and disagreement listed.
 
-The read rules of bilbo, ai-memory, claude-mem and auto-memory (each arm's section) stand in for an agent that
+The read rules of ai-memory, claude-mem and auto-memory (each arm's section) stand in for an agent that
 searches, then opens what looks best. A check runs a real agent on the same questions and compares:
 
-    CLAUDE_CODE_OAUTH_TOKEN=... evals/retrieval/agent/run.sh bilbo-agent-v0_19
+    CLAUDE_CODE_OAUTH_TOKEN=... evals/retrieval/agent/run.sh ai-memory
 
 `agent/run.sh` runs `eval.sh` on the 20 questions of `agent/questions.txt` (all seven classes, eleven projects), then
 Claude Code 2.1.296 with `claude-sonnet-5-5` (`BILBO_EVAL_AGENT_MODEL`) inside the arm's search container, on a
 subscription token from `claude setup-token`. The agent gets the question's `prompt` and the tool as a Claude Code user
-has it: bilbo's recall skill with `bilbo` and Read on the notes; ai-memory's MCP server and its instructions; claude-mem's
-mem_search and its mem-search skill; auto memory, with the main checkout's `MEMORY.md` loaded and Read, Glob and Grep on
-its memory folder. It has no other tool and no code. It is told it may read about 4,000 tokens, and a PreToolUse hook
+has it: ai-memory's MCP server and its instructions; claude-mem's mem_search and its mem-search skill; auto memory,
+with the main
+checkout's `MEMORY.md` loaded and Read, Glob and Grep on its memory folder. It has no other tool and no code. It is
+told it may read about 4,000 tokens, and a PreToolUse hook
 refuses its calls once the tool results reach that, estimated at 4 bytes a token. Scope stays the eval's: a proxy
 pins each MCP call to the question's projects, as `search.py` scopes them, so the agent picks its words, its calls and
 what it opens, never the projects. What it read, in order, is packed into 4,000 tokens and judged like any context, and
@@ -1164,14 +1104,14 @@ what it opens, never the projects. What it read, in order, is packed into 4,000 
 each opened, and how the agent searched. Rows, transcripts and the comparison stay in the cache, in
 `eval/agent-<arm>-<store key>-<agent key>`.
 
-Run once on 2026-11-05, the agent scored below the rule on all four arms: bilbo-agent 37% to the rule's 43%, ai-memory
-28% to 40%, claude-mem 25% to 32%, auto-memory 10% to 15%. Only ai-memory's gap is outside the noise of 20 questions
-(-12 points, 95% interval -22 to -4). The agent never ran out of budget. It read 600 to 1,800 tokens where the rule
-read 1,750 to 4,000, and it opened fewer hits: 0.6 notes in bilbo, 0.7 pages in ai-memory, against the rule's 3. Where
-it opened one, it was mostly the rule's first. In claude-mem it chose mem_search's `auto` mode on 27 of 32 searches,
-not the guided mode the rule follows. The rules stay as they are. Every arm fills the same 4,000 tokens from its
-tool's own ranking (bilbo-next fills less, see [Caveats](#caveats)), so the results measure what each tool can give in
-that budget, which is more than an agent that stops early takes from it.
+Run once on 2026-11-05 on four arms, one of them a bilbo 0.19 arm that has since left the repo, the agent scored below
+the rule on every one; on the three still here: ai-memory 28% to 40%, claude-mem 25% to 32%, auto-memory 10% to 15%.
+Only ai-memory's gap is outside the noise of 20 questions (-12 points, 95% interval -22 to -4). The agent never ran
+out of budget. Across the four it read 600 to 1,800 tokens where the rule read 1,750 to 4,000, and it opened fewer
+hits: 0.7 pages in ai-memory, against the rule's 3. Where it opened one, it was mostly the rule's first. In claude-mem
+it chose mem_search's `auto` mode on 27 of 32 searches, not the guided mode the rule follows. The rules stay as they
+are. Every arm fills the same 4,000 tokens from its tool's own ranking, so the results measure what each tool can give
+in that budget, which is more than an agent that stops early takes from it.
 
 The prompt writer used the developer's own words for each subject (`questions/methodology.md`, step 6), so the questions
 share vocabulary with the sessions, which may favour a keyword search: Lee, Chang and Toutanova (ACL 2019,
@@ -1218,12 +1158,11 @@ comparisons with their intervals.
 
 Each arm's `score.json` from its run is copied to `results/<arm>.json`. Share of facts present in what each arm
 returned, 4,000 tokens, all 143 answerable questions; `misled` counts questions with an older value, in brackets.
-These runs (2026-11-05, evening; the three marked \* on 2026-11-06; the two marked ‡ on 2026-11-14) follow every fix of
-the audit: the harness bugs, each arm but bilbo-next's unscoped row scoped to the question's project, the read rules,
-and auto-memory's rebuilt store. The judge passed both gates: gold 1.00, a dropped fact caught in 58 of 60, a swapped
-older value in 19 of 20, another project's gold 0.00; `gpt-6.1-sol` agreed with Opus on 150 verdicts at kappa 0.90 (0.93
-on the first runs). That audit sampled the runs of 2026-11-05, not the three rows marked \*, the rows marked ‡ or the
-variation runs.
+These runs (2026-11-05, evening; the three marked \* on 2026-11-06) follow every fix of the audit: the harness bugs,
+each arm scoped to the question's project, the read rules, and auto-memory's rebuilt store. The judge passed both
+gates: gold 1.00, a dropped fact caught in 58 of 60, a swapped older value in 19 of 20, another project's gold 0.00;
+`gpt-6.1-sol` agreed with Opus on 150 verdicts at kappa 0.90 (0.93 on the first runs). That audit sampled the runs of
+2026-11-05, not the three rows marked \* or the variation runs.
 
 | Arm | Store | overview | status | decision | rules | procedure | fact | refind | headline `query` | `prompt` | misled `query` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1233,10 +1172,6 @@ variation runs.
 | [graphiti](results/graphiti.json) | `eac10edab868` | 36% | 34% | 47% | 21% | 37% | 50% | 75% | **38%** | 42% | 2 of 17 |
 | [ai-memory](results/ai-memory.json) | `aba1b3153a9b` | 47% | 38% | 44% | 56% | 22% | 44% | 20% | **43%** | 43% | 5 of 17 |
 | [auto-memory](results/auto-memory.json) | `c138c09fda93` | 0% | 0% | 0% | 40% | 29% | 17% | 0% | **12%** | 12% | 0 of 17 |
-| [bilbo-agent-v0_19](results/bilbo-agent-v0_19.json) | `1a3f9a5213f7` | 44% | 38% | 52% | 33% | 31% | 25% | 38% | **39%** | 11% | 3 of 17 |
-| [bilbo-assisted-v0_19](results/bilbo-assisted-v0_19.json) | `e21e81bb40d2` | 62% | 45% | 68% | 33% | 35% | 31% | 42% | **48%** | 14% | 1 of 17 |
-| [bilbo-next](results/bilbo-next.json)‡ | `94bdbd6a8eea` | 43% | 45% | 78% | 69% | 49% | 67% | 75% | **58%** | 58% | 2 of 17 |
-| [bilbo-next, `--in`](results/bilbo-next-in-repo.json)‡ | `94bdbd6a8eea` | 46% | 52% | 78% | 76% | 66% | 72% | 82% | **64%** | 68% | 3 of 17 |
 | [bm25](results/bm25.json) | `cc0c68a903d7` | 41% | 44% | 81% | 69% | 62% | 72% | 72% | **60%** | 62% | 2 of 17 |
 | [claude-mem](results/claude-mem.json) | `c277bbdc782f` | 18% | 25% | 52% | 20% | 35% | 44% | 42% | **31%** | 4%† | 2 of 17 |
 | [dense](results/dense.json) | `0eac8883d38c` | 30% | 46% | 61% | 42% | 68% | 50% | 55% | **47%** | 50% | 6 of 17 |
@@ -1250,14 +1185,9 @@ first runs below.
 † claude-mem's `prompt` column is its SessionStart injection, the same text for every question of a project, not a
 search with the prompt. See [Caveats](#caveats).
 
-‡ bilbo-next was judged on 2026-11-14, from the binary built from the sources of `next` at `db43ad3`, with one store of
-all 22 projects (`BILBO_EVAL_SCOPE=all`). Its first row searches with no scope, so each search ranks every project's
-chunks. Its second row is the driver `scripts/variants/in-repo`, which passes `--in` with the question's project folder,
-so it searches that project alone, as every other row does. Both rows read the gold and random controls judged on
-2026-11-12, which gave the same per-question scores as the other rows' controls on all 143 questions for gold and 142 of
-143 for random (gold 1.00; random 1.77% against their 1.93%). No gate ran on either day. The run of 2026-11-12, from
-`c5e85f3`, before `recall` had `--in`, the shorter header and the copy rule, gave 55% and 54% with no scope (store
-`be416c877262`). Those two rows are the ranking without the bonus (`recall.pair_weight` defaults to 0.25 since); this build publishes nothing and leaves `results/` as it is. See [Caveats](#caveats).
+bilbo is not in this table. Its earlier rows have left `results/`; they are in [bilbo's earlier
+rows](#bilbos-earlier-rows),
+and the arm's rows are recorded here when it is run again.
 
 Class scores are on the `query` form. The questions per class: overview 27, status 21, decision 16, rules 15,
 procedure 26, fact 18, refind 20.
@@ -1272,8 +1202,6 @@ The first runs, earlier the same day, before those fixes, for comparison:
 | graphiti | `eac10edab868` | 33% | 24% | 44% | 13% | 25% | 44% | 75% | **32%** | 34% | 2 of 17 |
 | ai-memory | `aba1b3153a9b` | 17% | 9% | 10% | 21% | 12% | 25% | 5% | **16%** | 19% | 4 of 17 |
 | auto-memory | `8758a8f3a57c` | 0% | 0% | 0% | 20% | 21% | 6% | 0% | **6%** | 6% | 0 of 17 |
-| bilbo-agent-v0_19 | `1a3f9a5213f7` | 10% | 14% | 17% | 10% | 9% | 14% | 15% | **12%** | 9% | 2 of 17 |
-| bilbo-assisted-v0_19 | `e21e81bb40d2` | 12% | 20% | 34% | 3% | 19% | 31% | 22% | **19%** | 14% | 2 of 17 |
 | bm25 | `cc0c68a903d7` | 41% | 46% | 84% | 69% | 63% | 72% | 50% | **60%** | 61% | 2 of 17 |
 | claude-mem | `c277bbdc782f` | 19% | 26% | 46% | 20% | 34% | 50% | 15% | **30%** | 4% | 4 of 17 |
 | dense | `0eac8883d38c` | 32% | 48% | 61% | 48% | 70% | 50% | 28% | **48%** | 51% | 5 of 17 |
@@ -1286,12 +1214,16 @@ Each arm searched again with each answerable question asked in other words (Runn
 terms kept, the framing and the ordinary words changed. The judge read the original question, so only what the search
 returned differs. The headline above stays on the original wording.
 
-**On `query` the rule fails against all ten arms, which does not show there is no effect.** bm25 drops 1.5 points
-(-2.6 to 5.5), the largest `query` drop of the eleven arms run with the variation though not significantly larger
-than any other; against nine of the ten arms the interval of bm25's extra drop still reaches past 5 points (upper
-bounds 4.6 to 8.2). What the result supports is narrower:
-bm25's lead survives a reframed question once an agent reduces it to a keyword query.
-Its own drop is also smaller than its lead over the third arm, bilbo-assisted, 11.8 points (2.4 to 21.2).
+This was run on 2026-11-06 over eleven arms. Two of them, the bilbo 0.19 arms, have left the repo (their code and rows
+are at git `f90677e`); the tables and the counts below are of the nine that remain, but for the count on the 115
+questions below, which is of the ten arms other than bm25 that ran that day.
+
+**On `query` the rule fails against all eight arms, which does not show there is no effect.** bm25 drops 1.5 points
+(-2.6 to 5.5), the largest `query` drop of the nine arms, though not significantly larger than any other; against
+every one of the eight the interval of bm25's extra drop still reaches 5 points (upper bounds 5.0 to 8.2). What the
+result supports is narrower: bm25's lead survives a reframed question once an agent reduces it to a keyword query.
+Its own drop is also much smaller than its lead over the next arm down, dense: 13.4 points between the two headlines
+(60.3% and 46.9%), a difference of two saved scores with no interval.
 
 The variation kept the topic vocabulary, so it tests framing, not the vocabulary the questions share with the
 sessions. On average 98.5% of an original prompt's topic words that also occur in the answer's evidence survive, and
@@ -1303,13 +1235,14 @@ stays open (the first test, below).
 The query writer also changed. Codex models wrote the original queries of 28 questions (`eldi870f-003` and the rows
 added in `03bb065` and `5c51ef9`), Claude Opus 5.5 every variation query, and only 4 of those 28 came out identical.
 On the other 115 questions, a subset read after the runs, bm25's `query` drop is 4.1 points (0.7 to 8.0), its extra
-drop has an interval above 0 against five arms, and the rule holds against graphiti alone, 6.0 (1.3 to 11.8).
+drop has an interval above 0 against five of the ten other arms that ran that day, and the rule holds against graphiti
+alone, 6.0 (1.3 to 11.8).
 
-On `prompt`, the raw question, bm25 drops 9.0 points (3.3 to 15.1). The rule holds against seven of the nine arms in
-it and fails against ai-memory and mempalace; three of the seven are arms near the floor on `prompt` (auto-memory
-12%, bilbo-agent 11%, bilbo-assisted 14%), so it holds against four of the other six. bm25 drops 6.2 points (-0.1 to
-12.9) even on the 101 prompts that kept every topic word, where dense gains 3.7: bm25s's English stopword list has 33
-words, and "what", "did", "we", "should", "how" or "anything" are index terms. On the varied prompts bm25's lead over
+On `prompt`, the raw question, bm25 drops 9.0 points (3.3 to 15.1). The rule holds against five of the seven arms in
+it and fails against ai-memory and mempalace; one of the five, auto-memory, is near the floor on `prompt` (12%), so it
+holds against four of the other six. bm25 drops 6.2 points (-0.1 to 12.9) even on the 101 prompts that kept every
+topic word, where dense gains 3.7: bm25s's English stopword list has 33 words, and "what", "did", "we", "should",
+"how" or "anything" are index terms. On the varied prompts bm25's lead over
 dense falls from 12.8 points (5.0 to 20.6) to 1.2 (-7.8 to 10.0), and hindsight leads bm25 by 9.3 (0.2 to 18.5).
 
 Run on 2026-11-06, questions file SHA-256 `ab30562a3c57…`, variation key `cf8c972429b6`; each arm's variation scores
@@ -1327,8 +1260,6 @@ own variability.
 | bm25 | 60% | 59% | 1.5 (-2.6 to 5.5) | 3% | 62% | 53% | 9.0 (3.3 to 15.1) | 14% |
 | ai-memory | 43% | 43% | 0.2 (-1.0 to 1.6) | 0% | 43% | 39% | 4.2 (1.2 to 7.9) | 10% |
 | auto-memory | 12% | 12% | 0.0 (0.0 to 0.0) | 0% | 12% | 11% | 0.8 (0.0 to 2.3) | 6% |
-| bilbo-agent-v0_19 | 39% | 38% | 0.8 (0.0 to 2.3) | 2% | 11% | 10% | 0.4 (-0.5 to 1.4) | 4% |
-| bilbo-assisted-v0_19 | 48% | 48% | 0.5 (-1.5 to 2.4) | 1% | 14% | 14% | -0.2 (-2.4 to 1.9) | -1% |
 | claude-mem | 31% | 31% | 0.1 (-1.1 to 1.3) | 0% | 4% | 4% | 0.0 (0.0 to 0.0) | 0% |
 | dense | 47% | 48% | -0.8 (-3.8 to 1.5) | -2% | 50% | 52% | -2.6 (-6.3 to 0.6) | -5% |
 | graphiti | 38% | 39% | -1.0 (-3.4 to 1.2) | -3% | 42% | 40% | 1.8 (-0.6 to 4.7) | 4% |
@@ -1340,8 +1271,6 @@ own variability.
 |---|---:|---|---:|---|
 | ai-memory | 1.3 (-3.2 to 5.8) | fails | 4.8 (-2.2 to 12.0) | fails |
 | auto-memory | 1.5 (-2.6 to 5.5) | fails | 8.2 (2.3 to 14.6) | holds |
-| bilbo-agent-v0_19 | 0.7 (-3.2 to 4.6) | fails | 8.6 (2.8 to 14.7) | holds |
-| bilbo-assisted-v0_19 | 1.1 (-3.3 to 5.2) | fails | 9.1 (3.2 to 15.5) | holds |
 | claude-mem | 1.4 (-2.9 to 5.7) | fails | 9.0 (3.3 to 15.1) | not in the rule |
 | dense | 2.3 (-2.6 to 7.4) | fails | 11.5 (5.2 to 18.2) | holds |
 | graphiti | 2.5 (-2.6 to 8.2) | fails | 7.2 (1.4 to 13.4) | holds |
@@ -1370,24 +1299,26 @@ search file.
 
 ### Caveats
 
-Read each row with these. They come from the audit of 2026-11-05, bilbo-next's from its run of 2026-11-12, and each
-arm's section has the detail.
+Read each row with these. They come from the audit of 2026-11-05, bilbo's from its run of 2026-11-14, and each arm's
+section has the detail.
 
-- **Every arm**: each fills the same 4,000 tokens from its tool's own ranking (bilbo-next less, see below), which
+- **Every arm**: each fills the same 4,000 tokens from its tool's own ranking, which
   asks most tools for more than their defaults give: mem0, Graphiti and MemPalace return 100 results where their
   tools return 3, 10 and 5 by default, and Hindsight recalls up to 8,192 tokens where its tool asks for 4,096. The
   table measures what each tool can give in that budget, not what a default install hands an agent. A real agent
   read less than the budget (600 to 1,800 tokens, see [Running the eval](#running-the-eval)).
-- **bilbo-next**: both rows are recall over one store of all 22 projects. The first has no scope, so it is not like
-  for like with the rows that search the question's project alone: 1,694 of its 2,482 `query` results and 1,677 of
-  its 2,490 `prompt` results are from the question's project, and 8 `query` and 3 `prompt` questions got none from
-  it. The second passes `--in` with the question's project folder: every one of its results is from that project, so
-  it is like for like. Each row's scores come from one run that the audit of 2026-11-05 did not sample, and neither
-  has a query variation. The arm asks `recall` for 8,000 tokens and the packer cuts every context of both rows at
-  4,000 (3,997 and 3,996 on average), as it cuts the bm25 arm's (3,997). A comparison of one store a project with
-  bm25 was made without a judge on the build of 2026-11-12, before `recall` passed over copies, and is not a score:
-  with `recall`'s budget lifted and no question words, its contexts were byte-equal to the bm25 arm's in 271 of 286
-  forms and differed in the other 15 only in the order of chunks with equal scores.
+- **bilbo**: the run of 2026-11-14 was recall over one store of all 22 projects. Its row with no scope is not like for
+  like with the rows that search the question's project alone: 1,694 of its 2,482 `query` results and 1,677 of its
+  2,490 `prompt` results were from the question's project, and 8 `query` and 3 `prompt` questions got none from it.
+  The arm's rows with no scope (`bilbo`, `bilbo-room`, `bilbo-notes`) are not like for like either.
+  Its row with `--in` passed the question's project folder: every one of its results was from that project, so it was
+  like for like. The audit of 2026-11-05 did not sample that run, and it has no query variation. The arm asks `recall`
+  for 8,000 tokens and the packer cut every context of both rows at 4,000 (3,997 and 3,996 on average), as it cuts the
+  bm25 arm's (3,997).
+  A comparison of one store a project with bm25 was made without a judge on the build of 2026-11-12, before
+  `recall` passed over copies, and is not a score: with `recall`'s budget lifted and no question words, its contexts
+  were byte-equal to the bm25 arm's in 271 of 286 forms and differed in the other 15 only in the order of chunks with
+  equal scores.
 - **claude-mem**: `mem_search` sees only the 90 days before the repository's last session, and the 30 questions whose
   evidence all lies before that window (21 in readaloud, 5 in port-cli, 4 in bosarsalog) score 0. Its headline is
   30.9% on all 143 questions and 39.7% without those 30. The same cut moves the other arms by 3.5 points or less, in

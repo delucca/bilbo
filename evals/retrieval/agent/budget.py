@@ -1,16 +1,14 @@
 """The agent's PreToolUse hook: allow a call only while what the agent has read stays under the budget, and only on the
 arm's memory. The state file ($BILBO_AGENT_STATE) gives the budget, the tokens read before the first call (a memory
-Claude Code loads on its own), the tools that read memory, the folders Read, Glob and Grep may touch and the commands
-Bash may run. Tokens are estimated at 4 bytes each: pack.py counts them exactly afterwards and cuts there."""
+Claude Code loads on its own), the tools that read memory and the folders Read, Glob and Grep may touch. Tokens are
+estimated at 4 bytes each: pack.py counts them exactly afterwards and cuts there."""
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 BYTES_PER_TOKEN = 4
-UNSAFE = re.compile(r"[;&|`$<>\n]")
 
 
 def text_of(content):
@@ -39,11 +37,8 @@ def spent(transcript, reads):
 
 
 def reads_memory(use, reads):
-    """Whether a call reads memory: a tool in reads (a name ending in __ covers an MCP server's tools); for Bash, only a
-    search, not the skill's check that bilbo is installed."""
+    """Whether a call reads memory: a tool in reads (a name ending in __ covers an MCP server's tools)."""
     name = use.get("name")
-    if name == "Bash":
-        return "Bash" in reads and (use.get("input") or {}).get("command", "").startswith("bilbo recall")
     return bool(name) and (name in reads or any(name.startswith(r) for r in reads if r.endswith("__")))
 
 
@@ -64,10 +59,6 @@ def main():
         real = os.path.realpath(target) if target else ""
         if not real or not any(real == r or real.startswith(r.rstrip("/") + "/") for r in state["roots"]):
             deny(f"{tool} reaches only the memory: {', '.join(state['roots'])}")
-    elif tool == "Bash":
-        command = args.get("command", "").strip()
-        if UNSAFE.search(command) or not any(re.fullmatch(p, command) for p in state["commands"]):
-            deny("Bash runs only the memory tool's own commands, one at a time")
     elif not reads_memory({"name": tool}, state["reads"]):
         deny(f"{tool} is not available in this session")
     used = state["initial"] + spent(call["transcript_path"], state["reads"])

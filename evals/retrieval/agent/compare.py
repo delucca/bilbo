@@ -7,7 +7,6 @@ the mean paired difference with a bootstrap interval and the overlap of what was
 import json
 import random
 import re
-import shlex
 import statistics
 import sys
 from collections import defaultdict
@@ -51,8 +50,6 @@ def rule_opened(row, packed):
 
 def agent_opened(row):
     calls = [c for c in row["agent"]["calls"] if not c.get("error")]
-    if arm.startswith("bilbo"):
-        return [c["input"]["file_path"] for c in calls if c["tool"] == "Read"]
     if arm == "ai-memory":
         return [c["input"].get("path") or f"query:{c['input'].get('query')}" for c in calls
                 if c["tool"].endswith("__memory_read_page")]
@@ -66,10 +63,7 @@ def searches(row):
     out = []
     for c in row["agent"]["calls"]:
         args = c["input"]
-        if c["tool"] == "Bash" and args.get("command", "").startswith("bilbo recall"):
-            words = shlex.split(args["command"])
-            out.append(" ".join(words[words.index("--") + 1:]) if "--" in words else " ".join(words[2:]))
-        elif c["tool"].endswith("__memory_query") or (c["tool"].endswith("__mem_search") and "continuation" not in args):
+        if c["tool"].endswith("__memory_query") or (c["tool"].endswith("__mem_search") and "continuation" not in args):
             out.append(args.get("query", ""))
         elif c["tool"] in ("Grep", "Glob"):
             out.append(f"{c['tool']} {args.get('pattern', '')}")

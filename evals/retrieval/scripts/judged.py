@@ -62,18 +62,18 @@ def names():
     a, b, c, d = "0123456789ab", "ba9876543210", "abcdef012345", "fedcba543210"
     table = [
         (f"bm25-{a}-{b}", ("bm25", a, b, None, None, None, None)),
-        (f"bilbo-next-{a}-{b}", ("bilbo-next", a, b, None, None, None, None)),
-        (f"bilbo-next-{a}-{b}-driver-{c}", ("bilbo-next", a, b, c, None, None, None)),
-        (f"bilbo-next-{a}-{b}-variation-{c}", ("bilbo-next", a, b, None, None, c, None)),
-        (f"bilbo-next-{a}-{b}-rerun-two", ("bilbo-next", a, b, None, None, None, "two")),
-        (f"bilbo-next-{a}-{b}-driver-{c}-reworded-{d}-variation-{a}-rerun-x1",
-         ("bilbo-next", a, b, c, d, a, "x1")),
+        (f"bilbo-{a}-{b}", ("bilbo", a, b, None, None, None, None)),
+        (f"bilbo-{a}-{b}-driver-{c}", ("bilbo", a, b, c, None, None, None)),
+        (f"bilbo-{a}-{b}-variation-{c}", ("bilbo", a, b, None, None, c, None)),
+        (f"bilbo-{a}-{b}-rerun-two", ("bilbo", a, b, None, None, None, "two")),
+        (f"ai-memory-{a}-{b}-driver-{c}-reworded-{d}-variation-{a}-rerun-x1",
+         ("ai-memory", a, b, c, d, a, "x1")),
         (f"a-b-c-{a}-{b}-driver-{c}", ("a-b-c", a, b, c, None, None, None)),
-        (f"bilbo-next-{a}", None),
-        (f"bilbo-next-{a}-{b}-driver-{c}x", None),
-        (f"bilbo-next-{a}-{b}-driver-abc", None),
-        (f"bilbo-next-{a}-{b}-rerun-Two", None),
-        (f"bilbo-next-{a}-{b}-variation-{c}-driver-{d}", None),
+        (f"bilbo-{a}", None),
+        (f"bilbo-{a}-{b}-driver-{c}x", None),
+        (f"bilbo-{a}-{b}-driver-abc", None),
+        (f"bilbo-{a}-{b}-rerun-Two", None),
+        (f"bilbo-{a}-{b}-variation-{c}-driver-{d}", None),
     ]
     for name, want in table:
         try:

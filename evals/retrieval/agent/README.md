@@ -4,8 +4,7 @@ Check whether the eval’s fixed rules for opening search hits approximate what 
 agent reads. This runs both the rule and an agent on the same questions, judges their
 retrieved context the same way, and compares the scores.
 
-Supported arms are `bilbo-agent-v0_19`, `bilbo-assisted-v0_19`, `ai-memory`,
-`claude-mem`, and `auto-memory`.
+Supported arms are `ai-memory`, `claude-mem`, and `auto-memory`.
 The default sample is the 20 IDs in [questions.txt](questions.txt).
 
 ## Run
@@ -15,7 +14,7 @@ Use the [eval prerequisites](../README.md#run-a-small-eval) and export
 From the repository root:
 
 ```sh
-evals/retrieval/agent/run.sh bilbo-agent-v0_19
+evals/retrieval/agent/run.sh ai-memory
 ```
 
 `--questions id,id,...` selects questions; `--jobs N` sets concurrency.

@@ -1,7 +1,8 @@
 # Retrieval results
 
 Saved scores from the retrieval eval. Each arm’s JSON file is a copy of its run’s
-`score.json`, and `bilbo-next-in-repo.json` is bilbo-next’s run with the `in-repo` driver;
+`score.json`. bilbo’s rows are not here yet: its earlier rows are in the
+[history of the bilbo arm](../reference.md#bilbos-earlier-rows), and the new ones are recorded when the arm is run again;
 the [results table](../reference.md#results) records the run dates, store keys,
 class scores, and judge checks. The [variation analysis](../reference.md#query-variation)
 reports sensitivity to question wording separately.
@@ -15,15 +16,15 @@ reports sensitivity to question wording separately.
 - **Gold and random controls**: evidence lines and unrelated lines from the same project,
   packed to the same budget and judged the same way.
 
-Runs use 143 answerable questions and a 4,000-token context budget. They measure retrieval,
-not generated answers. No-answer questions are not scored yet.
+Runs use 143 answerable questions and, but for bilbo’s rows at a pack of their own, a 4,000-token
+context budget. They measure retrieval, not generated answers. No-answer questions are not scored yet.
 
 ## Comparison limits
 
 The corpus is selected, with later projects screened for operational procedures. Tools use
 different ingestion paths and models, and some return more results than their defaults.
 Claude-mem’s `prompt` score measures its session-start injection rather than a prompt search.
-bilbo-next has two rows over one store of all 22 projects: with no scope each search ranks
+bilbo has rows over one store of all 22 projects: with no scope each search ranks
 every project, and with `--in` it searches the question’s project alone, as every other arm
 does.
 Query variations preserve project vocabulary, so they test framing rather than independence

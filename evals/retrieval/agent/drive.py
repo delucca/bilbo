@@ -1,9 +1,9 @@
 """Answer each question in /work/questions.jsonl with a real Claude Code agent on the arm's own memory surface, and keep
-what it read. The agent gets the question's `prompt`, the tool as Claude Code would have it (bilbo's recall skill and
-CLI, ai-memory's MCP server, claude-mem's mem_search and its skill, Claude Code's own auto memory) and nothing else,
-and a reading budget: budget.py refuses its calls once the memory it read reaches BUDGET tokens. Scope is the eval's,
-one project per search: the arm's search.py sets it up, and a proxy pins it on every MCP call, so the agent chooses the
-words, the calls and what it opens, not the projects. Appends one row per question to /work/search.jsonl, form
+what it read. The agent gets the question's `prompt`, the tool as Claude Code would have it (ai-memory's MCP
+server, claude-mem's mem_search and its skill, Claude Code's own auto memory) and nothing else, and a reading budget:
+budget.py refuses its calls once the memory it read reaches BUDGET tokens. Scope is the eval's, one project per search:
+the arm's search.py sets it up, and a proxy pins it on every MCP call, so the agent chooses the words, the calls and
+what it opens, not the projects. Appends one row per question to /work/search.jsonl, form
 `query`, the results being what the agent read in order, and keeps each transcript in /work/agent/.
 build-store.sh --search --driver runs it in the build service, with the arm's search.py at /work/search.py."""
 
@@ -61,14 +61,12 @@ def fresh_home(qid):
     return home
 
 
-def run_agent(q, *, home, cwd, env, memory, tools, mcp=None, reads, roots=(), commands=(), initial="",
-              settings=None):
+def run_agent(q, *, home, cwd, env, memory, tools, mcp=None, reads, roots=(), initial="", settings=None):
     """One claude -p session on q's prompt; returns its row for search.jsonl."""
     cwd.mkdir(parents=True, exist_ok=True)
     state = SCRATCH / f"state-{q['id']}.json"
     state.write_text(json.dumps({"budget": BUDGET, "initial": len(initial.encode()) / BYTES_PER_TOKEN,
-                                 "reads": list(reads), "roots": [os.path.realpath(r) for r in roots],
-                                 "commands": list(commands)}))
+                                 "reads": list(reads), "roots": [os.path.realpath(r) for r in roots]}))
     hook = {"type": "command", "command": f"{sys.executable} {DRIVER / 'budget.py'}"}
     config = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}, "autoMemoryEnabled": False,
               "includeCoAuthoredBy": False} | (settings or {})
@@ -162,26 +160,6 @@ class Proxy(threading.Thread):
 
     def run(self):
         self.server.serve_forever()
-
-
-def drive_bilbo(rows):
-    projects = json.loads((search.STORE / "manifest.json").read_text())["repos"]
-    bin_dir = SCRATCH / "bin"
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    # The sentinel before each search, as search.py sends it, so a query's vector depends on its own text alone.
-    (bin_dir / "bilbo").write_text(f"#!{sys.executable}\nimport os, sys\nsys.path.insert(0, '/work')\nimport search\n"
-                                   f"search.sentinel()\nos.execv({search.BILBO!r}, [{search.BILBO!r}, *sys.argv[1:]])\n")
-    (bin_dir / "bilbo").chmod(0o755)
-    rows.sort(key=lambda q: q["repo"])
-    for i, q in enumerate(rows):
-        if i == 0 or q["repo"] != rows[i - 1]["repo"]:
-            search.scope(q["repo"], projects[q["repo"]]["notes"])
-        home = fresh_home(q["id"])
-        shutil.copytree(DRIVER / "skills" / "recall", home / ".claude" / "skills" / "recall")
-        env = search.env() | {"PATH": f"{bin_dir}:/usr/bin:/bin", "EMBEDDER_URL": search.EMBEDDER}
-        yield run_agent(q, home=home, cwd=SCRATCH / "cwd" / q["repo"], env=env, memory="its bilbo notes",
-                        tools=["Bash", "Read", "Skill"], reads=["Bash", "Read"], roots=[search.SCOPED / "notes"],
-                        commands=[r"bilbo recall( .*)?", r"command -v bilbo"])
 
 
 def drive_ai_memory(rows):
@@ -282,8 +260,7 @@ def drive_auto_memory(rows):
                         initial=initial, settings={"autoMemoryEnabled": True})
 
 
-DRIVERS = {"bilbo-agent-v0_19": drive_bilbo, "bilbo-assisted-v0_19": drive_bilbo, "ai-memory": drive_ai_memory,
-           "claude-mem": drive_claude_mem, "auto-memory": drive_auto_memory}
+DRIVERS = {"ai-memory": drive_ai_memory, "claude-mem": drive_claude_mem, "auto-memory": drive_auto_memory}
 
 
 def main():

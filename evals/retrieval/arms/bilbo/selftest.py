@@ -500,7 +500,7 @@ def two_builds():
     else:
         text = None
     check("a second build, while the first holds it, stops with the lock's text (N4)",
-          text == f"bilbo-next: another build is using the answers of anthropic-api: {folder / 'lock'} is held; it must end first", text)
+          text == f"bilbo: another build is using the answers of anthropic-api: {folder / 'lock'} is held; it must end first", text)
     first.stdin.close()
     first.wait()
     third = build.hold(folder, "anthropic-api")
@@ -669,12 +669,12 @@ def tags_refusals():
     for spelling in ({"derive.tags.enabled": True}, {"derive.tags": {"enabled": True}}, {'derive."tags".enabled': True}, {"derive.tags": {}}):
         stopped, runs, popens, events = drive(spelling)
         check(f"a settings table that makes a tags table under derive stops the build before the cache is started: {list(spelling)[0]}",
-              stopped == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag" and not runs and not popens, (stopped, runs, popens))
+              stopped == "bilbo: BILBO_EVAL_DERIVE: the arm does not tag" and not runs and not popens, (stopped, runs, popens))
     for spelling in ({"derive.summary.enabled": True}, {"derive.summary": {"enabled": True}}, {'derive."summary".enabled': True},
                      {"derive.summary": {}}, {"derive.summary.most": 100}):
         stopped, runs, popens, events = drive(spelling)
         check(f"a settings table that makes a summary table under derive stops the build before the cache is started: {list(spelling)[0]}",
-              stopped == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not summarise" and not runs and not popens, (stopped, runs, popens))
+              stopped == "bilbo: BILBO_EVAL_DERIVE: the arm does not summarise" and not runs and not popens, (stopped, runs, popens))
 
 
 def api_secret():
@@ -1448,18 +1448,18 @@ def settings_stops():
     for spelling in ({"derive.tags.enabled": True}, {"derive.tags": {"enabled": True}}, {'derive."tags".enabled': True}, {"derive.tags": {}}):
         error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m"} | spelling})
         check(f"a settings table that makes a tags table under derive is refused by the default way: {list(spelling)[0]}",
-              error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag", error)
+              error == "bilbo: BILBO_EVAL_DERIVE: the arm does not tag", error)
     for spelling in ({"derive.summary.enabled": True}, {"derive.summary": {"enabled": True}}, {'derive."summary".enabled': True},
                      {"derive.summary": {}}, {"derive.summary.most": 100}):
         error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m"} | spelling})
         check(f"a settings table that makes a summary table under derive is refused by the default way: {list(spelling)[0]}",
-              error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not summarise", error)
+              error == "bilbo: BILBO_EVAL_DERIVE: the arm does not summarise", error)
     check("a settings table with no tags is taken by the default way", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "derive.tries": 2}}) is None)
     check("an endpoint with no @ is taken", refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": "https://api.example.com/v1"}}) is None)
     names = {"anthropic": "openai", "openai": "anthropic"}
     cases = []
     for provider, other in names.items():
-        line = f"bilbo-next: BILBO_EVAL_DERIVE: the settings name no model in llm.{provider}.model"
+        line = f"bilbo: BILBO_EVAL_DERIVE: the settings name no model in llm.{provider}.model"
         key, other_key = f"llm.{provider}.model", f"llm.{other}.model"
         stopped = [{"provider": provider}, {"provider": provider, "settings": {"derive.tries": 2}}, {"provider": provider, "settings": {key: ""}},
                    {"provider": provider, "settings": {key: 1}}, {"provider": provider, "settings": {key: None}},
@@ -1468,7 +1468,7 @@ def settings_stops():
         cases.append(all(refused(case) == line for case in stopped) and all(refused(case) is None for case in taken))
     check("an experiment that names no model is refused", all(cases), cases)
     error = refused({"provider": "anthropic", "settings": {"derive.tags.enabled": True}})
-    check("another fault is said before a missing model", error == "bilbo-next: BILBO_EVAL_DERIVE: the arm does not tag", error)
+    check("another fault is said before a missing model", error == "bilbo: BILBO_EVAL_DERIVE: the arm does not tag", error)
     check("the key's variable is the setting's key_env, else the provider's own (L17)",
           (build.key_variable({"provider": "openai"}, {}), build.key_variable({"provider": "anthropic"}, {}),
            build.key_variable({"provider": "openai"}, {"llm.openai.api.key_env": "MY_KEY"})) == ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "MY_KEY"))

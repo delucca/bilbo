@@ -7,14 +7,12 @@ store builder, integrity checks, and search adapter.
 |---|---|
 | [bm25](bm25/) | Session chunks ranked by keyword matching. |
 | [dense](dense/) | The same chunks ranked by embedding similarity. |
-| [bilbo-next](bilbo-next/) | Session chunks ranked by bilbo's own keyword search, through the built bilbo. |
+| [bilbo](bilbo/) | Session chunks ranked by bilbo's own keyword search, through the built bilbo. |
 | [mem0](mem0/) | Memories extracted through mem0’s Claude Code plugin. |
 | [graphiti](graphiti/) | A graph built from conversation turns. |
 | [ai-memory](ai-memory/) | Observations and pages written by its hooks and consolidation. |
 | [hindsight](hindsight/) | Facts and observations retained by its coding integration. |
 | [claude-mem](claude-mem/) | Observations and summaries written by its hook-driven observer. |
-| [bilbo-agent-v0_19](bilbo-agent-v0_19/) | Notes a replayed agent chooses to write with bilbo 0.19. |
-| [bilbo-assisted-v0_19](bilbo-assisted-v0_19/) | The same, plus a user request to write a note at each session’s end. |
 | [mempalace](mempalace/) | Memories collected by plugin hooks and a transcript sweep. |
 | [auto-memory](auto-memory/) | Claude Code memory files reconstructed from recorded writes and reads. |
 
@@ -28,7 +26,7 @@ evals/retrieval/scripts/eval.sh bm25
 ```
 
 `build-store.sh` uses a local archive, downloads a pinned one, or builds it if neither is
-available. Building bm25, dense, bilbo-next, mempalace, and auto-memory needs no LLM;
+available. Building bm25, dense, bilbo, mempalace, and auto-memory needs no LLM;
 other arms do. Judging retrieval always uses an LLM.
 
 ## Files in an arm
@@ -44,9 +42,9 @@ inside an arm changes its key. Search adapters instead contribute to the eval ru
 The [replay reference](../reference.md#the-stores) records each arm’s versions, settings,
 search behavior, and deviations from a live installation.
 
-## bilbo-next's derive step
+## bilbo's derive step
 
-With `BILBO_EVAL_DERIVE` set (a JSON object; `arms/bilbo-next/build.py` documents its keys) the build of bilbo-next writes
+With `BILBO_EVAL_DERIVE` set (a JSON object; `arms/bilbo/build.py` documents its keys) the build of bilbo writes
 notes between remembering and reindexing: it writes the `llm.*` and `derive.*` settings into each store's `config.toml`, runs
 `bilbo derive --calls <n> <the repository's entry ids>` while a run makes progress (it wrote a note, or the dry run after it
 differs from the one before) until `bilbo derive --dry-run` says `due: 0 entries`, reads the `entry` lines of the dry run (every
@@ -118,5 +116,5 @@ it came, keeps nothing of it, and prints the reply's `subtype` and the first 200
 where a limit of the subscription or a failed login shows. An ask is one start of the tool, whatever the tool asks the API
 again inside it. The deadline, the ceilings, `spent`, the lives and the record are the API cache's.
 
-`selftest.py` checks what needs no store and no binary: `uv run python selftest.py` in `arms/bilbo-next`. `moved.py` compares
+`selftest.py` checks what needs no store and no binary: `uv run python selftest.py` in `arms/bilbo`. `moved.py` compares
 the chunk lists of two searches (a store with notes and a store without, both searched with `notes_budget` 0) with no judge.
