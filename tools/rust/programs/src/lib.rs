@@ -14,11 +14,14 @@ const CODEX: &str = include_str!("codex.sh");
 const AGY: &str = include_str!("agy.sh");
 const LAUNCHCTL: &str = include_str!("launchctl.sh");
 const SYSTEMCTL: &str = include_str!("systemctl.sh");
+const SECURITY: &str = include_str!("security.sh");
+const SECRET_TOOL: &str = include_str!("secret-tool.sh");
 
 const FIRST_HASH: &str = "25e2d1e2cbe24cbc61bd80f28e947112c2db5245aaf103860d7721932066d0ed";
 const SECOND_HASH: &str = "a81858bef5fb353c95c7f98c4f5c8db9e6bd95f30dc9513adff2136f9c6c99dc";
 
 pub const NAMES: [&str; 5] = ["claude", "codex", "agy", "launchctl", "systemctl"];
+pub const KEEPERS: [&str; 2] = ["security", "secret-tool"];
 
 pub const MARKETPLACE_CLAUDE: &str = ".claude-plugin/marketplace.json";
 pub const MARKETPLACE_CODEX: &str = ".agents/plugins/marketplace.json";
@@ -73,6 +76,10 @@ fn process_path() -> std::ffi::OsString {
     env::var_os("PATH").unwrap_or_default()
 }
 
+pub fn find_on_test_path(name: &str) -> Option<PathBuf> {
+    find_in(name, &process_path())
+}
+
 fn found(name: &str, path: &OsStr) -> io::Result<PathBuf> {
     find_in(name, path).ok_or_else(|| {
         io::Error::new(
@@ -107,6 +114,8 @@ impl Programs {
             ("agy", AGY),
             ("launchctl", LAUNCHCTL),
             ("systemctl", SYSTEMCTL),
+            ("security", SECURITY),
+            ("secret-tool", SECRET_TOOL),
         ] {
             let path = bin.join(name);
             fs::write(&path, script(template, state, &tools))?;
@@ -233,6 +242,36 @@ impl Programs {
             }
         }
         Ok(())
+    }
+
+    pub fn item(&self, name: &str, service: &str, account: &str) -> Option<Vec<u8>> {
+        let bytes = fs::read(self.file(name, &format!("item.{service}.{account}"))).ok()?;
+        bytes.strip_prefix(b"v").map(<[u8]>::to_vec)
+    }
+
+    pub fn seed_item(
+        &self,
+        name: &str,
+        service: &str,
+        account: &str,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        fs::write(
+            self.file(name, &format!("item.{service}.{account}")),
+            [b"v", bytes].concat(),
+        )
+    }
+
+    pub fn other_key(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        fs::write(self.file(name, "other"), bytes)
+    }
+
+    pub fn echo_what_it_was_given(&self, name: &str) -> io::Result<()> {
+        self.flag(name, "echo")
+    }
+
+    pub fn hung(&self, name: &str) -> bool {
+        self.file(name, "hung").exists()
     }
 
     pub fn log(&self, name: &str) -> Vec<String> {

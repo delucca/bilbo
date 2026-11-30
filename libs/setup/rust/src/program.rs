@@ -4,7 +4,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use rustix::fs::{Access, access};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
+
+use crate::secret::Secret;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Bounds {
@@ -27,6 +29,7 @@ pub enum End {
     OutputOpen,
     Unreadable(String),
     NotStarted(String),
+    InputRefused(String),
 }
 
 #[derive(Debug)]
@@ -113,71 +116,164 @@ fn drain(mut stream: impl Read) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn reading(stream: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
+fn drain_secret(stream: impl Read) -> io::Result<Secret> {
+    let mut secret = Secret::default();
+    secret.read_from(stream)?;
+    Ok(secret)
+}
+
+fn drain_bit(mut stream: impl Read) -> io::Result<bool> {
+    let mut seen = false;
+    let mut chunk = [0u8; 256];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => return Ok(seen),
+            Ok(_) => seen = true,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn reading<R, T>(stream: R, take: fn(R) -> io::Result<T>) -> Receiver<io::Result<T>>
+where
+    R: Read + Send + 'static,
+    T: Send + 'static,
+{
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
-        let _ = sender.send(drain(stream));
+        let _ = sender.send(take(stream));
     });
     receiver
 }
 
-fn looked(
+struct Done<O, E> {
+    end: End,
+    out: O,
+    err: E,
+}
+
+fn looked<O: Default, E: Default>(
     status: Option<&ExitStatus>,
-    stdout: &mut Option<io::Result<Vec<u8>>>,
-    stderr: &mut Option<io::Result<Vec<u8>>>,
-) -> Option<Ran> {
-    let broken = [&*stdout, &*stderr]
-        .into_iter()
-        .find_map(|read| match read {
-            Some(Err(error)) => Some(error.to_string()),
-            _ => None,
-        });
+    stdout: &mut Option<io::Result<O>>,
+    stderr: &mut Option<io::Result<E>>,
+    written: bool,
+) -> Option<Done<O, E>> {
+    let broken = match (&*stdout, &*stderr) {
+        (Some(Err(error)), _) | (_, Some(Err(error))) => Some(error.to_string()),
+        _ => None,
+    };
     if let Some(error) = broken {
-        return Some(Ran {
+        return Some(Done {
             end: End::Unreadable(error),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
+            out: O::default(),
+            err: E::default(),
         });
     }
     let status = status?;
-    if stdout.is_none() || stderr.is_none() {
+    if !written || stdout.is_none() || stderr.is_none() {
         return None;
     }
-    let (Some(Ok(stdout)), Some(Ok(stderr))) = (stdout.take(), stderr.take()) else {
+    let (Some(Ok(out)), Some(Ok(err))) = (stdout.take(), stderr.take()) else {
         return None;
     };
-    Some(Ran {
+    Some(Done {
         end: status.code().map_or(End::NoExitCode, End::Exited),
-        stdout,
-        stderr,
+        out,
+        err,
     })
 }
 
 pub fn run(program: &Path, args: &[&str], bounds: Bounds) -> Ran {
+    let done = execute(program, args, None, bounds, drain, drain);
+    Ran {
+        end: done.end,
+        stdout: done.out,
+        stderr: done.err,
+    }
+}
+
+#[derive(Debug)]
+pub struct Keyed {
+    pub end: End,
+    pub out: Secret,
+    pub complained: bool,
+}
+
+pub fn run_for_key(program: &Path, args: &[&str], input: Option<Vec<u8>>, bounds: Bounds) -> Keyed {
+    let done = execute(program, args, input, bounds, drain_secret, drain_bit);
+    Keyed {
+        end: done.end,
+        out: done.out,
+        complained: done.err,
+    }
+}
+
+fn gone<O: Default, E: Default>(end: End) -> Done<O, E> {
+    Done {
+        end,
+        out: O::default(),
+        err: E::default(),
+    }
+}
+
+fn execute<O, E>(
+    program: &Path,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    bounds: Bounds,
+    take_out: fn(ChildStdout) -> io::Result<O>,
+    take_err: fn(ChildStderr) -> io::Result<E>,
+) -> Done<O, E>
+where
+    O: Default + Send + 'static,
+    E: Default + Send + 'static,
+{
     let mut child = match started(program, args) {
         Ok(child) => child,
-        Err(error) => {
-            return Ran {
-                end: End::NotStarted(error.to_string()),
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-            };
+        Err(error) => return gone(End::NotStarted(error.to_string())),
+    };
+    let writing = match (child.stdin.take(), input) {
+        (Some(mut stdin), Some(bytes)) => {
+            let (done, writing) = mpsc::channel();
+            thread::spawn(move || {
+                let _ = done.send(stdin.write_all(&bytes).map_err(|error| error.to_string()));
+            });
+            Some(writing)
+        }
+        (stdin, _) => {
+            drop(stdin);
+            None
         }
     };
-    drop(child.stdin.take());
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut Process::new(child));
-        return Ran {
-            end: End::NotStarted("a pipe of the program is missing".to_owned()),
-            stdout: Vec::new(),
-            stderr: Vec::new(),
-        };
+        return gone(End::NotStarted(
+            "a pipe of the program is missing".to_owned(),
+        ));
     };
     let mut process = Process::new(child);
-    let (out, err) = (reading(out), reading(err));
+    let (out, err) = (reading(out, take_out), reading(err, take_err));
     let deadline = Instant::now() + bounds.wait;
     let (mut status, mut stdout, mut stderr) = (None, None, None);
+    let mut written = writing.is_none();
     loop {
+        if let Some(writing) = &writing
+            && !written
+        {
+            match writing.try_recv() {
+                Ok(Ok(())) => written = true,
+                Ok(Err(error)) => {
+                    stop(&mut process);
+                    return gone(End::InputRefused(error));
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    stop(&mut process);
+                    return gone(End::InputRefused("the writer stopped".to_owned()));
+                }
+            }
+        }
         if status.is_none() {
             status = process.child.try_wait().ok().flatten();
         }
@@ -187,11 +283,11 @@ pub fn run(program: &Path, args: &[&str], bounds: Bounds) -> Ran {
         if stderr.is_none() {
             stderr = err.try_recv().ok();
         }
-        if let Some(ran) = looked(status.as_ref(), &mut stdout, &mut stderr) {
-            if matches!(ran.end, End::Unreadable(_)) {
+        if let Some(done) = looked(status.as_ref(), &mut stdout, &mut stderr, written) {
+            if matches!(done.end, End::Unreadable(_)) {
                 stop(&mut process);
             }
-            return ran;
+            return done;
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -199,17 +295,13 @@ pub fn run(program: &Path, args: &[&str], bounds: Bounds) -> Ran {
         }
         thread::sleep(bounds.poll.min(left));
     }
-    let end = if status.is_none() {
+    let end = if status.is_none() || !written {
         End::StillRunning
     } else {
         End::OutputOpen
     };
     stop(&mut process);
-    Ran {
-        end,
-        stdout: Vec::new(),
-        stderr: Vec::new(),
-    }
+    gone(end)
 }
 
 pub type Judge<'a> = dyn FnMut(&[u8]) -> bool + 'a;
@@ -826,21 +918,25 @@ mod tests {
     fn a_stream_that_failed_ends_the_run_at_once() {
         let broke = || Some(Err(std::io::Error::other("the pipe broke")));
         let ok = || Some(Ok(b"x".to_vec()));
-        let words = |ran: Option<super::Ran>| ran.map(|ran| ran.end);
+        let words = |ran: Option<super::Done<Vec<u8>, Vec<u8>>>| ran.map(|ran| ran.end);
         let broken = Some(End::Unreadable("the pipe broke".to_owned()));
-        assert_eq!(words(looked(None, &mut broke(), &mut None)), broken);
-        assert_eq!(words(looked(None, &mut None, &mut broke())), broken);
+        assert_eq!(words(looked(None, &mut broke(), &mut None, true)), broken);
+        assert_eq!(words(looked(None, &mut None, &mut broke(), true)), broken);
         let status = exited(3);
-        let ran = looked(Some(&status), &mut ok(), &mut ok()).expect("an end");
-        assert_eq!((ran.end, ran.stdout), (End::Exited(3), b"x".to_vec()));
+        let ran = looked(Some(&status), &mut ok(), &mut ok(), true).expect("an end");
+        assert_eq!((ran.end, ran.out), (End::Exited(3), b"x".to_vec()));
         assert!(
-            looked(None, &mut ok(), &mut ok()).is_none(),
+            looked(None, &mut ok(), &mut ok(), true).is_none(),
             "the program still runs"
         );
         assert!(
-            looked(Some(&status), &mut ok(), &mut None).is_none(),
+            looked::<Vec<u8>, Vec<u8>>(Some(&status), &mut ok(), &mut None, true).is_none(),
             "a stream not yet read"
         );
-        assert!(looked(Some(&status), &mut None, &mut None).is_none());
+        assert!(looked::<Vec<u8>, Vec<u8>>(Some(&status), &mut None, &mut None, true).is_none());
+        assert!(
+            looked(Some(&status), &mut ok(), &mut ok(), false).is_none(),
+            "the key is not yet written"
+        );
     }
 }

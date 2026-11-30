@@ -1,0 +1,10 @@
+[package]
+name = "bilbo-screen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A replay of the bytes a terminal got into the rows a window shows, for tests."
+
+[lints]
+workspace = true

@@ -557,7 +557,7 @@ fn platform() -> Option<(&'static str, Status)> {
     }
 }
 
-fn kept_out(home: Option<&std::path::Path>, path: &std::path::Path) -> Option<std::path::PathBuf> {
+fn kept_out(home: Option<&std::path::Path>, path: &std::path::Path) -> Option<String> {
     if cfg!(target_os = "macos") {
         bilbo_setup::launchd::kept_out(home, path)
     } else {
@@ -572,7 +572,7 @@ fn apps(var: &setup::Vars<'_>) -> Vec<Box<dyn bilbo_setup::suggest::Listed>> {
         .collect()
 }
 
-fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered, Failure> {
+fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::answers::Offered, Failure> {
     use bilbo_llm::model::Way;
     use bilbo_settings::key::Origin;
     let source = unit.source(var);
@@ -586,18 +586,16 @@ fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered,
         _ => None,
     };
     let offers = vec![
-        setup::ask::Offer {
-            text: "through Claude Code and its own login".to_owned(),
+        setup::answers::Offer {
             provider: bilbo_llm::anthropic::NAME,
             way: Way::Tool,
             via_key: bilbo_llm::anthropic::VIA.about.name,
             via: (bilbo_llm::anthropic::VIA.show)(&Way::Tool),
             via_now: anthropic.via.value == Way::Tool,
-            model_key: bilbo_llm::anthropic::MODEL.about.name,
+            via_set: set(&anthropic.via.origin),
             model: anthropic.api.model.value.clone(),
-            now: provider == bilbo_llm::anthropic::NAME && anthropic.via.value == Way::Tool,
             command: None,
-            tool: Some(setup::ask::ToolWay {
+            tool: Some(setup::answers::ToolWay {
                 key: bilbo_llm::anthropic::TOOL_PROGRAM.about.name,
                 program: anthropic.tool.program.value.clone(),
                 set: set(&anthropic.tool.program.origin),
@@ -605,17 +603,15 @@ fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered,
                 show: bilbo_llm::anthropic::TOOL_PROGRAM.show,
             }),
         },
-        setup::ask::Offer {
-            text: "through Anthropic's API, with a key".to_owned(),
+        setup::answers::Offer {
             provider: bilbo_llm::anthropic::NAME,
             way: Way::Api,
             via_key: bilbo_llm::anthropic::VIA.about.name,
             via: (bilbo_llm::anthropic::VIA.show)(&Way::Api),
             via_now: anthropic.via.value == Way::Api,
-            model_key: bilbo_llm::anthropic::MODEL.about.name,
+            via_set: set(&anthropic.via.origin),
             model: anthropic.api.model.value.clone(),
-            now: provider == bilbo_llm::anthropic::NAME && anthropic.via.value == Way::Api,
-            command: Some(setup::ask::CommandWay {
+            command: Some(setup::answers::CommandWay {
                 key: bilbo_llm::anthropic::KEY_COMMAND.about.name,
                 value: anthropic.api.key_command.value.clone(),
                 set: set(&anthropic.api.key_command.origin),
@@ -623,17 +619,15 @@ fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered,
             }),
             tool: None,
         },
-        setup::ask::Offer {
-            text: "through OpenAI's API, with a key".to_owned(),
+        setup::answers::Offer {
             provider: bilbo_llm::openai::NAME,
             way: Way::Api,
             via_key: bilbo_llm::openai::VIA.about.name,
             via: (bilbo_llm::openai::VIA.show)(&Way::Api),
             via_now: openai.via.value == Way::Api,
-            model_key: bilbo_llm::openai::MODEL.about.name,
+            via_set: set(&openai.via.origin),
             model: openai.api.model.value.clone(),
-            now: provider == bilbo_llm::openai::NAME && openai.via.value == Way::Api,
-            command: Some(setup::ask::CommandWay {
+            command: Some(setup::answers::CommandWay {
                 key: bilbo_llm::openai::KEY_COMMAND.about.name,
                 value: openai.api.key_command.value.clone(),
                 set: set(&openai.api.key_command.origin),
@@ -642,7 +636,7 @@ fn offers(unit: &Settings, var: &setup::Vars<'_>) -> Result<setup::ask::Offered,
             tool: None,
         },
     ];
-    Ok(setup::ask::Offered { offers, way })
+    Ok(setup::answers::Offered { offers, way })
 }
 
 fn vias(
@@ -698,6 +692,31 @@ fn agent(
             )),
         },
         _ => Box::new(Agy::new(program, bounds)),
+    }
+}
+
+fn keeper() -> Option<&'static str> {
+    if cfg!(target_os = "macos") {
+        Some("security")
+    } else if cfg!(target_os = "linux") {
+        Some("secret-tool")
+    } else {
+        None
+    }
+}
+
+fn hold(
+    program: std::path::PathBuf,
+    section: &bilbo_setup::keys::Section,
+) -> Box<dyn bilbo_setup::secret::Holder + Send> {
+    let bounds = bounds_of(section);
+    let waited = bilbo_settings::duration::show(section.wait.value);
+    if cfg!(target_os = "macos") {
+        Box::new(bilbo_setup::keychain::Keychain::new(
+            program, bounds, waited,
+        ))
+    } else {
+        Box::new(bilbo_setup::keyring::Keyring::new(program, bounds, waited))
     }
 }
 
@@ -783,6 +802,7 @@ fn dispatch(
             if let Verb::Setup(args) = &verb {
                 setup::removal_alone(root, args)?;
                 setup::ask_alone(root, args, env)?;
+                setup::two_folders(root, args, env)?;
             }
             let settings = settings?;
             match verb {
@@ -1027,39 +1047,15 @@ fn dispatch(
                             },
                         }
                     };
-                    let count = |folder: &std::path::Path, kind: &str| {
-                        let Ok(kinds) = kinds(&settings) else {
-                            return setup::question::Count::Unreadable;
-                        };
-                        let follow = bilbo_entries::follows::Follow {
-                            path: folder.to_path_buf(),
-                            kind: Some(kind.to_owned()),
-                        };
-                        match bilbo_entries::follows::plan(&[follow], &kinds, &remember::disk::Disk)
-                            .pop()
-                        {
-                            Some(bilbo_entries::follows::Planned::Ready(_, plan))
-                                if plan
-                                    .refused
-                                    .iter()
-                                    .any(|(path, _)| path == &plan.target || path == folder) =>
-                            {
-                                setup::question::Count::Unreadable
-                            }
-                            Some(bilbo_entries::follows::Planned::Ready(_, plan)) => {
-                                setup::question::Count::Files {
-                                    files: plan.claims.len() as u64,
-                                    unread: plan.refused.len() as u64,
-                                }
-                            }
-                            Some(bilbo_entries::follows::Planned::Failed(..)) => {
-                                setup::question::Count::Unreadable
-                            }
-                            _ => setup::question::Count::Files {
-                                files: 0,
-                                unread: 0,
-                            },
-                        }
+                    let readers_now = readers(&settings)?;
+                    let notes_kind = notes().kind;
+                    let derive_kinds = |named: &[String]| {
+                        let kinds: Vec<&str> = readers_now
+                            .iter()
+                            .map(|reader| reader.kind())
+                            .filter(|kind| *kind != notes_kind)
+                            .collect();
+                        derive::all_kinds(named, &kinds, notes_kind)
                     };
                     let hand = setup::Hand {
                         kind: follow_kind,
@@ -1067,9 +1063,8 @@ fn dispatch(
                         shell: remember::edit::SHELL,
                         save: &saver,
                         table: &remember::save::table,
-                        count: &count,
                         apps: &apps,
-                        kept_out: &kept_out,
+                        kept_out,
                         offers: &offers,
                         vias: &vias,
                         schedule,
@@ -1078,10 +1073,19 @@ fn dispatch(
                         agent: &agent,
                         scheduler: &scheduler,
                         find: &|value, path| bilbo_setup::program::find(value, path),
+                        keeper: keeper().map(|program| setup::Keeper {
+                            program,
+                            hold: &hold,
+                        }),
+                        names: &providers()
+                            .iter()
+                            .map(|(name, _)| *name)
+                            .collect::<Vec<_>>(),
+                        derive_kinds: &derive_kinds,
                         check: &bilbo_store::segments::Store::check,
                         read: &bilbo_settings::edit::read_regular,
                     };
-                    setup::run(root, &args, env, &settings, &hand)
+                    setup::run(&args, env, &settings, &hand)
                 }
             }
         }

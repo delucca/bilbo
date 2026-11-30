@@ -15,6 +15,7 @@ pub struct View {
     pub human: bool,
     pub paint: bool,
     pub unicode: bool,
+    pub columns: usize,
 }
 
 impl View {
@@ -23,6 +24,7 @@ impl View {
         human: false,
         paint: false,
         unicode: false,
+        columns: 80,
     };
 
     pub const HUMAN: View = View {
@@ -30,6 +32,7 @@ impl View {
         human: true,
         paint: true,
         unicode: true,
+        columns: 80,
     };
 }
 
@@ -43,6 +46,7 @@ pub fn decide(terminal: bool, macos: bool, var: impl Fn(&str) -> Option<OsString
         human,
         paint: human && colour,
         unicode: unicode(macos, var),
+        columns: 80,
     }
 }
 

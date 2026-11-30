@@ -12,16 +12,16 @@ bilbo setup: install the plugin in Claude Code, Codex and AGY, and the timers.
       [1m--agy [22m[2m<program>[22m     AGY's program, over setup.agy.program
       [1m--notes [22m[2m<folder>[22m    The notes folder to make and follow, over setup.notes
       [1m--plugin [22m[2m<folder>[22m   The folder that holds the plugin, over setup.plugin
-      [1m--ask[22m               Ask every question again, what is set as the default
-      [1m--remove[22m            Take the plugin and the timers out; the notes stay
+      [1m--ask[22m               Ask the questions again using your current settings
+      [1m--remove[22m            Remove the plugin, timers and any API keys bilbo saved
 
 [1mOutput:[22m
-  [2m<step>[22m[1m [22m[2m<status>[22m[1m [22m[2m<detail>[22m   a line a step, its fields apart by tabs
+  [2m<step>[22m[1m [22m[2m<status>[22m[1m [22m[2m<detail>[22m   plain output and --remove use tab-separated rows
   [2m<status>[22m  installed, updated, kept, removed, absent, skipped or failed
 
 [1mExit:[22m
   [1m0[22m  no step failed
-  [1m1[22m  a step failed or an answer could not be read; the line says why
+  [1m1[22m  setup was cancelled, a step failed or bilbo couldn't save the API key
   [1m2[22m  usage or config error, or a store root that is bilbo 0.20's
 
 [1mExamples:[22m

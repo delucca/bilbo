@@ -376,6 +376,7 @@ fn ports(tools: [Tool; 3], scheduler: Timing) -> Ports<'static> {
         notes: Box::new(Folder { log: None }),
         tools,
         scheduler,
+        starting: &|_| {},
     }
 }
 
@@ -386,6 +387,7 @@ fn ports_logged(tools: [Tool; 3], scheduler: Timing, log: &Log) -> Ports<'static
         }),
         tools,
         scheduler,
+        starting: &|_| {},
     }
 }
 
@@ -867,7 +869,12 @@ fn a_units_path_is_the_tools_folders_then_the_keys() {
 }
 
 fn taking_of(tools: [Tool; 3], scheduler: Timing) -> Taking {
-    Taking { tools, scheduler }
+    Taking {
+        tools,
+        scheduler,
+        keys: Vec::new(),
+        service: "bilbo".to_owned(),
+    }
 }
 
 fn names(lines: &[Line]) -> Vec<(&'static str, Status)> {
@@ -895,6 +902,7 @@ fn a_removal_runs_the_hooks_before_their_tool_and_no_notes_step() {
             ("agy", Status::Removed),
             ("refresh-timer", Status::Removed),
             ("derive-timer", Status::Removed),
+            ("api-key", Status::Absent),
         ]
     );
     let log = log.borrow().clone();
@@ -967,6 +975,7 @@ fn a_removal_runs_the_hooks_before_their_tool_and_no_notes_step() {
             ),
             ("refresh-timer", Status::Removed, "label"),
             ("derive-timer", Status::Removed, "label"),
+            ("api-key", Status::Absent, "no key under bilbo"),
         ]
     );
     let log = log.borrow();
@@ -1280,4 +1289,202 @@ fn a_removal_stops_at_another_installation() {
             .any(|entry| entry == "codex Uninstall" || entry == "codex Remove")
     );
     assert_eq!(rows[0].1, Status::Removed, "the other tools still run");
+}
+
+struct Shelf {
+    items: RefCell<Vec<((String, String), String)>>,
+    asked: RefCell<Vec<String>>,
+    unreadable: bool,
+}
+
+impl Shelf {
+    fn with(items: &[(&str, &str)], unreadable: bool) -> Shelf {
+        Shelf {
+            items: RefCell::new(
+                items
+                    .iter()
+                    .map(|(service, account)| {
+                        (
+                            ((*service).to_owned(), (*account).to_owned()),
+                            "PLUM".to_owned(),
+                        )
+                    })
+                    .collect(),
+            ),
+            asked: RefCell::new(Vec::new()),
+            unreadable,
+        }
+    }
+
+    fn holds(&self, service: &str, account: &str) -> bool {
+        self.items
+            .borrow()
+            .iter()
+            .any(|((held, of), _)| held == service && of == account)
+    }
+}
+
+impl bilbo_setup::secret::Holder for Shelf {
+    fn give_back(&self, slot: &bilbo_setup::secret::Slot) -> bilbo_setup::secret::Held {
+        use bilbo_setup::secret::{Held, Secret, Trouble};
+        self.asked
+            .borrow_mut()
+            .push(format!("{}/{}", slot.service, slot.account));
+        if self.unreadable {
+            return Held::Unasked(Trouble::Words("the shelf could not be asked".to_owned()));
+        }
+        if self.holds(&slot.service, &slot.account) {
+            Held::Key(Secret::new(b"PLUM".to_vec()))
+        } else {
+            Held::Nothing
+        }
+    }
+
+    fn keep(
+        &self,
+        _: &bilbo_setup::secret::Slot,
+        _: &bilbo_setup::secret::Secret,
+    ) -> Result<(), bilbo_setup::secret::Trouble> {
+        Ok(())
+    }
+
+    fn take_out(
+        &self,
+        slot: &bilbo_setup::secret::Slot,
+    ) -> Result<(), bilbo_setup::secret::Trouble> {
+        self.items.borrow_mut().retain(|((service, account), _)| {
+            !(service == &slot.service && account == &slot.account)
+        });
+        Ok(())
+    }
+
+    fn command(&self, _: &bilbo_setup::secret::Slot) -> Option<Vec<String>> {
+        None
+    }
+
+    fn take_words(&self) -> &'static str {
+        "the shelf's delete"
+    }
+}
+
+fn slots(accounts: &[&str]) -> Vec<bilbo_setup::secret::Slot> {
+    accounts
+        .iter()
+        .map(|account| bilbo_setup::secret::Slot {
+            service: "bilbo".to_owned(),
+            account: (*account).to_owned(),
+        })
+        .collect()
+}
+
+fn key_row_of(holders: Vec<(Rc<Shelf>, &[&str])>) -> (String, Status, String) {
+    struct Lent(Rc<Shelf>);
+    impl bilbo_setup::secret::Holder for Lent {
+        fn give_back(&self, slot: &bilbo_setup::secret::Slot) -> bilbo_setup::secret::Held {
+            self.0.give_back(slot)
+        }
+        fn keep(
+            &self,
+            slot: &bilbo_setup::secret::Slot,
+            key: &bilbo_setup::secret::Secret,
+        ) -> Result<(), bilbo_setup::secret::Trouble> {
+            self.0.keep(slot, key)
+        }
+        fn take_out(
+            &self,
+            slot: &bilbo_setup::secret::Slot,
+        ) -> Result<(), bilbo_setup::secret::Trouble> {
+            self.0.take_out(slot)
+        }
+        fn command(&self, slot: &bilbo_setup::secret::Slot) -> Option<Vec<String>> {
+            self.0.command(slot)
+        }
+        fn take_words(&self) -> &'static str {
+            self.0.take_words()
+        }
+    }
+    let off = |step: &'static str, hooks: Option<&'static str>| Tool {
+        step,
+        switch: switch_of(step),
+        program_key: program_of(step),
+        hooks,
+        way: Way::Off,
+    };
+    let taking = Taking {
+        tools: [
+            off("claude", None),
+            off("codex", Some("codex-hooks")),
+            off("agy", None),
+        ],
+        scheduler: Timing::Absent,
+        keys: holders
+            .into_iter()
+            .map(|(shelf, accounts)| bilbo_setup::steps::Taken {
+                holder: Box::new(Lent(shelf)),
+                slots: slots(accounts),
+            })
+            .collect(),
+        service: "bilbo".to_owned(),
+    };
+    let report = remove(&taking);
+    let last = report.lines.last().expect("rows");
+    assert_eq!(last.step, "api-key");
+    (last.step.to_owned(), last.status, last.detail.clone())
+}
+
+#[test]
+fn a_removal_takes_out_the_slot_and_nothing_a_command_names() {
+    let both = ["anthropic", "openai"];
+    let store = Rc::new(Shelf::with(
+        &[("bilbo", "anthropic"), ("elsewhere", "anthropic")],
+        false,
+    ));
+    let file = Rc::new(Shelf::with(&[("bilbo", "openai")], false));
+    let row = key_row_of(vec![(store.clone(), &both), (file.clone(), &both)]);
+    assert_eq!(
+        row,
+        (
+            "api-key".to_owned(),
+            Status::Removed,
+            "anthropic, openai".to_owned()
+        )
+    );
+    assert!(!store.holds("bilbo", "anthropic") && !file.holds("bilbo", "openai"));
+    assert!(store.holds("elsewhere", "anthropic"));
+    let first = Rc::new(Shelf::with(&[("bilbo", "openai")], false));
+    let second = Rc::new(Shelf::with(&[("bilbo", "anthropic")], false));
+    assert_eq!(
+        key_row_of(vec![(first, &both), (second, &both)]),
+        (
+            "api-key".to_owned(),
+            Status::Removed,
+            "anthropic, openai".to_owned()
+        )
+    );
+    assert!(
+        store
+            .asked
+            .borrow()
+            .iter()
+            .all(|asked| asked.starts_with("bilbo/"))
+    );
+    assert_eq!(
+        key_row_of(vec![(store.clone(), &both), (file.clone(), &both)]),
+        (
+            "api-key".to_owned(),
+            Status::Absent,
+            "no key under bilbo".to_owned()
+        )
+    );
+    let broken = Rc::new(Shelf::with(&[], true));
+    let working = Rc::new(Shelf::with(&[("bilbo", "openai")], false));
+    assert_eq!(
+        key_row_of(vec![(broken, &both), (working.clone(), &both)]),
+        (
+            "api-key".to_owned(),
+            Status::Failed,
+            "the shelf could not be asked".to_owned()
+        )
+    );
+    assert!(!working.holds("bilbo", "openai"));
 }

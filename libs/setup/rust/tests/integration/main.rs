@@ -15,6 +15,7 @@ use bilbo_setup::talk::{Calls, Fault, Talk};
 use serde_json::json;
 
 mod obsidian;
+mod secret;
 mod timers;
 mod tools;
 

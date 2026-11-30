@@ -279,13 +279,6 @@ pub fn run(
         .transpose()?;
     let mut section = settings.derive.clone();
     section.calls = section.calls.with_flag(flag);
-    if !args.dry_run
-        && let Err(text) = section.gate(&settings.llm.provider.value)
-    {
-        return Ok(Outcome::new("")
-            .with_diagnostics(vec![Message::info(&format!("derive is off: {text}"))]));
-    }
-    let shipped = instruction::shipped();
     let notes_kind = hand.format.kind;
     let kinds: Vec<&str> = hand
         .readers
@@ -293,6 +286,14 @@ pub fn run(
         .map(|reader| reader.kind())
         .filter(|kind| *kind != notes_kind)
         .collect();
+    all_kinds(&section.all.value, &kinds, notes_kind).map_err(Failure::Config)?;
+    if !args.dry_run
+        && let Err(text) = section.gate(&settings.llm.provider.value)
+    {
+        return Ok(Outcome::new("")
+            .with_diagnostics(vec![Message::info(&format!("derive is off: {text}"))]));
+    }
+    let shipped = instruction::shipped();
     let instructions = instruction::in_force(
         &shipped,
         &section.instructions.value,
@@ -885,6 +886,35 @@ fn look(
     })
 }
 
+fn count_by_scope(dry: &mut view::Dry, all: &[String], plan: &bilbo_derive::plan::Plan) {
+    if !all.is_empty() {
+        dry.by_scope = true;
+        dry.named = plan.counted.named;
+        dry.left_out = plan.counted.left_out;
+    }
+}
+
+pub fn all_kinds(named: &[String], kinds: &[&str], notes_kind: &str) -> Result<(), String> {
+    let mut known = kinds.to_vec();
+    known.sort_unstable();
+    known.dedup();
+    for kind in named {
+        if kind == notes_kind {
+            return Err(format!(
+                "derive.all: '{kind}' is the kind of the notes derive writes; the kinds are {}",
+                known.join(", ")
+            ));
+        }
+        if !known.contains(&kind.as_str()) {
+            return Err(format!(
+                "derive.all: no reader reads the kind '{kind}'; the kinds are {}",
+                known.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn dry(
     env: &mut Env,
     job: &Job<'_>,
@@ -905,7 +935,7 @@ fn dry(
     if settings.llm.provider.value.is_empty() {
         off.push("llm.provider is not set".to_owned());
     }
-    if section.named.value.is_empty() {
+    if section.named.value.is_empty() && section.all.value.is_empty() {
         off.push("derive.in is empty".to_owned());
     }
     let model = built
@@ -979,6 +1009,7 @@ fn dry(
             State::NoInstruction | State::NotNamed => {}
         }
     }
+    count_by_scope(&mut dry, &section.all.value, &looked.plan);
     let binds = built.is_none_or(|built| built.writer.bound().is_ok());
     let tags_on = settings.tags.enabled.value;
     let mut tags_dry = view::TagsDry {
@@ -1333,6 +1364,30 @@ mod tests {
     use crate::console::message::Message;
     use crate::console::outcome::Failure;
     use crate::console::theme::Mark;
+
+    #[test]
+    fn the_dry_runs_scope_line_carries_the_planners_counts() {
+        use bilbo_derive::plan::{Counted, Plan};
+
+        let mut dry = super::view::Dry::default();
+        let plan = Plan {
+            counted: Counted {
+                named: 1,
+                left_out: 1,
+            },
+            ..Plan::default()
+        };
+        super::count_by_scope(&mut dry, &[], &plan);
+        assert_eq!(
+            super::view::lines(&dry)[1],
+            "named: 0 entries by derive.in, 0 of them left out by derive.not_in"
+        );
+        super::count_by_scope(&mut dry, &["session".to_owned()], &plan);
+        assert_eq!(
+            super::view::lines(&dry)[1],
+            "named: 1 entries by derive.all and derive.in, 1 of them left out by derive.not_in"
+        );
+    }
 
     #[test]
     fn an_answer_with_no_note_is_said_as_a_failed_call_with_its_sentence() {

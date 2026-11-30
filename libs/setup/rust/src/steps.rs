@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::keys::Section;
 use crate::plugin::{self, Agent};
 use crate::report::{Line, Report, Status};
+use crate::secret::{Holder, Removal, Slot, Trouble, removal};
 use crate::timer::{self, Job, Scheduler};
 
 pub struct Request {
@@ -55,6 +56,7 @@ pub struct Ports<'a> {
     pub notes: Box<dyn Notes + 'a>,
     pub tools: [Tool; 3],
     pub scheduler: Timing,
+    pub starting: &'a dyn Fn(&'static str),
 }
 
 fn line(step: &'static str, status: Status, detail: String) -> Line {
@@ -117,6 +119,7 @@ fn hooks_line(
     tool: &Tool,
     hooks: &'static str,
     tool_row: &Line,
+    starting: &dyn Fn(&'static str),
 ) -> Option<Line> {
     let step = tool.step;
     match (tool_row.status, &tool.way, &request.plugin) {
@@ -124,9 +127,12 @@ fn hooks_line(
             Status::Installed | Status::Updated | Status::Kept,
             Way::Found { agent, .. },
             Some(folder),
-        ) => agent
-            .hooks(folder)
-            .map(|mut trusting| plugin::trust(hooks, trusting.hooks.as_mut())),
+        ) => {
+            starting(hooks);
+            agent
+                .hooks(folder)
+                .map(|mut trusting| plugin::trust(hooks, trusting.hooks.as_mut()))
+        }
         (Status::Failed, _, _) => Some(line(
             hooks,
             Status::Skipped,
@@ -172,13 +178,17 @@ fn job(
 
 pub fn run(request: &Request, ports: &Ports<'_>) -> Report {
     let mut report = Report::default();
+    (ports.starting)("notes");
     report.lines.push(ports.notes.see_to());
     let mut folders = Vec::new();
     for tool in &ports.tools {
+        if unavailable(tool).is_none() {
+            (ports.starting)(tool.step);
+        }
         let row = tool_line(request, tool);
         let hooks = tool
             .hooks
-            .and_then(|hooks| hooks_line(request, tool, hooks, &row));
+            .and_then(|hooks| hooks_line(request, tool, hooks, &row, ports.starting));
         report.lines.push(row);
         report.lines.extend(hooks);
         if let Way::Found { folder, .. } = &tool.way {
@@ -214,16 +224,66 @@ pub fn run(request: &Request, ports: &Ports<'_>) -> Report {
             Timing::Missing { program, status } => {
                 line(job.step, *status, format!("{program} is not on PATH"))
             }
-            Timing::Has(scheduler) => timer::step(scheduler.as_ref(), job),
+            Timing::Has(scheduler) => {
+                (ports.starting)(job.step);
+                timer::step(scheduler.as_ref(), job)
+            }
         };
         report.lines.push(row);
     }
     report
 }
 
+pub struct Taken {
+    pub holder: Box<dyn Holder>,
+    pub slots: Vec<Slot>,
+}
+
 pub struct Taking {
     pub tools: [Tool; 3],
     pub scheduler: Timing,
+    pub keys: Vec<Taken>,
+    pub service: String,
+}
+
+fn key_row(taking: &Taking) -> Line {
+    let mut order: Vec<&str> = Vec::new();
+    for taken in &taking.keys {
+        for slot in &taken.slots {
+            if !order.contains(&slot.account.as_str()) {
+                order.push(&slot.account);
+            }
+        }
+    }
+    let mut removed: Vec<&str> = Vec::new();
+    let mut failed: Option<Trouble> = None;
+    for taken in &taking.keys {
+        for slot in &taken.slots {
+            match removal(taken.holder.as_ref(), slot) {
+                Removal::Absent => {}
+                Removal::Removed => {
+                    if !removed.contains(&slot.account.as_str()) {
+                        removed.push(&slot.account);
+                    }
+                }
+                Removal::Failed(trouble) => {
+                    failed.get_or_insert(trouble);
+                }
+            }
+        }
+    }
+    if let Some(trouble) = failed {
+        return line("api-key", Status::Failed, trouble.to_string());
+    }
+    if removed.is_empty() {
+        return line(
+            "api-key",
+            Status::Absent,
+            format!("no key under {}", taking.service),
+        );
+    }
+    order.retain(|account| removed.contains(account));
+    line("api-key", Status::Removed, order.join(", "))
 }
 
 fn taking_job(step: &'static str, verb: &'static str) -> Job {
@@ -299,5 +359,6 @@ pub fn remove(taking: &Taking) -> Report {
             Timing::Has(scheduler) => timer::removal(scheduler.as_ref(), &job),
         });
     }
+    report.lines.push(key_row(taking));
     report
 }

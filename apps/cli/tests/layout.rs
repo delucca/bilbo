@@ -30,7 +30,8 @@ const ADAPTERS: [(&str, &[&str]); 4] = [
     (
         "bilbo_setup",
         &[
-            "agy", "claude", "codex", "launchd", "obsidian", "program", "systemd",
+            "agy", "claude", "codex", "keychain", "keyring", "launchd", "obsidian", "program",
+            "systemd",
         ],
     ),
 ];

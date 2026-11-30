@@ -172,6 +172,7 @@ mod tests {
         let home = home.map(OsString::from);
         let said = Rc::clone(said);
         Env {
+            terminal: None,
             var: Rc::new(move |name| if name == "HOME" { home.clone() } else { None }),
             stdin: Box::new(io::empty()),
             who: Who::Person,

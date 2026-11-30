@@ -489,12 +489,20 @@ pub fn ended_badly(ran: &Ran, program: &Path, waited: &str) -> Option<String> {
             Some(line) => format!("it exited with {code}: {line}"),
             None => format!("it exited with {code}"),
         }),
-        End::NoExitCode => Some("a signal ended it".to_owned()),
-        End::StillRunning => Some(format!("it did not end within {waited}")),
-        End::OutputOpen => Some(format!("it left its output open past {waited}")),
-        End::Unreadable(error) => Some(format!("its output could not be read: {error}")),
-        End::NotStarted(error) => Some(format!("cannot start {}: {error}", program.display())),
+        other => ended_without_code(other, program, waited),
     }
+}
+
+pub fn ended_without_code(end: &End, program: &Path, waited: &str) -> Option<String> {
+    Some(match end {
+        End::Exited(_) => return None,
+        End::NoExitCode => "a signal ended it".to_owned(),
+        End::StillRunning => format!("it did not end within {waited}"),
+        End::OutputOpen => format!("it left its output open past {waited}"),
+        End::Unreadable(error) => format!("its output could not be read: {error}"),
+        End::NotStarted(error) => format!("cannot start {}: {error}", program.display()),
+        End::InputRefused(error) => format!("its input could not be written: {error}"),
+    })
 }
 
 pub fn message(ran: &Ran, own: Option<String>, program: &Path, waited: &str) -> String {

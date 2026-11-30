@@ -318,6 +318,7 @@ pub fn summaries_line(summaries: &SummariesDry) -> String {
 pub struct Dry {
     pub off: Vec<String>,
     pub kinds: Vec<KindRow>,
+    pub by_scope: bool,
     pub named: u64,
     pub left_out: u64,
     pub due: u64,
@@ -363,8 +364,13 @@ pub fn lines(dry: &Dry) -> Vec<String> {
         kinds.join(", ")
     };
     lines.push(format!("kinds: {kinds}"));
+    let by = if dry.by_scope {
+        "derive.all and derive.in"
+    } else {
+        "derive.in"
+    };
     lines.push(format!(
-        "named: {} entries by derive.in, {} of them left out by derive.not_in",
+        "named: {} entries by {by}, {} of them left out by derive.not_in",
         dry.named, dry.left_out
     ));
     lines.push(format!("due: {} entries", dry.due));
@@ -835,6 +841,25 @@ mod tests {
         assert_eq!(
             summary_ref_line(entry, "due"),
             format!("summary\t{entry}\tdue")
+        );
+    }
+
+    #[test]
+    fn the_dry_run_counts_by_the_scope_when_derive_all_is_set() {
+        let mut dry = Dry {
+            named: 3,
+            left_out: 1,
+            limit: 20,
+            ..Dry::default()
+        };
+        assert_eq!(
+            lines(&dry)[1],
+            "named: 3 entries by derive.in, 1 of them left out by derive.not_in"
+        );
+        dry.by_scope = true;
+        assert_eq!(
+            lines(&dry)[1],
+            "named: 3 entries by derive.all and derive.in, 1 of them left out by derive.not_in"
         );
     }
 

@@ -22,6 +22,7 @@ pub struct Outcome {
     human: Option<Human>,
     every_terminal: bool,
     diagnostics: Vec<Message>,
+    plain_diagnostics: Vec<Message>,
     exit: Exit,
 }
 
@@ -32,6 +33,7 @@ impl Outcome {
             human: None,
             every_terminal: false,
             diagnostics: Vec::new(),
+            plain_diagnostics: Vec::new(),
             exit: Exit::Success,
         }
     }
@@ -56,6 +58,12 @@ impl Outcome {
     }
 
     #[must_use]
+    pub fn with_plain_diagnostics(mut self, diagnostics: Vec<Message>) -> Self {
+        self.plain_diagnostics = diagnostics;
+        self
+    }
+
+    #[must_use]
     pub fn with_exit(mut self, exit: Exit) -> Self {
         self.exit = exit;
         self
@@ -70,6 +78,13 @@ impl Outcome {
 
     pub fn stderr_lines(&self, view: &View) -> Vec<String> {
         self.diagnostics
+            .iter()
+            .flat_map(|message| message.lines(view))
+            .collect()
+    }
+
+    pub fn plain_stderr_lines(&self, view: &View) -> Vec<String> {
+        self.plain_diagnostics
             .iter()
             .flat_map(|message| message.lines(view))
             .collect()

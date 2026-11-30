@@ -24,6 +24,7 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str]) -> Run {
     let said = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,

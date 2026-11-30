@@ -1,0 +1,11 @@
+◆  Agents' notes       Created ~/notes
+◆  Claude Code         Added bilbo
+○  Codex               Not found on this machine
+○  Codex permissions   Left out with Codex
+○  Antigravity         Not found on this machine
+◆  Sessions and notes  Scheduled a check every 10 minutes
+◆  API key             Saved in your macOS keychain
+◆  AI notes            Runs every 30 minutes
+
+◆  Setup done: 5 set up, 3 left out
+   To change an answer later, run bilbo setup --ask

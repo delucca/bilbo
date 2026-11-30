@@ -968,6 +968,7 @@ fn outcome_of(
         .map(OsString::from)
         .collect();
     let mut env = Env {
+        terminal: None,
         var: Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,

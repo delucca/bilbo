@@ -52,6 +52,7 @@ pub fn run_as(
     let said = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: input,
         who,

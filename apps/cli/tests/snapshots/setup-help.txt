@@ -12,16 +12,16 @@ Options:
       --agy <program>     AGY's program, over setup.agy.program
       --notes <folder>    The notes folder to make and follow, over setup.notes
       --plugin <folder>   The folder that holds the plugin, over setup.plugin
-      --ask               Ask every question again, what is set as the default
-      --remove            Take the plugin and the timers out; the notes stay
+      --ask               Ask the questions again using your current settings
+      --remove            Remove the plugin, timers and any API keys bilbo saved
 
 Output:
-  <step> <status> <detail>   a line a step, its fields apart by tabs
+  <step> <status> <detail>   plain output and --remove use tab-separated rows
   <status>  installed, updated, kept, removed, absent, skipped or failed
 
 Exit:
   0  no step failed
-  1  a step failed or an answer could not be read; the line says why
+  1  setup was cancelled, a step failed or bilbo couldn't save the API key
   2  usage or config error, or a store root that is bilbo 0.20's
 
 Examples:

@@ -13,6 +13,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::read;
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::Termios;
 
 use super::binary;
 
@@ -34,6 +35,7 @@ struct Seen {
 
 fn open_pty() -> (rustix::fd::OwnedFd, File) {
     let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pty master");
+    rustix::io::fcntl_setfd(&master, rustix::io::FdFlags::CLOEXEC).expect("close on exec");
     grantpt(&master).expect("grantpt");
     unlockpt(&master).expect("unlockpt");
     let name = ptsname(&master, Vec::new()).expect("a pty name");
@@ -420,12 +422,100 @@ fn a_setup_whose_standard_input_is_no_terminal_asks_nothing() {
     assert_eq!(seen.terminal, terminal);
 }
 
+#[test]
+fn a_setup_with_no_terminal_at_standard_input_prints_todays_bytes_on_a_terminal() {
+    let scratch = super::scratch::Scratch::new("tty_setup_out");
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .arg("setup");
+    let seen = capture(command, &Tty::Stdout);
+    let (code, scheduler, status, line) = if cfg!(target_os = "macos") {
+        (
+            1,
+            "launchctl",
+            "failed",
+            "bilbo: 2 steps failed: refresh-timer, derive-timer; bilbo setup tries them again\n",
+        )
+    } else {
+        (0, "systemctl", "skipped", "")
+    };
+    let rows = format!(
+        "notes\tinstalled\tmade {notes} and followed it in {config}, after the default follows it would replace\nclaude\tskipped\tclaude is not on PATH\ncodex\tskipped\tcodex is not on PATH\ncodex-hooks\tskipped\tthe codex step was skipped\nagy\tskipped\tagy is not on PATH\nrefresh-timer\t{status}\t{scheduler} is not on PATH\nderive-timer\t{status}\t{scheduler} is not on PATH\n",
+        notes = scratch.path("home/.local/share/bilbo/notes"),
+        config = scratch.path("config/config.toml"),
+    );
+    assert_eq!(seen.code, code);
+    assert_eq!(seen.terminal, rows);
+    assert_eq!(seen.piped, line);
+}
+
 pub(crate) enum Step<'a> {
     Wait(&'a str),
     Type(&'a str),
+    Bytes(&'a [u8]),
+    Screen(&'a [&'a str]),
+    Look(Look<'a>),
+    Do(&'a dyn Fn()),
     End,
     Interrupt,
-    Do(&'a mut dyn FnMut()),
+    HangUp,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Look<'a> {
+    pub(crate) shows: &'a [&'a str],
+    pub(crate) lacks: &'a [&'a str],
+    pub(crate) picked: Option<&'a str>,
+    pub(crate) cursor: Option<(&'a str, usize)>,
+}
+
+impl<'a> From<&'a [&'a str]> for Look<'a> {
+    fn from(shows: &'a [&'a str]) -> Look<'a> {
+        Look {
+            shows,
+            ..Look::default()
+        }
+    }
+}
+
+impl Look<'_> {
+    fn met(&self, shown: &Shown) -> bool {
+        let row_of = |text: &str| shown.rows.iter().position(|row| row.contains(text));
+        self.shows
+            .iter()
+            .all(|text| shown.rows.iter().any(|row| row.contains(text)))
+            && self
+                .lacks
+                .iter()
+                .all(|text| !shown.rows.iter().any(|row| row.contains(text)))
+            && self.picked.is_none_or(|text| {
+                row_of(text).is_some_and(|at| !shown.painted[at].contains("\x1b[2m"))
+            })
+            && self
+                .cursor
+                .is_none_or(|(text, col)| row_of(text).is_some_and(|at| shown.cursor == (at, col)))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Window {
+    pub(crate) rows: u16,
+    pub(crate) cols: u16,
+}
+
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Options {
+    pub(crate) window: Option<Window>,
+    pub(crate) all_on_the_pty: bool,
+    pub(crate) mode: Option<fn(&mut Termios)>,
 }
 
 #[derive(Debug)]
@@ -434,6 +524,51 @@ pub(crate) struct Talk {
     pub(crate) signal: Option<i32>,
     pub(crate) piped: String,
     pub(crate) terminal: String,
+    pub(crate) raw: Vec<u8>,
+    pub(crate) window: Option<Window>,
+    pub(crate) before: Option<String>,
+    pub(crate) after: Option<String>,
+}
+
+pub(crate) struct Shown {
+    pub(crate) rows: Vec<String>,
+    pub(crate) scrolled: Vec<String>,
+    pub(crate) painted: Vec<String>,
+    pub(crate) cursor: (usize, usize),
+}
+
+impl Talk {
+    pub(crate) fn screen(&self) -> Shown {
+        replay(&self.raw, self.window, true).expect("the terminal's bytes are all known sequences")
+    }
+}
+
+fn replay(raw: &[u8], window: Option<Window>, whole: bool) -> Result<Shown, String> {
+    let window = window.unwrap_or(Window { rows: 24, cols: 80 });
+    let mut screen = bilbo_screen::Screen::new(usize::from(window.rows), usize::from(window.cols));
+    screen
+        .feed(raw)
+        .map_err(|unknown| format!("an unknown sequence: {unknown:?}"))?;
+    if whole {
+        screen
+            .finish()
+            .map_err(|unknown| format!("an unfinished sequence: {unknown:?}"))?;
+    }
+    let rows = screen.rows();
+    Ok(Shown {
+        painted: (0..rows.len()).map(|at| screen.painted(at)).collect(),
+        rows,
+        scrolled: screen.scrolled(),
+        cursor: screen.cursor(),
+    })
+}
+
+fn attributes(slave: &File) -> String {
+    let mut found = rustix::termios::tcgetattr(slave).expect("attributes");
+    found
+        .local_modes
+        .remove(rustix::termios::LocalModes::PENDIN);
+    format!("{found:?}")
 }
 
 fn unpainted(bytes: &[u8]) -> String {
@@ -492,14 +627,75 @@ fn typed(master: &rustix::fd::OwnedFd, bytes: &[u8]) {
     }
 }
 
-pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Duration) -> Talk {
+fn look(
+    child: &mut Child,
+    open: &rustix::fd::OwnedFd,
+    terminal: &mut Vec<u8>,
+    wanted: &Look<'_>,
+    window: Option<Window>,
+    started: Instant,
+    bound: Duration,
+) {
+    loop {
+        drain(open, terminal, Duration::from_millis(20));
+        let shown =
+            replay(terminal, window, false).unwrap_or_else(|why| give_up(child, terminal, &why));
+        if wanted.met(&shown) {
+            return;
+        }
+        if started.elapsed() >= bound {
+            give_up(
+                child,
+                terminal,
+                &format!(
+                    "no screen held {:?} together within {bound:?}; the cursor was at {:?} and the rows {:?}",
+                    wanted.shows, shown.cursor, shown.painted
+                ),
+            );
+        }
+    }
+}
+
+pub(crate) fn converse(command: Command, steps: Vec<Step<'_>>, bound: Duration) -> Talk {
+    converse_in(command, steps, bound, Options::default())
+}
+
+pub(crate) fn converse_in(
+    mut command: Command,
+    steps: Vec<Step<'_>>,
+    bound: Duration,
+    options: Options,
+) -> Talk {
     let (master, slave) = open_pty();
+    if let Some(window) = options.window {
+        rustix::termios::tcsetwinsize(
+            &master,
+            rustix::termios::Winsize {
+                ws_row: window.rows,
+                ws_col: window.cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .expect("the window's size");
+    }
+    if let Some(mode) = options.mode {
+        let mut found = rustix::termios::tcgetattr(&slave).expect("attributes");
+        mode(&mut found);
+        rustix::termios::tcsetattr(&slave, rustix::termios::OptionalActions::Now, &found)
+            .expect("the mode");
+    }
+    let before = attributes(&slave);
     let on_terminal = || Stdio::from(slave.try_clone().expect("a slave handle"));
     command
         .stdin(on_terminal())
         .stderr(on_terminal())
-        .stdout(Stdio::piped())
         .process_group(0);
+    if options.all_on_the_pty {
+        command.stdout(on_terminal());
+    } else {
+        command.stdout(Stdio::piped());
+    }
     let mut child = command.spawn().expect("the command starts");
     drop(command);
     let pipe = child.stdout.take();
@@ -516,17 +712,22 @@ pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Durati
     let started = Instant::now();
     let mut terminal = Vec::new();
     let mut from = 0;
+    let mut master = Some(master);
+    let mut slave = Some(slave);
     for step in steps {
+        let Some(open) = master.as_ref() else {
+            panic!("a step after the hang up");
+        };
         match step {
             Step::Wait(text) => loop {
-                drain(&master, &mut terminal, Duration::from_millis(20));
+                drain(open, &mut terminal, Duration::from_millis(20));
                 let view = unpainted(&terminal);
                 if let Some(at) = view.get(from..).and_then(|rest| rest.find(text)) {
                     from += at + text.len();
                     break;
                 }
                 if ended(&child) {
-                    drain(&master, &mut terminal, Duration::from_millis(20));
+                    drain(open, &mut terminal, Duration::from_millis(20));
                     if !unpainted(&terminal)
                         .get(from..)
                         .is_some_and(|rest| rest.contains(text))
@@ -545,8 +746,32 @@ pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Durati
                     );
                 }
             },
-            Step::Type(line) => typed(&master, format!("{line}\n").as_bytes()),
-            Step::End => typed(&master, &[4]),
+            Step::Screen(texts) => {
+                look(
+                    &mut child,
+                    open,
+                    &mut terminal,
+                    &Look::from(texts),
+                    options.window,
+                    started,
+                    bound,
+                );
+            }
+            Step::Look(wanted) => {
+                look(
+                    &mut child,
+                    open,
+                    &mut terminal,
+                    &wanted,
+                    options.window,
+                    started,
+                    bound,
+                );
+            }
+            Step::Type(line) => typed(open, format!("{line}\n").as_bytes()),
+            Step::Bytes(bytes) => typed(open, bytes),
+            Step::Do(act) => act(),
+            Step::End => typed(open, &[4]),
             Step::Interrupt => {
                 rustix::process::kill_process(
                     rustix::process::Pid::from_child(&child),
@@ -554,11 +779,18 @@ pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Durati
                 )
                 .expect("the interrupt is sent");
             }
-            Step::Do(act) => act(),
+            Step::HangUp => {
+                master = None;
+                slave = None;
+            }
         }
     }
     loop {
-        drain(&master, &mut terminal, Duration::from_millis(20));
+        if let Some(open) = &master {
+            drain(open, &mut terminal, Duration::from_millis(20));
+        } else {
+            thread::sleep(Duration::from_millis(20));
+        }
         if ended(&child) {
             break;
         }
@@ -570,7 +802,10 @@ pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Durati
             );
         }
     }
-    drain(&master, &mut terminal, Duration::from_millis(20));
+    if let Some(open) = &master {
+        drain(open, &mut terminal, Duration::from_millis(20));
+    }
+    let after = slave.as_ref().map(attributes);
     drop(slave);
     let piped = piped
         .recv_timeout(bound.saturating_sub(started.elapsed()))
@@ -587,6 +822,10 @@ pub(crate) fn converse(mut command: Command, steps: Vec<Step<'_>>, bound: Durati
         signal: status.signal(),
         piped: String::from_utf8(piped).expect("UTF-8"),
         terminal: unpainted(&terminal),
+        raw: terminal,
+        window: options.window,
+        before: Some(before),
+        after,
     }
 }
 
@@ -720,4 +959,114 @@ fn a_text_that_never_comes_ends_the_command_and_fails_the_test() {
         thread::sleep(Duration::from_millis(100));
     }
     panic!("the descendant still holds the fifo: {message}");
+}
+
+fn stty() -> std::path::PathBuf {
+    bilbo_programs::find_on_test_path("stty").expect("stty is on the test's PATH")
+}
+
+fn shell(script: &str) -> Command {
+    let mut command = Command::new("/bin/sh");
+    command.env_clear().args(["-c", script]);
+    command
+}
+
+fn with_stty(script: &str) -> Command {
+    let mut command = shell(script);
+    command.args(["sh"]).arg(stty());
+    command
+}
+
+#[test]
+fn the_raw_bytes_and_the_plain_view_are_both_kept() {
+    let talk = converse(
+        shell("printf '\\033[1mbold\\033[0m\\n' >&2"),
+        vec![Step::Wait("bold\n")],
+        Duration::from_secs(20),
+    );
+    assert_eq!(talk.raw, b"\x1b[1mbold\x1b[0m\r\n");
+    assert_eq!(talk.terminal, "bold\n");
+}
+
+#[test]
+fn bytes_typed_as_they_are_reach_a_command_with_no_echo() {
+    let talk = converse(
+        with_stty(
+            "\"$1\" -echo; echo ready >&2; IFS= read -r a; IFS= read -r b; printf '%s|%s' \"$a\" \"$b\"",
+        ),
+        vec![
+            Step::Wait("ready\n"),
+            Step::Bytes(b"ab\r"),
+            Step::Bytes(b"cd\r"),
+        ],
+        Duration::from_secs(20),
+    );
+    assert_eq!((talk.code, talk.signal), (Some(0), None), "{talk:?}");
+    assert_eq!(talk.piped, "ab|cd");
+    assert!(
+        !talk.terminal.contains("ab") && !talk.terminal.contains("cd"),
+        "{:?}",
+        talk.terminal
+    );
+}
+
+#[test]
+fn a_window_size_given_by_the_test_is_the_commands() {
+    let talk = converse_in(
+        with_stty("\"$1\" size >&2"),
+        vec![],
+        Duration::from_secs(20),
+        Options {
+            window: Some(Window { rows: 12, cols: 41 }),
+            ..Options::default()
+        },
+    );
+    assert_eq!(talk.terminal, "12 41\n");
+}
+
+#[test]
+fn a_wait_for_a_screen_is_not_met_by_rows_of_two_frames() {
+    let script = "printf 'aaa' >&2; /bin/sleep 0.4; printf '\\r\\033[2Kbbb\\n' >&2; /bin/sleep 3";
+    let talk = converse(
+        shell(script),
+        vec![Step::Screen(&["bbb"])],
+        Duration::from_secs(20),
+    );
+    assert_eq!(talk.screen().rows[0], "bbb");
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        converse(
+            shell(script),
+            vec![Step::Screen(&["aaa", "bbb"])],
+            Duration::from_millis(1500),
+        )
+    }))
+    .expect_err("rows of two frames never meet one wait");
+    let message = failure
+        .downcast_ref::<String>()
+        .expect("a formatted panic message");
+    assert!(
+        message.contains("no screen held [\"aaa\", \"bbb\"] together within 1.5s"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_hang_up_ends_a_command_that_reads_the_terminal() {
+    let talk = converse(
+        shell("echo asking >&2; IFS= read -r line; echo ended"),
+        vec![Step::Wait("asking\n"), Step::HangUp],
+        Duration::from_secs(20),
+    );
+    assert_eq!((talk.code, talk.signal), (Some(0), None), "{talk:?}");
+    assert_eq!(talk.piped, "ended\n");
+    assert_eq!(talk.after, None);
+}
+
+#[test]
+fn the_attributes_are_read_before_and_after() {
+    let talk = converse(shell("echo hi >&2"), vec![], Duration::from_secs(20));
+    assert!(talk.before.is_some());
+    assert_eq!(talk.before, talk.after);
+    let changed = converse(with_stty("\"$1\" -echo"), vec![], Duration::from_secs(20));
+    assert_ne!(changed.before, changed.after);
 }

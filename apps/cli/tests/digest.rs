@@ -971,6 +971,7 @@ fn direct_through(
     let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink = std::sync::Arc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::Cursor::new(hook(session, PROMPT))),
         who: Who::Nobody,
@@ -1646,6 +1647,7 @@ fn a_log_that_cannot_be_written_changes_no_row() {
     let store = sandbox.held();
     let vars = sandbox.vars_with(&[("BILBO_DIGEST_WAIT", "0s")]);
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::Cursor::new(hook(&fresh(), PROMPT))),
         who: Who::Nobody,

@@ -4,7 +4,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, mkdirat, open as open_path, openat, statat, unlinkat,
+    AtFlags, FileType, Mode, OFlags, fchmod, mkdirat, open as open_path, openat, statat, unlinkat,
 };
 use rustix::process::geteuid;
 
@@ -94,24 +94,72 @@ pub fn folder(parent: &fs::File, name: &str, path: &Path) -> Result<fs::File, Un
         error: error.into(),
         removal: None,
     })?;
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let seen = openat(parent, name, flags, Mode::empty())
-        .map(fs::File::from)
-        .map_err(io::Error::from)
-        .and_then(|made| {
-            let meta = made.metadata()?;
-            if meta.is_dir() && meta.uid() == geteuid().as_raw() && meta.mode() & 0o777 == 0o700 {
-                Ok(made)
-            } else {
-                Err(refused_folder(path))
-            }
-        });
+    let seen = open_folder(parent, name).and_then(|made| judged(made, path, 0o777));
     seen.map_err(|error| Unmade {
         error,
         removal: unlinkat(parent, name, AtFlags::REMOVEDIR)
             .err()
             .map(io::Error::from),
     })
+}
+
+pub fn exact_folder(parent: &fs::File, name: &str, path: &Path) -> Result<fs::File, Unmade> {
+    mkdirat(parent, name, Mode::from_raw_mode(0o700)).map_err(|error| Unmade {
+        error: error.into(),
+        removal: None,
+    })?;
+    open_folder(parent, name)
+        .and_then(|made| {
+            let meta = made.metadata()?;
+            if !meta.is_dir() || meta.uid() != geteuid().as_raw() {
+                return Err(refused_folder(path));
+            }
+            fchmod(&made, Mode::from_raw_mode(0o700))?;
+            judged(made, path, 0o7777)
+        })
+        .map_err(|error| Unmade {
+            error,
+            removal: unlinkat(parent, name, AtFlags::REMOVEDIR)
+                .err()
+                .map(io::Error::from),
+        })
+}
+
+pub fn existing_exact_folder(
+    parent: &fs::File,
+    name: &str,
+    path: &Path,
+) -> io::Result<Option<fs::File>> {
+    match open_folder(parent, name) {
+        Ok(made) => judged(made, path, 0o7777).map(Some),
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOENT.raw_os_error()) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn open_folder(parent: &fs::File, name: &str) -> io::Result<fs::File> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(fs::File::from(openat(parent, name, flags, Mode::empty())?))
+}
+
+fn judged(made: fs::File, path: &Path, bits: u32) -> io::Result<fs::File> {
+    let meta = made.metadata()?;
+    if meta.is_dir() && meta.uid() == geteuid().as_raw() && meta.mode() & bits == 0o700 {
+        Ok(made)
+    } else {
+        Err(refused_folder(path))
+    }
+}
+
+pub fn exactly_private(file: &fs::File, path: &Path) -> io::Result<()> {
+    let meta = file.metadata()?;
+    if private(&meta) && meta.mode() & 0o7777 == 0o600 {
+        Ok(())
+    } else {
+        Err(refused(path))
+    }
 }
 
 pub fn open(folder: &fs::File, name: &str, path: &Path, how: How) -> io::Result<fs::File> {
@@ -192,11 +240,31 @@ mod tests {
     };
 
     fn folder(test: &str) -> (PathBuf, fs::File) {
-        let base = std::env::temp_dir().join(format!("private-{test}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).expect("a folder");
+        let mut attempt = 0;
+        let base = loop {
+            let base = std::env::temp_dir()
+                .join(format!("private-{test}-{}-{attempt}", std::process::id()));
+            match fs::create_dir(&base) {
+                Ok(()) => break base,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+                Err(error) => panic!("a folder: {error}"),
+            }
+        };
         let open = fs::File::open(&base).expect("an open folder");
         (base, open)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_made_under_a_setgid_parent_is_judged_by_its_permission_bits() {
+        let (base, dir) = folder("setgid");
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o2700)).expect("a setgid parent");
+        let made = private_folder(&dir, "keys", &base.join("keys")).expect("a folder");
+        assert_eq!(
+            made.metadata().expect("meta").permissions().mode() & 0o7777,
+            0o2700
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

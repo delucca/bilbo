@@ -74,6 +74,7 @@ pub struct Shelf {
     pub touched: Rc<Cell<usize>>,
     pub captures: Vec<(String, String, Option<Id>, Vec<u8>)>,
     pub refuse_capture: bool,
+    pub unreadable: Vec<Id>,
     pub set_metas: Vec<Id>,
     pub asked: RefCell<Vec<String>>,
 }
@@ -398,6 +399,9 @@ impl Entries for Shelf {
 
     fn meta(&self, id: Id) -> Result<Option<Meta>, StoreError> {
         self.touch();
+        if self.unreadable.contains(&id) {
+            return Err(StoreError::Missing(format!("no meta for {id}")));
+        }
         Ok(self
             .items
             .iter()

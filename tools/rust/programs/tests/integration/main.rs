@@ -596,3 +596,418 @@ fn the_systemctl_stand_in_holds_both_units_until_a_reload_drops_them() {
     assert_eq!(state(timer), "not-found\n");
     assert_eq!(state(service), "loaded\n", "kept past the reload");
 }
+
+fn call_fed(programs: &Programs, name: &str, args: &[&str], input: &str) -> (i32, String, String) {
+    call_fed_in(programs, name, args, input, &[])
+}
+
+fn call_fed_in(
+    programs: &Programs,
+    name: &str,
+    args: &[&str],
+    input: &str,
+    env: &[(&str, &str)],
+) -> (i32, String, String) {
+    let mut child = Command::new(programs.path(name))
+        .args(args)
+        .env_clear()
+        .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the stand-in runs");
+    child
+        .stdin
+        .take()
+        .expect("a pipe")
+        .write_all(input.as_bytes())
+        .expect("written");
+    let output = child.wait_with_output().expect("ended");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+const NOT_FOUND: &str =
+    "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
+const EXISTS: &str = "security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.\n";
+
+fn into_security(programs: &Programs, line: &str) -> (i32, String, String) {
+    call_fed(programs, "security", &["-i"], &format!("{line}\n"))
+}
+
+#[test]
+fn securitys_stand_in_answers_as_the_real_one_was_measured() {
+    let dir = scratch();
+    let programs = written(&dir);
+    let find = [
+        "find-generic-password",
+        "-s",
+        "probe",
+        "-a",
+        "anthropic",
+        "-w",
+    ];
+    assert_eq!(
+        call(&programs, "security", &find),
+        (44, String::new(), NOT_FOUND.to_owned())
+    );
+    let add = "add-generic-password -s probe -a anthropic -w \"first\"";
+    assert_eq!(
+        into_security(&programs, add),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(
+        call(&programs, "security", &find),
+        (0, "first\n".to_owned(), String::new())
+    );
+    assert_eq!(
+        into_security(&programs, add),
+        (
+            45,
+            String::new(),
+            format!("{EXISTS}add-generic-password: returned -25299\n")
+        )
+    );
+    assert_eq!(
+        call(
+            &programs,
+            "security",
+            &[
+                "add-generic-password",
+                "-s",
+                "probe",
+                "-a",
+                "anthropic",
+                "-w",
+                "x"
+            ]
+        ),
+        (45, String::new(), EXISTS.to_owned())
+    );
+    let replace = "add-generic-password -U -s probe -a anthropic -w \"second\"";
+    assert_eq!(
+        into_security(&programs, replace),
+        (0, String::new(), String::new())
+    );
+    let (code, stdout, _) = call(
+        &programs,
+        "security",
+        &["find-generic-password", "-s", "probe", "-a", "anthropic"],
+    );
+    assert_eq!(code, 0);
+    assert!(stdout.lines().count() > 3 && !stdout.contains("second"));
+    for key in [
+        "plain",
+        "with a space",
+        "with a \" quote",
+        "with a \\ slash",
+        "with a ' tick",
+        "with $ and # signs",
+        &"k".repeat(300),
+    ] {
+        let escaped = key.replace('\\', "\\\\").replace('"', "\\\"");
+        let line = format!("add-generic-password -U -s probe -a anthropic -w \"{escaped}\"");
+        assert_eq!(into_security(&programs, &line).0, 0, "{key}");
+        assert_eq!(
+            call(&programs, "security", &find),
+            (0, format!("{key}\n"), String::new()),
+            "{key}"
+        );
+    }
+    let bare = "add-generic-password -U -s probe -a anthropic -w a\\b";
+    assert_eq!(into_security(&programs, bare).0, 0);
+    assert_eq!(call(&programs, "security", &find).1, "ab\n");
+    let kept_backslash = r#"add-generic-password -U -s probe -a anthropic -w "a\nb\\c\"d""#;
+    assert_eq!(into_security(&programs, kept_backslash).0, 0);
+    assert_eq!(call(&programs, "security", &find).1, "a\\nb\\c\"d\n");
+    let head = "add-generic-password -U -s probe -a anthropic -w \"";
+    let room = 4096 - head.len() - 1;
+    let accents = "é".repeat(room / 2);
+    let padding = "p".repeat(room % 2);
+    let utf8 = [("LC_ALL", "en_US.UTF-8")];
+    let at_the_bound = format!("{head}{padding}{accents}\"\n");
+    assert_eq!(at_the_bound.len() - 1, 4096);
+    assert!(at_the_bound.chars().count() < 4096);
+    assert_eq!(
+        call_fed_in(&programs, "security", &["-i"], &at_the_bound, &utf8).0,
+        0
+    );
+    assert_eq!(
+        call(&programs, "security", &find).1,
+        format!("{padding}{accents}\n")
+    );
+    let past_it = format!("{head}{padding}{accents}p\"\n");
+    let (code, _, stderr) = call_fed_in(&programs, "security", &["-i"], &past_it, &utf8);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("unknown command"));
+    let delete = ["delete-generic-password", "-s", "probe", "-a", "anthropic"];
+    let (code, stdout, stderr) = call(&programs, "security", &delete);
+    assert_eq!((code, stderr.as_str()), (0, "password has been deleted.\n"));
+    assert!(!stdout.is_empty());
+    assert_eq!(
+        call(&programs, "security", &delete),
+        (44, String::new(), NOT_FOUND.to_owned())
+    );
+    let long = format!(
+        "add-generic-password -U -s probe -a anthropic -w \"{}\"",
+        "z".repeat(4100)
+    );
+    let (code, _, stderr) = into_security(&programs, &long);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("unknown command"));
+    assert_eq!(call(&programs, "security", &["bogus"]).0, 2);
+}
+
+#[test]
+fn secret_tools_stand_in_answers_as_the_real_one_was_measured() {
+    let dir = scratch();
+    let programs = written(&dir);
+    let store = [
+        "store",
+        "--label=bilbo: probe",
+        "service",
+        "probe",
+        "account",
+        "anthropic",
+    ];
+    let lookup = ["lookup", "service", "probe", "account", "anthropic"];
+    let clear = ["clear", "service", "probe", "account", "anthropic"];
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (1, String::new(), String::new())
+    );
+    assert_eq!(
+        call(&programs, "secret-tool", &clear),
+        (1, String::new(), String::new())
+    );
+    assert_eq!(
+        call_fed(&programs, "secret-tool", &store, "with \" and \\ and $"),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (0, "with \" and \\ and $".to_owned(), String::new())
+    );
+    call_fed(&programs, "secret-tool", &store, "line\n");
+    assert_eq!(
+        programs.item("secret-tool", "probe", "anthropic"),
+        Some(b"line\n".to_vec())
+    );
+    assert_eq!(call(&programs, "secret-tool", &lookup).1, "line\n");
+    assert_eq!(
+        call(&programs, "secret-tool", &clear),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(call(&programs, "secret-tool", &clear).0, 1);
+    let (code, _, stderr) = call(&programs, "secret-tool", &["search", "service", "probe"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("unknown command"));
+    assert!(
+        programs
+            .log("secret-tool")
+            .iter()
+            .any(|line| line.starts_with("search"))
+    );
+
+    programs
+        .set("secret-tool", "mode", "locked")
+        .expect("armed");
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (1, String::new(), String::new())
+    );
+    assert_eq!(
+        call_fed(&programs, "secret-tool", &store, "x"),
+        (
+            1,
+            String::new(),
+            "secret-tool: Cannot create an item in a locked collection\n".to_owned()
+        )
+    );
+    programs
+        .set("secret-tool", "mode", "nokeyring")
+        .expect("armed");
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (1, String::new(), String::new())
+    );
+    assert_eq!(
+        call_fed(&programs, "secret-tool", &store, "x"),
+        (
+            1,
+            String::new(),
+            "secret-tool: Object does not exist at path “/org/freedesktop/secrets/collection/login”\n"
+                .to_owned()
+        )
+    );
+    programs.set("secret-tool", "mode", "nobus").expect("armed");
+    let bus = "secret-tool: Could not connect: No such file or directory\n";
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (1, String::new(), bus.to_owned())
+    );
+    assert_eq!(
+        call_fed(&programs, "secret-tool", &store, "x"),
+        (1, String::new(), bus.to_owned())
+    );
+}
+
+#[test]
+fn each_stand_in_logs_its_arguments_and_nothing_it_read() {
+    let dir = scratch();
+    let programs = written(&dir);
+    let line = "add-generic-password -U -s bilbo -a anthropic -w \"PLUM\"";
+    into_security(&programs, line);
+    call(
+        &programs,
+        "security",
+        &[
+            "find-generic-password",
+            "-s",
+            "bilbo",
+            "-a",
+            "anthropic",
+            "-w",
+        ],
+    );
+    call_fed(
+        &programs,
+        "secret-tool",
+        &[
+            "store",
+            "--label=bilbo: anthropic API key",
+            "service",
+            "bilbo",
+            "account",
+            "anthropic",
+        ],
+        "PLUM",
+    );
+    call(
+        &programs,
+        "secret-tool",
+        &["lookup", "service", "bilbo", "account", "anthropic"],
+    );
+    assert_eq!(
+        programs.log("security"),
+        ["-i", "find-generic-password -s bilbo -a anthropic -w"]
+    );
+    assert_eq!(
+        programs.log("secret-tool"),
+        [
+            "store --label=bilbo: anthropic API key service bilbo account anthropic",
+            "lookup service bilbo account anthropic"
+        ]
+    );
+    for name in ["security", "secret-tool"] {
+        assert!(programs.log(name).iter().all(|line| !line.contains("PLUM")));
+    }
+}
+
+#[test]
+fn each_can_be_made_to_refuse_to_lock_to_answer_otherwise_and_to_hang() {
+    let dir = scratch();
+    let programs = written(&dir);
+    let find = [
+        "find-generic-password",
+        "-s",
+        "bilbo",
+        "-a",
+        "anthropic",
+        "-w",
+    ];
+    let lookup = ["lookup", "service", "bilbo", "account", "anthropic"];
+    into_security(
+        &programs,
+        "add-generic-password -U -s bilbo -a anthropic -w \"PLUM\"",
+    );
+    call_fed(
+        &programs,
+        "secret-tool",
+        &[
+            "store",
+            "--label=x",
+            "service",
+            "bilbo",
+            "account",
+            "anthropic",
+        ],
+        "PLUM",
+    );
+    programs
+        .code_for("security", "find", None, true, 128)
+        .expect("armed");
+    assert_eq!(
+        call(&programs, "security", &find),
+        (128, String::new(), String::new())
+    );
+    assert_eq!(call(&programs, "security", &find).1, "PLUM\n");
+    programs
+        .code_for("secret-tool", "lookup", None, true, 1)
+        .expect("armed");
+    assert_eq!(
+        call(&programs, "secret-tool", &lookup),
+        (1, String::new(), String::new())
+    );
+    assert_eq!(call(&programs, "secret-tool", &lookup).1, "PLUM");
+
+    programs.other_key("security", b"PEAR").expect("armed");
+    assert_eq!(call(&programs, "security", &find).1, "PEAR\n");
+    assert_eq!(call(&programs, "security", &find).1, "PLUM\n");
+    programs.other_key("secret-tool", b"PEAR").expect("armed");
+    assert_eq!(call(&programs, "secret-tool", &lookup).1, "PEAR");
+    assert_eq!(call(&programs, "secret-tool", &lookup).1, "PLUM");
+
+    programs.echo_what_it_was_given("security").expect("armed");
+    programs
+        .code_for("security", "add", None, false, 45)
+        .expect("armed");
+    let (code, stdout, stderr) = into_security(
+        &programs,
+        "add-generic-password -U -s bilbo -a anthropic -w \"PLUM\"",
+    );
+    assert_eq!(code, 45);
+    assert!(stdout.contains("PLUM") && stderr.contains("PLUM"));
+
+    for (name, command, hangs) in [
+        ("security", "find", find.to_vec()),
+        ("secret-tool", "lookup", lookup.to_vec()),
+    ] {
+        programs
+            .fail_for(name, command, None, true, Fail::Hang, false)
+            .expect("armed");
+        let mut child = Command::new(programs.path(name))
+            .args(&hangs)
+            .env_clear()
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("started");
+        let mut waited = 0;
+        while !programs.hung(name) && waited < 500 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            waited += 1;
+        }
+        assert!(programs.hung(name), "{name} hangs");
+        assert!(child.try_wait().expect("polled").is_none(), "{name} hangs");
+        child.kill().expect("killed");
+        child.wait().expect("reaped");
+    }
+    for (name, args, expected) in [
+        ("security", find.to_vec(), "PLUM\n"),
+        ("secret-tool", lookup.to_vec(), "PLUM"),
+    ] {
+        let (send, receive) = std::sync::mpsc::channel();
+        let held = programs.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(call(&held, name, &args));
+        });
+        let (_, stdout, _) = receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the unarmed call came back");
+        assert_eq!(stdout, expected, "{name}");
+    }
+}

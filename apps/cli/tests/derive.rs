@@ -1198,6 +1198,7 @@ impl bilbo_entries::reader::Reader for Poisoned {
 fn poisoned_remember(sandbox: &Sandbox, folder: &str) {
     let vars = sandbox.vars();
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
@@ -4451,6 +4452,7 @@ fn outcome_of(
         .map(OsString::from)
         .collect();
     let mut env = Env {
+        terminal: None,
         var: Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
@@ -6214,6 +6216,7 @@ fn digest_prompt(sandbox: &Sandbox, session: &str, prompt: &str) -> Run {
     let said = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var,
         stdin: Box::new(io::Cursor::new(hook)),
         who: Who::Nobody,
@@ -6665,4 +6668,243 @@ fn the_dry_run_says_of_forgotten_entries_what_its_gates_reach() {
     let live = sandbox.run(&["derive", &note_id.to_string()]);
     assert_eq!(live.code, 0, "{:?}", live.stderr);
     assert_eq!(live.stderr, Vec::<String>::new());
+}
+
+const FIRST_UUID: &str = "0a1b2c3d-1111-4222-8333-444455556666";
+const SECOND_UUID: &str = "0a1b2c3d-7777-4888-8999-aaaabbbbcccc";
+const FIRST_MARKER: &str = "Mulch the rhubarb crowns";
+const SECOND_MARKER: &str = "Stake the runner beans";
+const MARKDOWN_MARKER: &str = "A hoe and a rake";
+
+fn short_session(uuid: &str, marker: &str, day: u32) -> Vec<u8> {
+    let user = format!("00000000-0000-4000-8000-0000000000{day:02}");
+    let reply = format!("00000000-0000-4000-8000-0000000001{day:02}");
+    let common = |kind: &str, uuid_of: &str, parent: Value, at: &str, message: Value| {
+        json!({
+            "parentUuid": parent, "isSidechain": false, "type": kind, "uuid": uuid_of,
+            "timestamp": format!("2026-11-{day:02}T{at}.000Z"), "userType": "external",
+            "entrypoint": "cli", "cwd": "/home/me/src/garden", "sessionId": uuid,
+            "version": "2.1.300", "gitBranch": "main", "message": message
+        })
+        .to_string()
+    };
+    let asking = common(
+        "user",
+        &user,
+        Value::Null,
+        "08:00:00",
+        json!({"role": "user", "content": marker}),
+    );
+    let answering = common(
+        "assistant",
+        &reply,
+        json!(user),
+        "08:01:00",
+        json!({
+            "model": "claude-opus-5-5", "id": "msg_stand", "type": "message", "role": "assistant",
+            "content": [{"type": "text", "text": "Done, the beds are tidy."}],
+            "stop_reason": "end_turn", "stop_sequence": null,
+            "usage": {"input_tokens": 12, "output_tokens": 4}
+        }),
+    );
+    format!("{asking}\n{answering}\n").into_bytes()
+}
+
+fn all_store(test: &str) -> Sandbox {
+    let sandbox = Sandbox::new(test);
+    for (uuid, marker, day) in [
+        (FIRST_UUID, FIRST_MARKER, 3),
+        (SECOND_UUID, SECOND_MARKER, 4),
+    ] {
+        sandbox.write(
+            &format!("sessions/claude/p/{uuid}.jsonl"),
+            &short_session(uuid, marker, day),
+        );
+    }
+    sandbox.write("notes/sections.md", NOTES[0].1);
+    sandbox.seal();
+    sandbox
+}
+
+fn all_of(url: &str, kind: &str) -> String {
+    config(
+        url,
+        &format!(
+            "derive.all = [\"{kind}\"]\nderive.summary.enabled = true\nderive.summary.least = 0\n"
+        ),
+    )
+    .replace("derive.in = [\"sessions\"]", "derive.in = []")
+}
+
+fn mentions(requests: &[Request], marker: &str) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|request| body(request).contains(marker))
+        .map(|request| {
+            if asks_for_summary(request) {
+                "summary"
+            } else {
+                "notes"
+            }
+            .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn every_session_is_sent_and_no_markdown_file() {
+    let sandbox = all_store("derive-all-sessions");
+    let mut newest_first = [(FIRST_UUID, FIRST_MARKER), (SECOND_UUID, SECOND_MARKER)];
+    newest_first.sort_by_key(|(uuid, _)| std::cmp::Reverse(sandbox.session(uuid)));
+    let provider = Provider::start(
+        newest_first
+            .iter()
+            .flat_map(|(_, marker)| {
+                [
+                    answer(&format!("r1-2\nThe user said: {marker}.")),
+                    answer(SUMMARY_TEXT),
+                ]
+            })
+            .collect(),
+    );
+    sandbox.configure(&all_of(&provider.url(), "session"));
+    let dry = sandbox.run(&["derive", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+    assert_eq!(
+        dry_lines(&dry, "named: "),
+        ["named: 2 entries by derive.all and derive.in, 0 of them left out by derive.not_in"]
+    );
+    assert_eq!(dry_lines(&dry, "due: "), ["due: 2 entries"]);
+    assert!(requests(&provider).is_empty());
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let seen = requests(&provider);
+    for marker in [FIRST_MARKER, SECOND_MARKER] {
+        assert_eq!(mentions(&seen, marker), ["notes", "summary"], "{marker}");
+    }
+    assert!(mentions(&seen, MARKDOWN_MARKER).is_empty());
+}
+
+#[test]
+fn a_kind_derive_cannot_take_is_a_config_error() {
+    let sandbox = Sandbox::filled("derive-all-kind", false);
+    let provider = Provider::start(Vec::new());
+    for (kind, line) in [
+        (
+            "nothing",
+            "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are markdown, session",
+        ),
+        (
+            "note",
+            "bilbo: derive.all: 'note' is the kind of the notes derive writes; the kinds are markdown, session",
+        ),
+    ] {
+        sandbox.configure(&all_of(&provider.url(), kind));
+        for args in [&["derive"][..], &["derive", "--dry-run"][..]] {
+            let run = sandbox.run(args);
+            assert_eq!((run.code, run.stderr), (2, vec![line.to_owned()]), "{kind}");
+        }
+    }
+    sandbox.configure("derive.all = [\"nothing\"]\n");
+    for args in [&["derive"][..], &["derive", "--dry-run"][..]] {
+        let run = sandbox.run(args);
+        assert_eq!(
+            (run.code, run.stderr),
+            (
+                2,
+                vec![
+                    "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are markdown, session"
+                        .to_owned()
+                ]
+            ),
+            "{args:?}"
+        );
+    }
+    assert!(requests(&provider).is_empty());
+}
+
+#[test]
+fn the_markdown_kind_in_derive_all_sends_markdown_and_no_session() {
+    let sandbox = all_store("derive-all-markdown");
+    let provider = Provider::start(vec![answer(SUMMARY_TEXT)]);
+    sandbox.configure(&all_of(&provider.url(), "markdown"));
+    let dry = sandbox.run(&["derive", "--dry-run"]);
+    assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+    assert_eq!(
+        dry_lines(&dry, "named: "),
+        ["named: 1 entries by derive.all and derive.in, 0 of them left out by derive.not_in"]
+    );
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let seen = requests(&provider);
+    assert_eq!(seen.len(), 1);
+    assert!(asks_for_summary(&seen[0]));
+    assert!(user_text(&seen[0]).contains(MARKDOWN_MARKER));
+    for marker in [FIRST_MARKER, SECOND_MARKER] {
+        assert!(mentions(&seen, marker).is_empty(), "{marker}");
+    }
+}
+
+fn key_file_line(
+    holder: &bilbo_cli::setup::keyfile::KeyFile,
+    slot: &bilbo_setup::secret::Slot,
+) -> String {
+    use bilbo_setup::secret::Holder;
+    let command: Vec<String> = holder
+        .command(slot)
+        .expect("a command")
+        .iter()
+        .map(|part| format!("\"{}\"", part.replace('\\', "\\\\").replace('"', "\\\"")))
+        .collect();
+    format!("llm.anthropic.api.key_command = [{}]\n", command.join(", "))
+}
+
+#[test]
+fn a_key_files_command_gives_derive_its_key() {
+    use bilbo_cli::setup::keyfile::KeyFile;
+    use bilbo_setup::secret::{Holder, Secret, Slot};
+
+    let _alone = alone();
+    let slot = Slot {
+        service: "bilbo".to_owned(),
+        account: "anthropic".to_owned(),
+    };
+    let sandbox = Sandbox::filled("derive-key-file", false);
+    let layout = stores::layout(&sandbox.vars());
+    let holder = KeyFile::new(layout, sandbox.dir.join("config/config.toml"), "/bin/sh");
+    holder
+        .keep(&slot, &Secret::new(b"FILE-KEY-123".to_vec()))
+        .expect("kept");
+    let provider = Provider::start(answers(3));
+    sandbox.configure(&config(&provider.url(), &key_file_line(&holder, &slot)));
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let seen = requests(&provider);
+    assert!(!seen.is_empty());
+    for request in &seen {
+        assert_eq!(request.header("x-api-key"), ["FILE-KEY-123"]);
+    }
+
+    let second = Sandbox::filled("derive-key-file-no-lf", false);
+    let layout = stores::layout(&second.vars());
+    let holder = KeyFile::new(
+        layout.clone(),
+        second.dir.join("config/config.toml"),
+        "/bin/sh",
+    );
+    holder
+        .keep(&slot, &Secret::new(b"FILE-KEY-123".to_vec()))
+        .expect("kept");
+    fs::write(layout.state.join("keys/anthropic"), "FILE-KEY-123").expect("no line feed");
+    let other = Provider::start(answers(3));
+    second.configure(&config(&other.url(), &key_file_line(&holder, &slot)));
+    let run = second.run(&["derive"]);
+    assert!(
+        run.stderr
+            .iter()
+            .any(|text| text.contains("llm.anthropic.api.key_command failed: exit 1")),
+        "{:?}",
+        run.stderr
+    );
+    assert!(requests(&other).is_empty());
 }

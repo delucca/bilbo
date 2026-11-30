@@ -318,6 +318,7 @@ fn run_noticed(vars: HashMap<String, OsString>, args: &[String], notices: Sender
         .map(OsString::from)
         .collect();
     let mut env = Env {
+        terminal: None,
         var: Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
@@ -463,6 +464,7 @@ fn outcome_of(
         .map(OsString::from)
         .collect();
     let mut env = Env {
+        terminal: None,
         var: Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
@@ -621,6 +623,7 @@ fn the_listings_escape_for_the_terminal_they_are_shown_on() {
         human: false,
         paint: false,
         unicode: false,
+        columns: 80,
     };
     let shown = outcome.stdout(&terminal);
     assert!(!shown.contains('\u{202e}'), "{shown:?}");

@@ -36,6 +36,7 @@ bilbo_rust_test(
     deps = [
         "//tools/rust/programs",
         "//tools/rust/provider",
+        "//tools/rust/screen",
         "@crates//:runfiles",
         "@crates//:rustix",
         "@crates//:serde_json",

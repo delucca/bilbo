@@ -372,6 +372,7 @@ impl Sandbox {
                 .map(|(name, value)| ((*name).to_owned(), OsString::from(value))),
         );
         let mut env = Env {
+            terminal: None,
             var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
             stdin: Box::new(io::empty()),
             who: Who::Nobody,
@@ -501,6 +502,7 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str], notices: Option<Sender<
     let said = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
@@ -906,6 +908,7 @@ fn a_reindex_holds_the_store_from_the_catalog_to_the_commit_and_a_refresh_leaves
         }
     };
     let mut env = Env {
+        terminal: None,
         var: std::rc::Rc::new({
             let vars = sandbox.vars();
             move |name| vars.get(name).cloned()

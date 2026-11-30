@@ -1,0 +1,51 @@
+[2m┌[22m  bilbo setup
+[2m│[22m
+[2m◇  Which tools should bilbo work with?[22m
+[2m│  Claude Code, Antigravity[22m
+[2m│[22m
+[2m●  Your agents can search Markdown notes you already keep, such as an Obsidian[22m
+[2m│  vault. bilbo reads the folders you choose and never writes there.[22m
+[2m│[22m
+[2m◇  Search your own notes too?[22m
+[2m│  Yes[22m
+[2m│[22m
+[2m▲  Setup skipped ~/Documents/vault.[22m
+[2m│  macOS can block background access to folders in ~/Documents.[22m
+[2m│[22m
+[2m◇  Which folders should bilbo search?[22m
+[2m│  ~/vault, ~/Field Notes[22m
+[2m│[22m
+[2m●  An AI model can read your finished sessions and write notes about them for[22m
+[2m│  later sessions. If you say yes, bilbo sends the text of all your finished[22m
+[2m│  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.[22m
+[2m│[22m
+[2m◇  Should a model write notes about your sessions?[22m
+[2m│  Yes[22m
+[2m│[22m
+[2m◇  Which account should bilbo use for the model?[22m
+[2m│  Your Claude Code login (uses your Claude plan)[22m
+[2m│[22m
+[2m●  bilbo will use claude-sonnet-5-5.[22m
+[2m│[22m
+[2m◇  Setup will ────────────────────────────────────────────────────────────────╮[22m
+[2m│                                                                             │[22m
+[2m│  Add bilbo to Claude Code and Antigravity                                   │[22m
+[2m│  Keep a copy of your Claude Code sessions on this machine                   │[22m
+[2m│  Leave Antigravity's sessions alone: bilbo can't read them yet              │[22m
+[2m│  Search your notes in ~/vault and ~/Field Notes, and never change them      │[22m
+[2m│  Save the notes your agents write in ~/.local/share/bilbo/notes             │[22m
+[2m│  Send text from your finished Claude Code sessions to Anthropic for AI      │[22m
+[2m│    notes                                                                    │[22m
+[2m│  Use claude-sonnet-5-5 with your Claude Code login                          │[22m
+[2m│  Check every 10 minutes for new sessions and changes in your notes folders  │[22m
+[2m│  Check every 30 minutes for finished Claude Code sessions that still need   │[22m
+[2m│    notes                                                                    │[22m
+[2m│                                                                             │[22m
+[2m├─────────────────────────────────────────────────────────────────────────────╯[22m
+[2m│[22m
+[2m◇  Apply these changes?[22m
+[2m│  Yes[22m
+[2m│[22m
+[32m◆[39m  Saved your settings in ~/.config/bilbo/config.toml
+[2m│[22m
+[2m└[22m  Done. Start a new session in Claude Code and Antigravity to use bilbo.

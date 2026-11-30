@@ -23,7 +23,11 @@ pub fn plan(result: &Result<Outcome, Failure>, out: &View, err: &View) -> Plan {
             let result = Some(outcome.stdout(out))
                 .filter(|text| !text.is_empty())
                 .map(Emit::Stdout);
-            let diagnostics = outcome.stderr_lines(err).into_iter().map(Emit::Stderr);
+            let mut lines = outcome.stderr_lines(err);
+            if !out.human {
+                lines.extend(outcome.plain_stderr_lines(err));
+            }
+            let diagnostics = lines.into_iter().map(Emit::Stderr);
             let writes = if out.human {
                 result.into_iter().chain(diagnostics).collect()
             } else {
@@ -148,6 +152,31 @@ mod tests {
         assert_eq!(
             piped_err.writes,
             [stdout("hits\n"), stderr("bilbo: searched here")]
+        );
+    }
+
+    #[test]
+    fn a_line_for_a_plain_standard_output_is_not_said_to_a_person() {
+        let result = || -> Result<Outcome, Failure> {
+            Ok(Outcome::new("rows\n")
+                .with_diagnostics(vec![Message::warning("always")])
+                .with_plain_diagnostics(vec![Message::warning("only for a pipe")]))
+        };
+        let unpainted = View {
+            paint: false,
+            ..View::HUMAN
+        };
+        assert_eq!(
+            plan(&result(), &unpainted, &View::PLAIN).writes,
+            [stdout("rows\n"), stderr("bilbo: always")]
+        );
+        assert_eq!(
+            plan(&result(), &View::PLAIN, &View::PLAIN).writes,
+            [
+                stderr("bilbo: always"),
+                stderr("bilbo: only for a pipe"),
+                stdout("rows\n")
+            ]
         );
     }
 

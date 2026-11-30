@@ -76,7 +76,7 @@ pub const IN: Key<Vec<String>> = Key {
         variable: None,
         default: Default::Toml("[]"),
         allowed: "a list of texts, each with a letter or a digit, and after tag: a tag's name",
-        doc: "The entries bilbo derive may send, each value as recall --in takes it. Empty: nothing is sent.",
+        doc: "The entries bilbo derive may send, each value as recall --in takes it. Empty: nothing is named by it.",
     },
     parse: entries,
     show: |entries| show_list(entries),
@@ -88,10 +88,35 @@ pub const NOT_IN: Key<Vec<String>> = Key {
         variable: None,
         default: Default::Toml("[]"),
         allowed: "a list of texts, each with a letter or a digit, and after tag: a tag's name",
-        doc: "The entries bilbo derive never sends, whatever derive.in names, each value as recall --in takes it.",
+        doc: "The entries bilbo derive never sends, whatever derive.in and derive.all name, each value as recall --in takes it.",
     },
     parse: entries,
     show: |entries| show_list(entries),
+};
+
+pub const ALL: Key<Vec<String>> = Key {
+    about: About {
+        name: "derive.all",
+        variable: None,
+        default: Default::Toml("[]"),
+        allowed: "a list of kinds' names, each of lower-case letters",
+        doc: "The kinds whose every entry bilbo derive may send, named by derive.in or not. Empty: only what derive.in names is sent.",
+    },
+    parse: |value| {
+        let items = value.items().ok_or_else(|| value.refuse())?;
+        items
+            .iter()
+            .map(|kind| {
+                kind.text()
+                    .filter(|kind| {
+                        !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_lowercase())
+                    })
+                    .map(str::to_owned)
+                    .ok_or_else(|| kind.refuse())
+            })
+            .collect()
+    },
+    show: |kinds| show_list(kinds),
 };
 
 pub const INSTRUCTIONS: Key<Vec<(String, PathBuf)>> = Key {
@@ -304,10 +329,11 @@ pub const FAILURES: Key<usize> = Key {
     parse: |value| count(value, 1..=100),
     show: ToString::to_string,
 };
-pub const ABOUT: [&About; 18] = [
+pub const ABOUT: [&About; 19] = [
     &ENABLED.about,
     &IN.about,
     &NOT_IN.about,
+    &ALL.about,
     &INSTRUCTIONS.about,
     &QUIET.about,
     &WINDOW.about,
@@ -330,6 +356,7 @@ pub struct Section {
     pub enabled: Resolved<bool>,
     pub named: Resolved<Vec<String>>,
     pub left_out: Resolved<Vec<String>>,
+    pub all: Resolved<Vec<String>>,
     pub instructions: Resolved<Vec<(String, PathBuf)>>,
     pub quiet: Resolved<Duration>,
     pub window: Resolved<usize>,
@@ -352,6 +379,7 @@ pub fn section(source: &Source<'_>) -> Result<Section, Error> {
         enabled: ENABLED.resolve(source)?,
         named: IN.resolve(source)?,
         left_out: NOT_IN.resolve(source)?,
+        all: ALL.resolve(source)?,
         instructions: INSTRUCTIONS.resolve(source)?,
         quiet: QUIET.resolve(source)?,
         window: WINDOW.resolve(source)?,
@@ -387,17 +415,18 @@ impl Section {
         if provider.is_empty() {
             return Err("llm.provider is not set");
         }
-        if self.named.value.is_empty() {
+        if self.named.value.is_empty() && self.all.value.is_empty() {
             return Err("derive.in is empty");
         }
         Ok(())
     }
 
-    pub fn shown(&self) -> [Shown; 18] {
+    pub fn shown(&self) -> [Shown; 19] {
         [
             ENABLED.shown(&self.enabled),
             IN.shown(&self.named),
             NOT_IN.shown(&self.left_out),
+            ALL.shown(&self.all),
             INSTRUCTIONS.shown(&self.instructions),
             QUIET.shown(&self.quiet),
             WINDOW.shown(&self.window),
@@ -460,6 +489,7 @@ mod tests {
         assert!(!section.enabled.value);
         assert!(section.named.value.is_empty());
         assert!(section.left_out.value.is_empty());
+        assert!(section.all.value.is_empty());
         assert!(section.instructions.value.is_empty());
         assert_eq!(section.quiet.value, seconds(30 * 60));
         assert_eq!(section.window.value, 20_000);
@@ -486,6 +516,7 @@ mod tests {
                 "derive.enabled = false (default)",
                 "derive.in = [] (default)",
                 "derive.not_in = [] (default)",
+                "derive.all = [] (default)",
                 "derive.instructions = {} (default)",
                 "derive.quiet = \"30m\" (default)",
                 "derive.window = 20000 (default)",
@@ -508,6 +539,7 @@ mod tests {
             variables,
             [
                 Some("BILBO_DERIVE_ENABLED"),
+                None,
                 None,
                 None,
                 None,
@@ -724,12 +756,13 @@ mod tests {
 
     #[test]
     fn the_keys_show_as_toml_that_reads_back() {
-        let text = "derive.enabled = true\nderive.in = [\"a b\", \"c\\\"d\"]\nderive.not_in = [\"x1\"]\nderive.instructions = { plain = \"/a/b.txt\", folded = \"~/c.txt\" }\nderive.quiet = \"90s\"\nderive.window = 1500\nderive.passage = 0\nderive.passage_head = 0.75\nderive.earlier = 7\nderive.names = 0.25\nderive.answer_tokens = 300\nderive.calls = 3\nderive.retries = 0\nderive.retry_wait = \"45s\"\nderive.retry_factor = 3\nderive.retry_limit = \"1h\"\nderive.tries = 9\nderive.failures = 2\n";
+        let text = "derive.enabled = true\nderive.in = [\"a b\", \"c\\\"d\"]\nderive.not_in = [\"x1\"]\nderive.all = [\"session\", \"markdown\"]\nderive.instructions = { plain = \"/a/b.txt\", folded = \"~/c.txt\" }\nderive.quiet = \"90s\"\nderive.window = 1500\nderive.passage = 0\nderive.passage_head = 0.75\nderive.earlier = 7\nderive.names = 0.25\nderive.answer_tokens = 300\nderive.calls = 3\nderive.retries = 0\nderive.retry_wait = \"45s\"\nderive.retry_factor = 3\nderive.retry_limit = \"1h\"\nderive.tries = 9\nderive.failures = 2\n";
         let section = given(text);
         let literals = [
             "true",
             "[\"a b\", \"c\\\"d\"]",
             "[\"x1\"]",
+            "[\"session\", \"markdown\"]",
             "{ plain = \"/a/b.txt\", folded = \"/home/me/c.txt\" }",
             "\"90s\"",
             "1500",
@@ -775,6 +808,48 @@ mod tests {
         assert_eq!(section.gate("anthropic"), Ok(()));
         section.enabled.value = false;
         assert_eq!(section.gate("anthropic"), Err("derive.enabled is false"));
+    }
+
+    #[test]
+    fn the_gate_passes_with_either_list() {
+        let mut section = defaults();
+        section.enabled.value = true;
+        assert_eq!(section.gate("anthropic"), Err("derive.in is empty"));
+        section.all.value = vec!["session".to_owned()];
+        assert_eq!(section.gate("anthropic"), Ok(()));
+        section.all.value.clear();
+        section.named.value = vec!["a".to_owned()];
+        assert_eq!(section.gate("anthropic"), Ok(()));
+        section.all.value = vec!["session".to_owned()];
+        assert_eq!(section.gate("anthropic"), Ok(()));
+        assert_eq!(section.gate(""), Err("llm.provider is not set"));
+        section.enabled.value = false;
+        assert_eq!(section.gate("anthropic"), Err("derive.enabled is false"));
+    }
+
+    #[test]
+    fn derive_all_takes_kinds_names_alone() {
+        assert!(given("").all.value.is_empty());
+        assert_eq!(
+            given("derive.all = [\"session\", \"markdown\"]").all.value,
+            ["session", "markdown"]
+        );
+        for (text, bad) in [
+            ("[\"\"]", "\"\""),
+            ("[\"Session\"]", "\"Session\""),
+            ("[\"a b\"]", "\"a b\""),
+            ("[7]", "7"),
+            ("[\"session\", \"s1\"]", "\"s1\""),
+        ] {
+            let message = refused(&format!("derive.all = {text}"));
+            assert!(
+                message.starts_with("/c/config.toml:1: derive.all"),
+                "{message}"
+            );
+            assert!(message.ends_with(&format!(", got {bad}")), "{message}");
+        }
+        let message = refused("derive.all = \"session\"");
+        assert!(message.ends_with(", got \"session\""), "{message}");
     }
 
     #[test]

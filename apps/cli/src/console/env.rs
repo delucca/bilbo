@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::console::message::Message;
+use crate::console::terminal::Terminal;
 
 pub type Var = Rc<dyn Fn(&str) -> Option<OsString>>;
 
@@ -18,6 +19,7 @@ pub struct Env {
     pub stdin: Box<dyn Read>,
     pub who: Who,
     pub program: Option<PathBuf>,
+    pub terminal: Option<Box<dyn Terminal>>,
     /// Written to stderr at once, not after the run.
     pub notice: Box<dyn FnMut(&Message)>,
 }
@@ -29,6 +31,7 @@ impl Env {
             stdin: Box::new(io::empty()),
             who: Who::Nobody,
             program: None,
+            terminal: None,
             notice: Box::new(|_| {}),
         }
     }
@@ -46,6 +49,7 @@ mod tests {
         let mut env = Env::quiet();
         assert_eq!((env.var)("HOME"), None);
         assert_eq!(env.who, Who::Nobody);
+        assert!(env.terminal.is_none());
         let mut text = String::new();
         env.stdin.read_to_string(&mut text).expect("empty stdin");
         assert_eq!(text, "");

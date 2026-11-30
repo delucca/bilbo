@@ -9,6 +9,7 @@ enum Tone {
     Yellow,
     Blue,
     Cyan,
+    Magenta,
 }
 
 impl Tone {
@@ -21,6 +22,7 @@ impl Tone {
             Tone::Yellow => ("\x1b[33m", "\x1b[39m"),
             Tone::Blue => ("\x1b[34m", "\x1b[39m"),
             Tone::Cyan => ("\x1b[36m", "\x1b[39m"),
+            Tone::Magenta => ("\x1b[35m", "\x1b[39m"),
         }
     }
 }
@@ -52,6 +54,7 @@ pub enum Style {
     Command,
     Note,
     Slot,
+    Spinner,
     Mark(Mark),
 }
 
@@ -60,12 +63,105 @@ impl Style {
         match self {
             Self::Heading | Self::Name => Tone::Bold,
             Self::Command => Tone::Cyan,
+            Self::Spinner => Tone::Magenta,
             Self::Note | Self::Slot => Tone::Dim,
             Self::Mark(Mark::Error) => Tone::Red,
             Self::Mark(Mark::Warning) => Tone::Yellow,
             Self::Mark(Mark::Done) => Tone::Green,
             Self::Mark(Mark::Info) => Tone::Blue,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Glyph {
+    Active,
+    Done,
+    Info,
+    Chosen,
+    NotChosen,
+    Skipped,
+    Warn,
+    Error,
+    Checked,
+    Unchecked,
+    Bar,
+    Top,
+    Bottom,
+    Join,
+    RightTop,
+    RightBottom,
+    Rule,
+    Ellipsis,
+    Arrow,
+    Dot,
+    UpDown,
+    LeftRight,
+    Marked,
+}
+
+impl Glyph {
+    pub fn text(self, unicode: bool) -> &'static str {
+        let (glyph, ascii) = match self {
+            Glyph::Active => return Mark::Done.glyph(unicode),
+            Glyph::Done => ("◇", "o"),
+            Glyph::Info => return Mark::Info.glyph(unicode),
+            Glyph::Chosen => ("●", "(*)"),
+            Glyph::NotChosen => ("○", "( )"),
+            Glyph::Skipped => ("○", "-"),
+            Glyph::Warn => return Mark::Warning.glyph(unicode),
+            Glyph::Error => return Mark::Error.glyph(unicode),
+            Glyph::Checked => ("◼", "[x]"),
+            Glyph::Unchecked => ("◻", "[ ]"),
+            Glyph::Bar => ("│", "|"),
+            Glyph::Top | Glyph::Bottom | Glyph::Join | Glyph::RightTop | Glyph::RightBottom => {
+                return if unicode {
+                    match self {
+                        Glyph::Top => "┌",
+                        Glyph::Bottom => "└",
+                        Glyph::Join => "├",
+                        Glyph::RightTop => "╮",
+                        _ => "╯",
+                    }
+                } else {
+                    "+"
+                };
+            }
+            Glyph::Rule => ("─", "-"),
+            Glyph::Ellipsis => ("…", "..."),
+            Glyph::Arrow => ("→", "->"),
+            Glyph::Dot => ("·", "|"),
+            Glyph::UpDown => ("↑↓", "up/down"),
+            Glyph::LeftRight => ("←→", "left/right"),
+            Glyph::Marked => ("‹", "<"),
+        };
+        if unicode { glyph } else { ascii }
+    }
+}
+
+pub fn spinner_mark(turn: usize, unicode: bool) -> &'static str {
+    let marks: [&str; 4] = if unicode {
+        ["◒", "◐", "◓", "◑"]
+    } else {
+        ["|", "/", "-", "\\"]
+    };
+    marks[turn % 4]
+}
+
+pub const ESC: u8 = 0x1b;
+pub const LINE_START: &str = "\r";
+pub const ERASE_DOWN: &str = "\x1b[J";
+pub const ERASE_LINE: &str = "\x1b[2K";
+pub const SHOW_CURSOR: &str = "\x1b[?25h";
+pub const HIDE_CURSOR: &str = "\x1b[?25l";
+pub const WRAP_OFF: &str = "\x1b[?7l";
+pub const WRAP_ON: &str = "\x1b[?7h";
+
+pub fn up(rows: usize) -> String {
+    if rows == 0 {
+        String::new()
+    } else {
+        format!("\x1b[{rows}A")
     }
 }
 
@@ -81,7 +177,10 @@ pub fn paint(view: &View, style: Style, text: &str) -> String {
 mod tests {
     use crate::console::view::View;
 
-    use super::{Mark, Style, Tone, paint};
+    use super::{
+        ERASE_DOWN, ERASE_LINE, ESC, Glyph, HIDE_CURSOR, LINE_START, Mark, SHOW_CURSOR, Style,
+        Tone, WRAP_OFF, WRAP_ON, paint, spinner_mark, up,
+    };
 
     #[test]
     fn a_style_paints_only_when_the_view_paints() {
@@ -124,6 +223,27 @@ mod tests {
     }
 
     #[test]
+    fn each_move_is_the_bytes_a_terminal_takes() {
+        assert_eq!(up(3), "\x1b[3A");
+        assert_eq!(up(0), "");
+        assert_eq!(LINE_START, "\r");
+        assert_eq!(ERASE_DOWN, "\x1b[J");
+        assert_eq!(ERASE_LINE, "\x1b[2K");
+        assert_eq!(SHOW_CURSOR, "\x1b[?25h");
+        assert_eq!(HIDE_CURSOR, "\x1b[?25l");
+        assert_eq!(WRAP_OFF, "\x1b[?7l");
+        assert_eq!(WRAP_ON, "\x1b[?7h");
+        assert_eq!(ESC, 0x1b);
+        assert_eq!(spinner_mark(5, true), "◐");
+        assert_eq!(spinner_mark(7, false), "\\");
+        assert_eq!(Glyph::UpDown.text(false), "up/down");
+        assert_eq!(
+            paint(&View::HUMAN, Style::Spinner, "◒"),
+            "\x1b[35m◒\x1b[39m"
+        );
+    }
+
+    #[test]
     fn every_tone_is_bold_dim_or_a_basic_colour() {
         for tone in [
             Tone::Bold,
@@ -133,6 +253,7 @@ mod tests {
             Tone::Yellow,
             Tone::Blue,
             Tone::Cyan,
+            Tone::Magenta,
         ] {
             let (open, close) = tone.codes();
             for code in [open, close] {

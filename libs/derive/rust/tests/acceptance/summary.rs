@@ -2202,3 +2202,22 @@ fn a_cut_that_waits_is_charged_only_when_the_run_ends_done_or_spent() {
         (Ended::Failures(Which::Writer), vec![0, 0, 0])
     );
 }
+
+#[test]
+fn a_summary_passes_the_same_gate() {
+    let mut world = summarising();
+    let text = file(&mut world, &[&body(199), &body(199)]);
+    let other = world.entry("plain", &["c"]);
+    for entry in [text, other] {
+        world.table.names[0].1.retain(|held| *held != entry);
+    }
+    world.section.all.value = vec!["rewrite".to_owned()];
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, text), SummaryState::Due);
+    assert_eq!(state_of(&plan, other), SummaryState::Out(State::NotNamed));
+    assert_eq!((plan.counted.named, plan.counted.left_out), (1, 0));
+    world.name("out", &[text]);
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, text), SummaryState::Out(State::LeftOut));
+    assert_eq!((plan.counted.named, plan.counted.left_out), (1, 1));
+}

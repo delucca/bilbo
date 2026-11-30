@@ -29,7 +29,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
 
    It prints the follows as one line of TOML, for example `[{ path = "/home/me/.claude/projects", kind = "session" }, { path = "/home/me/notes", kind = "markdown" }]`. Resolve the first command's path, and each `path` whose `kind` is `markdown`, with `realpath '<a path>'`; a path that does not resolve, or that is a file, matches nothing and still counts as followed. Go by the first of these that holds:
 
-   - The first command printed an empty line: there is no notes folder. Stop, and say that `bilbo setup --ask`, or `bilbo config set setup.notes '<folder>'`, names one.
+   - The first command printed an empty line: there is no notes folder. Stop, and say that `bilbo config set setup.notes '<folder>'` names one.
    - A followed Markdown folder resolves to the path the first command's path resolves to: that folder is the notes folder, however many Markdown folders are followed.
    - No followed Markdown folder does, and the follows hold exactly one `path` whose `kind` is `markdown`, counted also when it does not resolve: that folder is the notes folder. When it does not resolve, or is a file, stop and say that the notes folder `<its path>` is not there.
    - No Markdown folder is followed: the machine was not set up. `bilbo setup` makes a notes folder and follows it. Without it, set one up with the user's folder:
@@ -40,7 +40,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
 
    On an empty folder this exits 1 with `nothing to keep: markdown claims no file under <folder>` and still saves the follow. Whatever it printed, run `bilbo config follow` again and go on only when it lists that folder with `kind = "markdown"`. A folder followed as another kind, or a config bilbo could not write, fails here: report what both commands printed, and stop.
 
-   - Anything else: stop, and say that you cannot tell where notes go and that `bilbo setup --ask`, or `bilbo config set setup.notes '<folder>'`, names the folder. Never pick one.
+   - Anything else: stop, and say that you cannot tell where notes go and that the effective `setup.notes` must name one of the followed Markdown folders: `bilbo config set setup.notes '<folder>'` sets it, unless `BILBO_SETUP_NOTES` overrides the file. Never pick one.
 
    Every other followed Markdown folder is the person's own: this skill writes, updates, renames and deletes no file of one, and moves none into it. One that lies inside the notes folder is the person's own whole: keep the resolved path of each such folder. One that holds the notes folder is the person's own only outside the notes folder, and one that stands apart is outside it altogether: keep no path for either. Outside the notes folder no file is a note of this folder, and a followed folder around the notes folder changes nothing inside it. Asked to change a file under a path you kept, say that the file is in a folder of the person's own, which this skill only reads, and stop.
 

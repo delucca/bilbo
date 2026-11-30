@@ -78,6 +78,7 @@ dependencies = [
  "bilbo-llm",
  "bilbo-programs",
  "bilbo-provider",
+ "bilbo-screen",
  "bilbo-search",
  "bilbo-settings",
  "bilbo-setup",
@@ -152,6 +153,10 @@ version = "0.0.0"
 
 [[package]]
 name = "bilbo-provider"
+version = "0.0.0"
+
+[[package]]
+name = "bilbo-screen"
 version = "0.0.0"
 
 [[package]]

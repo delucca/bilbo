@@ -388,6 +388,7 @@ fn a_removals_rows_as_setup_prints_them() {
         ("agy", "bilbo"),
         ("refresh-timer", "bilbo-refresh.timer"),
         ("derive-timer", "bilbo-derive.timer"),
+        ("api-key", "anthropic, openai"),
     ] {
         report.push(step, Status::Removed, detail.to_owned());
     }
@@ -1244,6 +1245,7 @@ fn the_dry_run_in_the_plain_view() {
     use bilbo_cli::derive::view::{Dry, KindRow, NotDue, lines};
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
+        by_scope: false,
         tags: None,
         summaries: None,
         off: vec!["derive.enabled is false".to_owned()],
@@ -1294,6 +1296,7 @@ fn the_dry_run_with_the_tags_on_in_the_plain_view() {
     use bilbo_cli::derive::view::{Dry, KindRow, NotDue, TagsDry, lines};
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
+        by_scope: false,
         summaries: None,
         tags: Some(TagsDry {
             due: 37,
@@ -1349,6 +1352,7 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
     use bilbo_cli::derive::view::{Dry, KindRow, NotDue, SummariesDry, TagsDry, lines};
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
+        by_scope: false,
         off: Vec::new(),
         kinds: vec![KindRow {
             kind: "session".to_owned(),
@@ -1606,218 +1610,273 @@ fn the_digest_rows_with_summaries_in_both_views() {
     );
 }
 
-fn rendered(messages: &[bilbo_cli::console::message::Message], view: &View) -> String {
-    messages
+const HOME: &str = "/Users/you";
+const DIRS: [&str; 19] = [
+    "Desktop",
+    "Developer",
+    "Developer/garden",
+    "Developer/shed",
+    "Developer/website",
+    "Documents",
+    "Documents/vault",
+    "Downloads",
+    "Field Notes",
+    "Field Trips",
+    "Library",
+    "Library/Mobile Documents",
+    "Music",
+    "Notes",
+    "Pictures",
+    "vault",
+    "work",
+    "work/notes",
+    "work/site",
+];
+
+struct Disk;
+
+impl bilbo_cli::setup::screen::Looks for Disk {
+    fn kept_out(&self, path: &std::path::Path) -> Option<String> {
+        let path = path.to_string_lossy().to_lowercase();
+        [
+            ("/users/you/documents", "~/Documents"),
+            ("/users/you/desktop", "~/Desktop"),
+            ("/users/you/downloads", "~/Downloads"),
+            ("/users/you/library/mobile documents", "iCloud Drive"),
+            ("/volumes", "/Volumes"),
+        ]
         .iter()
-        .map(|message| format!("{}\n", message.lines(view).join("\n")))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .find_map(|(place, name)| {
+            (path == *place || path.starts_with(&format!("{place}/"))).then(|| (*name).to_owned())
+        })
+    }
+
+    fn link(&self, _: &std::path::Path) -> bilbo_cli::setup::screen::Linked {
+        bilbo_cli::setup::screen::Linked::No
+    }
+
+    fn canonical(&self, path: &std::path::Path) -> std::path::PathBuf {
+        path.to_path_buf()
+    }
+
+    fn probe(&self, path: &std::path::Path) -> bilbo_cli::setup::screen::Probed {
+        if DIRS
+            .iter()
+            .any(|dir| path == std::path::Path::new(&format!("{HOME}/{dir}")))
+        {
+            bilbo_cli::setup::screen::Probed::Folder(path.to_path_buf())
+        } else {
+            bilbo_cli::setup::screen::Probed::Nothing
+        }
+    }
+
+    fn found(&self) -> Vec<bilbo_cli::setup::screen::Suggested> {
+        [
+            ("Documents/vault", Some("Obsidian vault")),
+            ("vault", Some("Obsidian vault")),
+            ("Notes", None),
+        ]
+        .iter()
+        .map(|(name, hint)| bilbo_cli::setup::screen::Suggested {
+            path: std::path::PathBuf::from(format!("{HOME}/{name}")),
+            hint: hint.map(str::to_owned),
+        })
+        .collect()
+    }
 }
 
-fn setup_questions() -> Vec<bilbo_cli::console::message::Message> {
-    use bilbo_cli::setup::question::{self as q, Count};
-    use std::path::Path;
-    let files = |files, unread| Count::Files { files, unread };
-    let sessions = [
-        (
-            "claude",
-            Path::new("/home/me/.claude/projects"),
-            files(212, 0),
-        ),
-        ("codex", Path::new("/home/me/.codex/sessions"), files(0, 0)),
-    ];
-    let counted = [
-        (
-            "claude",
-            Path::new("/home/me/.claude/projects"),
-            files(1, 0),
-        ),
-        ("codex", Path::new("/home/me/.codex/sessions"), files(38, 3)),
-    ];
-    let unreadable = [
-        (
-            "claude",
-            Path::new("/home/me/.claude/projects"),
-            Count::Unreadable,
-        ),
-        ("codex", Path::new("/home/me/.codex/sessions"), files(0, 2)),
-    ];
-    let vault = Path::new("/home/me/vault");
-    let notes = Path::new("/home/me/notes");
-    let own = Path::new("/home/me/.local/share/bilbo/notes");
-    let offers = [
-        "through Claude Code and its own login",
-        "through Anthropic's API, with a key",
-        "through OpenAI's API, with a key",
-    ];
-    vec![
-        q::tools(&["claude", "codex", "agy"], None),
-        q::tools(&["codex", "agy"], None),
-        q::tools(&["claude", "codex", "agy"], Some("1, 2 and 3")),
-        q::sessions(&sessions, None),
-        q::sessions(&counted, None),
-        q::sessions(&unreadable, None),
-        q::sessions(&sessions, Some("1 and 2")),
-        q::notes(&[(vault, Some("an Obsidian vault")), (notes, None)]),
-        q::notes(&[]),
-        q::another_folder(true),
-        q::another_folder(false),
-        q::destination(&[(own, true), (vault, false), (notes, false)], None),
-        q::destination(&[(own, true), (vault, false)], Some("1")),
-        q::destination(&[(own, true)], Some("none")),
-        q::model_writes(&offers, None),
-        q::model_writes(&offers[1..], Some("3")),
-        q::model_writes(&offers, Some("anthropic by api")),
-        q::names(None),
-        q::names(Some("garden, shed")),
-        q::names(Some("none")),
-        q::another_name(),
-        q::command(None),
-        q::command(Some("/opt/keys/print 'anthropic key'")),
-        q::command(Some("print 'two words'")),
-        q::command(Some("none")),
-    ]
+const WALK: [&str; 14] = [
+    "down", " ", "enter", "y", "down", " ", "down", "~/Fi", "tab", "enter", "enter", "y", "enter",
+    "enter",
+];
+
+fn walked() -> bilbo_cli::setup::screen::State {
+    use bilbo_cli::console::keys::Key;
+    use bilbo_cli::setup::folders::Listing;
+    use bilbo_cli::setup::screen::{
+        Command, Decided, InForce, Input, ModelNow, Now, Place, Provider, Scheduler, ToolNow,
+        start, step,
+    };
+    let home = std::path::PathBuf::from(HOME);
+    let tool = |word: &'static str, sessions: Option<&str>| ToolNow {
+        word,
+        found: true,
+        enabled: true,
+        switch: Decided::Undecided,
+        sessions: sessions.map(std::path::PathBuf::from),
+    };
+    let provider = |word: &'static str, model: &str| Provider {
+        word,
+        model: model.to_owned(),
+        command: Command::Empty,
+        place: Place::Keychain,
+    };
+    let now = Now {
+        ask: false,
+        home: home.clone(),
+        config: home.join(".config/bilbo/config.toml"),
+        root: home.join(".local/share/bilbo"),
+        root_id: home.join(".local/share/bilbo"),
+        default_notes: home.join(".local/share/bilbo/notes"),
+        notes: Some(home.join(".local/share/bilbo/notes")),
+        session: "session".to_owned(),
+        markdown: "markdown".to_owned(),
+        tools: vec![
+            tool("claude", Some("/Users/you/.claude/projects")),
+            tool("codex", Some("/Users/you/.codex/sessions")),
+            tool("agy", None),
+        ],
+        declares: false,
+        tables: Vec::new(),
+        model: ModelNow {
+            undecided: true,
+            variable: None,
+            enabled: false,
+            provider: None,
+            all: Vec::new(),
+            names: Vec::new(),
+            not_in: Vec::new(),
+            login_found: true,
+            in_force: InForce::Nothing,
+            providers: vec![
+                provider("anthropic", "claude-sonnet-5-5"),
+                provider("openai", "gpt-6.1-sol"),
+            ],
+        },
+        refresh: 10,
+        derive: 30,
+        scheduler: Scheduler::Found,
+        most: 5,
+        names: 2000,
+        suggested: true,
+    };
+    let mut state = start(std::sync::Arc::new(now), &Disk);
+    for part in WALK {
+        let keys: Vec<Key> = match part {
+            "down" => vec![Key::Down],
+            "enter" => vec![Key::Enter],
+            "tab" => vec![Key::Tab],
+            text => text.chars().map(Key::Char).collect(),
+        };
+        for key in keys {
+            let (next, request) = step(state, &Disk, Input::Key(key));
+            state = next;
+            if let Some(folder) = request {
+                let mut names: Vec<String> = DIRS
+                    .iter()
+                    .map(|dir| std::path::PathBuf::from(format!("{HOME}/{dir}")))
+                    .filter(|dir| dir.parent() == Some(folder.as_path()))
+                    .filter(|dir| bilbo_cli::setup::screen::Looks::kept_out(&Disk, dir).is_none())
+                    .filter_map(|dir| dir.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .collect();
+                names.sort();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                state = step(
+                    state,
+                    &Disk,
+                    Input::Listing(folder.clone(), Listing::under(&folder, &names, false)),
+                )
+                .0;
+            }
+            if let Some(bilbo_cli::setup::screen::Job::Probe(id, path)) = state.job.take() {
+                let answer = bilbo_cli::setup::screen::Looks::probe(&Disk, &path);
+                state = step(state, &Disk, Input::Probed(id, path, answer)).0;
+            }
+        }
+    }
+    let landed = bilbo_cli::setup::landing::Landing::Written {
+        made: bilbo_cli::setup::landing::Made::Untyped,
+        saved: bilbo_cli::setup::landing::Saved::Written {
+            config: state.now.config.clone(),
+            bytes: Vec::new(),
+            unsynced: None,
+            followed: None,
+        },
+    };
+    let said = bilbo_cli::setup::plan::after_yes(&state, &landed);
+    state.hist.extend(said.blocks);
+    state.hist.push(bilbo_cli::setup::plan::finish(
+        false,
+        &["Claude Code".to_owned(), "Antigravity".to_owned()],
+    ));
+    state
 }
 
-fn setup_lines() -> Vec<bilbo_cli::console::message::Message> {
-    use bilbo_cli::setup::question as q;
-    use std::path::Path;
-    let vault = Path::new("/home/me/vault");
-    let config = Path::new("/home/me/.config/bilbo/config.toml");
-    vec![
-        q::not_a_number("5", &[1, 2, 3]),
-        q::not_text(),
-        bilbo_cli::console::message::Message::warning("'~/notes' needs HOME, which is not set"),
-        q::not_absolute("notes"),
-        q::dotted("/home/me/../x"),
-        q::control(Path::new("/home/me/a\nb"), '\n'),
-        q::not_a_folder(Path::new("/home/me/nots")),
-        q::unreadable(Path::new("/home/me/locked"), "Permission denied"),
-        bilbo_cli::console::message::Message::warning(
-            "/home/me/.local/share/bilbo/notes is not a folder",
-        ),
-        q::in_root(
-            Path::new("/home/me/.local/share/bilbo/store/x"),
-            Path::new("/home/me/.local/share/bilbo/store"),
-        ),
-        q::followed(
-            Path::new("/home/me/.codex/sessions"),
-            Some("markdown"),
-            "a folder of sessions",
-            "session",
-        ),
-        q::followed(
-            Path::new("/home/me/.codex/sessions"),
-            None,
-            "a folder of sessions",
-            "session",
-        ),
-        q::followed(
-            Path::new("/home/me/x"),
-            Some("session"),
-            "a folder of notes",
-            "markdown",
-        ),
-        q::followed(
-            Path::new("/home/me/x"),
-            None,
-            "a folder of notes",
-            "markdown",
-        ),
-        q::inside_destination(Path::new("/home/me/notes/x"), Path::new("/home/me/notes")),
-        q::holds_destination(Path::new("/home/me"), Path::new("/home/me/notes")),
-        q::holds_read_only(vault, Path::new("/home/me/vault/daily")),
-        q::inside_read_only(Path::new("/home/me/vault/daily"), vault),
-        q::no_letter("."),
-        q::not_tag("tag:Bad Name"),
-        q::agy_not_kept(),
-        q::kept_out(
-            Path::new("/home/me/Documents/vault"),
-            Path::new("/home/me/Documents"),
-        ),
-        q::notes_there(Path::new("/home/me/.local/share/bilbo/notes"), 40),
-        q::notes_there(Path::new("/home/me/.local/share/bilbo/notes"), 1),
-        q::model("llm.anthropic.model", "claude-sonnet-5-5"),
-        q::model("llm.anthropic.model", ""),
-        q::nothing_named("derive.in"),
-        q::no_command("llm.anthropic.api.key_command", "/bin/sh"),
-        q::variable_wins("BILBO_DERIVE_ENABLED", "derive.enabled"),
-        q::saved(config),
-        q::saved_unsynced(config, "Input/output error"),
-        q::no_change(),
-        q::ended(),
-        q::changed(),
-        q::refused(
-            config,
-            "it is read-only",
-            &[
-                "derive.enabled = true".to_owned(),
-                "take out the [[follow]] table of /home/me/.codex/sessions, kind session"
-                    .to_owned(),
-                "add these lines to it:".to_owned(),
-                "[[follow]]\npath = \"/home/me/vault\"\nkind = \"markdown\"".to_owned(),
-            ],
-        ),
-        q::refused(config, "it is read-only", &["follow = []".to_owned()]),
-        q::refused(
-            config,
-            "it declares follow as an inline array",
-            &[
-                "take out of the follow array the item of /home/me/.codex/sessions, kind session"
-                    .to_owned(),
-                "add this table to its follow array:".to_owned(),
-                "{ path = \"/home/me/vault\", kind = \"markdown\" }".to_owned(),
-            ],
-        ),
-        q::refused(
-            config,
-            "derive.enabled: line 1 sets it with a dotted key",
-            &["derive.enabled = true".to_owned()],
-        ),
-    ]
+fn screen_of(view: &View) -> String {
+    let frame = bilbo_cli::setup::draw::render(&walked(), view);
+    let mut lines: Vec<String> = frame.history.into_iter().flatten().collect();
+    lines.extend(frame.open);
+    format!("{}\n", lines.join("\n"))
 }
 
 #[test]
-fn the_setup_questions_in_three_views() {
-    let messages = setup_questions();
-    let plain = View::PLAIN;
+fn the_setup_walk_in_three_views() {
+    let painted = View {
+        columns: 80,
+        ..View::HUMAN
+    };
+    let unpainted = View {
+        paint: false,
+        ..painted
+    };
     let ascii = View {
         paint: false,
         unicode: false,
-        ..View::HUMAN
+        ..painted
     };
     assert_eq!(
-        rendered(&messages, &View::HUMAN),
-        include_str!("snapshots/setup-questions.human.ansi")
+        screen_of(&painted),
+        include_str!("snapshots/setup-walk.human.ansi")
     );
     assert_eq!(
-        rendered(&messages, &ascii),
-        include_str!("snapshots/setup-questions.txt")
+        screen_of(&unpainted),
+        include_str!("snapshots/setup-walk.plain.txt")
     );
-    assert_eq!(
-        rendered(&messages, &plain),
-        include_str!("snapshots/setup-questions.plain.txt")
-    );
+    assert_eq!(screen_of(&ascii), include_str!("snapshots/setup-walk.txt"));
 }
 
 #[test]
-fn the_setup_lines_in_three_views() {
-    let messages = setup_lines();
-    let ascii = View {
-        paint: false,
-        unicode: false,
+fn the_setup_report_in_two_views() {
+    use bilbo_cli::setup::plan::Case;
+    use bilbo_cli::setup::screen::{Place, Scheduler};
+    use bilbo_cli::setup::view::{KeyLine, Person, sentences};
+    use bilbo_setup::report::{Report, Status};
+    let mut report = Report::default();
+    for (step, status, detail) in [
+        ("notes", Status::Installed, "made /home/me/notes"),
+        ("claude", Status::Installed, "bilbo@bilbo"),
+        ("codex", Status::Skipped, "setup.codex.enabled is false"),
+        ("codex-hooks", Status::Skipped, "the codex step was skipped"),
+        ("agy", Status::Skipped, "agy is not on PATH"),
+        ("refresh-timer", Status::Installed, "every 10m"),
+        ("derive-timer", Status::Installed, "every 30m"),
+    ] {
+        report.push(step, status, detail.to_owned());
+    }
+    let person = Person {
+        notes: "~/notes".to_owned(),
+        notes_made: true,
+        notes_followed: false,
+        refresh: 10,
+        derive: 30,
+        scheduler: Scheduler::Found,
+        home: std::path::PathBuf::from("/home/me"),
+        model: Case::Sends,
+        key: Some(KeyLine::Saved(Place::Keychain)),
+        found: vec!["claude"],
+    };
+    let painted = View {
+        columns: 80,
         ..View::HUMAN
     };
+    let plain = View {
+        paint: false,
+        ..painted
+    };
+    let text = |view: &View| format!("{}\n", sentences(&report, &person, view).join("\n"));
     assert_eq!(
-        rendered(&messages, &View::HUMAN),
-        include_str!("snapshots/setup-lines.human.ansi")
+        text(&painted),
+        include_str!("snapshots/setup-report.human.ansi")
     );
-    assert_eq!(
-        rendered(&messages, &ascii),
-        include_str!("snapshots/setup-lines.txt")
-    );
-    assert_eq!(
-        rendered(&messages, &View::PLAIN),
-        include_str!("snapshots/setup-lines.plain.txt")
-    );
+    assert_eq!(text(&plain), include_str!("snapshots/setup-report.txt"));
 }

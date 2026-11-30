@@ -17,16 +17,24 @@ impl Drop for Probe {
     }
 }
 
-pub(crate) fn closed(text: &str) -> String {
-    let dir = base()
-        .canonicalize()
-        .expect("canonical scratch base")
-        .join(format!(
-            "closed-{}-{}",
+fn claim(prefix: &str) -> PathBuf {
+    let base = base().canonicalize().expect("canonical scratch base");
+    loop {
+        let dir = base.join(format!(
+            "{prefix}-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-    let probe = Probe(dir);
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("a scratch folder: {error}"),
+        }
+    }
+}
+
+pub(crate) fn closed(text: &str) -> String {
+    let probe = Probe(claim("closed"));
     let dir = &probe.0;
     fs::create_dir_all(dir.join("home")).expect("home");
     fs::write(dir.join("config.toml"), text).expect("a config file");
@@ -74,14 +82,7 @@ pub(crate) struct Scratch {
 
 impl Scratch {
     pub(crate) fn new(test: &str) -> Scratch {
-        let dir = base()
-            .canonicalize()
-            .expect("canonical scratch base")
-            .join(format!(
-                "{test}-{}-{}",
-                std::process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
+        let dir = claim(test);
         fs::create_dir_all(dir.join("home")).expect("home");
         fs::create_dir_all(dir.join("notes")).expect("notes");
         fs::create_dir_all(dir.join("config")).expect("config");

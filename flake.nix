@@ -96,11 +96,16 @@
         "BILBO_SETUP_CLAUDE_PROGRAM"
         "BILBO_SETUP_CODEX_ENABLED"
         "BILBO_SETUP_CODEX_PROGRAM"
+        "BILBO_SETUP_COMPLETE_MOST"
+        "BILBO_SETUP_COMPLETE_NAMES"
         "BILBO_SETUP_DERIVE_EVERY"
+        "BILBO_SETUP_ESCAPE"
+        "BILBO_SETUP_KEY_SERVICE"
         "BILBO_SETUP_NOTES"
         "BILBO_SETUP_PLUGIN"
         "BILBO_SETUP_POLL"
         "BILBO_SETUP_REFRESH_EVERY"
+        "BILBO_SETUP_SPIN"
         "BILBO_SETUP_TIMER_LOGS"
         "BILBO_SETUP_TIMER_PATH"
         "BILBO_SETUP_WAIT"
@@ -310,8 +315,8 @@
                 && !(lib.hasInfix "BILBO_SETUP_AGY_ENABLED=" (line named));
             }
             {
-              name = "fourteen BILBO_SETUP_ variables, each unset";
-              ok = lib.length setupVariables == 14 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
+              name = "nineteen BILBO_SETUP_ variables, each unset";
+              ok = lib.length setupVariables == 19 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
             }
             {
               name = "each -u comes before the first assignment of any name";

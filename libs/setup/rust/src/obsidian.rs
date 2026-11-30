@@ -48,7 +48,7 @@ fn vaults(bytes: &[u8]) -> Option<Vec<PathBuf>> {
 
 impl Listed for Obsidian {
     fn phrase(&self) -> &str {
-        "an Obsidian vault"
+        "Obsidian vault"
     }
 
     fn folders(&self) -> Vec<PathBuf> {

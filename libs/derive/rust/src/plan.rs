@@ -173,9 +173,16 @@ pub enum SummaryState {
     Forgotten,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub named: u64,
+    pub left_out: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Plan {
     pub untrusted: Option<Untrusted>,
+    pub counted: Counted,
     pub states: Vec<(Id, State)>,
     pub due: Vec<Due>,
     pub tags: Vec<(Id, TagsState)>,
@@ -352,7 +359,7 @@ pub fn plan(
             },
         };
         let cache = OnceCell::new();
-        match judge(ports, rules, &standings, asked, id)? {
+        match judge(ports, rules, &standings, asked, id, &mut plan.counted)? {
             None => {}
             Some(Judged {
                 found: Found::State(state),
@@ -506,11 +513,19 @@ impl Gate<'_> {
             .then_some(State::LabelsNotCurrent)
     }
 
-    fn rest(&self, belongs: bool) -> Result<Option<State>, Error> {
+    fn rest(&self, belongs: bool, kind: &str) -> Result<Option<State>, Error> {
         let id = self.id;
         Ok(if belongs {
             Some(State::BelongsToAnother)
-        } else if !self.standings.named.contains(&id) {
+        } else if !self.standings.named.contains(&id)
+            && !self
+                .rules
+                .section
+                .all
+                .value
+                .iter()
+                .any(|named| named == kind)
+        {
             Some(State::NotNamed)
         } else if self.standings.left_out.contains(&id) {
             Some(State::LeftOut)
@@ -529,6 +544,7 @@ fn judge(
     standings: &Standings,
     asked: Asked<'_>,
     id: Id,
+    counted: &mut Counted,
 ) -> Result<Option<Judged>, Error> {
     let gate = Gate {
         ports,
@@ -543,6 +559,14 @@ fn judge(
     let Some(parent) = Parent::of(ports.entries, id)? else {
         return Ok(None);
     };
+    if !rules.section.all.value.is_empty()
+        && (standings.named.contains(&id) || rules.section.all.value.contains(&parent.kind))
+    {
+        counted.named += 1;
+        if standings.left_out.contains(&id) {
+            counted.left_out += 1;
+        }
+    }
     let instruction = rules
         .instructions
         .iter()
@@ -554,7 +578,7 @@ fn judge(
     let (Some(instruction), Some(reader)) = (instruction, reader) else {
         return Ok(Some(Judged::plain(Found::State(State::NoInstruction))));
     };
-    if let Some(state) = gate.rest(parent.belongs)? {
+    if let Some(state) = gate.rest(parent.belongs, &parent.kind)? {
         return Ok(Some(Judged::plain(Found::State(state))));
     }
     cover(ports, rules, standings, parent, instruction, *reader).map(Some)
@@ -1032,7 +1056,7 @@ fn summary_pre(
     {
         return Ok(Pre::State(SummaryState::NoReader));
     }
-    if let Some(state) = gate.rest(meta.labels.id.is_some())? {
+    if let Some(state) = gate.rest(meta.labels.id.is_some(), &meta.kind)? {
         return out(state);
     }
     let Some(capture) = meta.labels.capture else {

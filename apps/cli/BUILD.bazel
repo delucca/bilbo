@@ -40,6 +40,7 @@ rust_binary(
     deps = [
         ":bilbo_cli",
         "//libs/settings:rust",
+        "@crates//:rustix",
     ],
 )
 
@@ -134,6 +135,7 @@ bilbo_rust_test(
     name = "setup",
     srcs = [
         "tests/scratch/mod.rs",
+        "tests/scripted/mod.rs",
         "tests/setup.rs",
     ],
     crate_root = "tests/setup.rs",
@@ -142,7 +144,9 @@ bilbo_rust_test(
     deps = [
         ":bilbo_cli",
         "//libs/entries:rust",
+        "//libs/llm:rust",
         "//libs/settings:rust",
+        "//libs/setup:rust",
         "//libs/store:rust",
     ] + all_crate_deps(normal_dev = True),
 )
@@ -170,6 +174,7 @@ bilbo_rust_test(
         "//libs/entries:rust",
         "//libs/llm:rust",
         "//libs/search:rust",
+        "//libs/setup:rust",
         "//libs/store:rust",
         "//tools/rust/provider",
         "@crates//:serde_json",
@@ -379,5 +384,18 @@ bilbo_rust_test(
         ":bilbo_cli",
         "//libs/entries:rust",
         "//libs/store:rust",
+    ],
+)
+
+bilbo_rust_test(
+    name = "terminal",
+    srcs = ["tests/terminal.rs"],
+    crate_root = "tests/terminal.rs",
+    layer = "integration",
+    lint_config = ":lints",
+    deps = [
+        ":bilbo_cli",
+        "//tools/rust/screen",
+        "@crates//:rustix",
     ],
 )

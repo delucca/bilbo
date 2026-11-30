@@ -1,17 +1,30 @@
 pub mod answers;
-pub mod ask;
+pub mod draw;
+pub mod drive;
+pub mod folders;
+pub mod keyfile;
+pub mod landing;
+pub mod lister;
+#[cfg(test)]
+pub mod machine;
 pub mod notes;
-pub mod question;
+pub mod plan;
+pub mod screen;
+#[cfg(test)]
+pub mod scripted;
+pub mod texts;
 pub mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufReader};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
-use bilbo_derive::keys::{ENABLED, IN};
+use bilbo_derive::keys::ENABLED;
 use bilbo_entries::follows::Follow;
 use bilbo_llm::keys::PROVIDER;
 use bilbo_settings::error::Error;
@@ -20,9 +33,10 @@ use bilbo_settings::folder;
 use bilbo_settings::key::{Flag, Key, Origin, Resolved, Source};
 use bilbo_setup::keys::Section;
 use bilbo_setup::plugin::Agent;
-use bilbo_setup::report::Status;
-use bilbo_setup::steps::{self, Ports, Request, Taking, Timing, Tool, Way};
-use bilbo_setup::suggest::{self, Listed, Suggestion};
+use bilbo_setup::report::{Report, Status};
+use bilbo_setup::secret::{self, Held, Holder, Saved as Kept, Slot, Trouble};
+use bilbo_setup::steps::{self, Ports, Request, Taken, Taking, Timing, Tool, Way};
+use bilbo_setup::suggest::{self, Listed};
 use bilbo_setup::timer::Scheduler;
 use bilbo_store::entries::StoreError;
 use bilbo_store::layout::Layout;
@@ -30,11 +44,20 @@ use bilbo_store::segments::Store;
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use self::answers::{Saved, Stopped};
-use self::ask::{AiNow, Asked, Looks, NotesNow, Now, Offered, Probe, SessionNow, ToolNow};
-use self::question::Count;
+use self::answers::{Offer, Offered};
+use self::drive::Reader;
+use self::folders::Guard;
+use self::landing::Made;
+use self::landing::{Landing, Saved, Stopped};
+use self::lister::{KeptOut, Lister};
+use self::screen::{
+    Command as Cmd, Decided, InForce, KeyDone, KeyEnd, Linked, Looks, ModelNow, Now, Place, Probed,
+    Provider, Scheduler as Sched, Suggested, Table, ToolNow,
+};
+use self::texts::name_of;
 use crate::console::args::usage;
-use crate::console::env::{Env, Var, Who};
+use crate::console::env::{Env, Var};
+use crate::console::frame::Block;
 use crate::console::message::{Message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{
@@ -89,20 +112,20 @@ pub struct Args {
         help = "The folder that holds the plugin, over setup.plugin"
     )]
     pub plugin: Option<String>,
-    #[arg(long, help = "Ask every question again, what is set as the default")]
+    #[arg(long, help = "Ask the questions again using your current settings")]
     pub ask: bool,
-    #[arg(long, help = "Take the plugin and the timers out; the notes stay")]
+    #[arg(long, help = "Remove the plugin, timers and any API keys bilbo saved")]
     pub remove: bool,
 }
 
 const PAGE: &str = "\
 Output:
-  <step> <status> <detail>   a line a step, its fields apart by tabs
+  <step> <status> <detail>   plain output and --remove use tab-separated rows
   <status>  installed, updated, kept, removed, absent, skipped or failed
 
 Exit:
   0  no step failed
-  1  a step failed or an answer could not be read; the line says why
+  1  setup was cancelled, a step failed or bilbo couldn't save the API key
   2  usage or config error, or a store root that is bilbo 0.20's
 
 Examples:
@@ -123,15 +146,19 @@ pub type Offers<'a> = dyn Fn(&Settings, &Vars<'_>) -> Result<Offered, Failure> +
 pub type Named = Option<(&'static str, &'static str)>;
 pub type Vias<'a> = dyn Fn(&Settings, &Vars<'_>) -> Result<Named, Failure> + 'a;
 
+pub struct Keeper<'a> {
+    pub program: &'static str,
+    pub hold: &'a dyn Fn(PathBuf, &Section) -> Box<dyn Holder + Send>,
+}
+
 pub struct Hand<'a> {
     pub kind: &'a str,
     pub sessions: &'a str,
     pub shell: &'a str,
     pub save: &'a dyn Fn(&Settings, &Path) -> notes::Answer,
     pub table: &'a dyn Fn(&Follow) -> String,
-    pub count: &'a dyn Fn(&Path, &str) -> Count,
     pub apps: &'a dyn Fn(&Vars<'_>) -> Vec<Box<dyn Listed>>,
-    pub kept_out: &'a dyn Fn(Option<&Path>, &Path) -> Option<PathBuf>,
+    pub kept_out: fn(Option<&Path>, &Path) -> Option<String>,
     pub offers: &'a Offers<'a>,
     pub vias: &'a Vias<'a>,
     pub schedule: Option<Schedule<'a>>,
@@ -142,6 +169,9 @@ pub struct Hand<'a> {
     pub check: &'a dyn Fn(&Layout) -> Result<(), StoreError>,
     pub read: &'a dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
     pub find: &'a dyn Fn(&OsStr, &OsStr) -> Option<PathBuf>,
+    pub keeper: Option<Keeper<'a>>,
+    pub names: &'a [&'static str],
+    pub derive_kinds: &'a dyn Fn(&[String]) -> Result<(), String>,
 }
 
 fn flagged<T>(
@@ -187,7 +217,7 @@ fn clause(settings: &Settings) -> Option<String> {
         format!("{} is false", bilbo_derive::keys::ENABLED.about.name)
     } else if settings.llm.provider.value.is_empty() {
         format!("{} is empty", bilbo_llm::keys::PROVIDER.about.name)
-    } else if settings.derive.named.value.is_empty() {
+    } else if settings.derive.named.value.is_empty() && settings.derive.all.value.is_empty() {
         format!("{} is empty", bilbo_derive::keys::IN.about.name)
     } else {
         return None;
@@ -292,7 +322,39 @@ fn taken_out(
             },
         },
     };
-    let report = steps::remove(&Taking { tools, scheduler });
+    let service = settings.setup.key_service.value.clone();
+    let slots = |names: &[&str]| -> Vec<Slot> {
+        names
+            .iter()
+            .map(|name| Slot {
+                service: service.clone(),
+                account: (*name).to_owned(),
+            })
+            .collect()
+    };
+    let mut keys = Vec::new();
+    if let Some(keeper) = &hand.keeper
+        && let Some(found) = (hand.find)(OsStr::new(keeper.program), path)
+    {
+        keys.push(Taken {
+            holder: (keeper.hold)(found, &settings.setup_timer),
+            slots: slots(hand.names),
+        });
+    }
+    keys.push(Taken {
+        holder: Box::new(keyfile::KeyFile::new(
+            settings.layout(),
+            settings.config.value.clone(),
+            hand.shell,
+        )),
+        slots: slots(hand.names),
+    });
+    let report = steps::remove(&Taking {
+        tools,
+        scheduler,
+        keys,
+        service,
+    });
     let failed = view::failed(&report, true);
     let rows = report.clone();
     let mut outcome = Outcome::new(view::rows(&report, &crate::console::view::View::PLAIN))
@@ -331,7 +393,7 @@ pub fn ask_alone(root: &Command, args: &Args, env: &Env) -> Result<(), Failure> 
     }
     let reason = if args.remove {
         "--ask does not stand with --remove: a removal asks nothing"
-    } else if matches!(env.who, Who::Nobody) {
+    } else if env.terminal.is_none() {
         "--ask needs a person at a terminal; bilbo config set <key> <value> changes an answer anywhere"
     } else {
         return Ok(());
@@ -512,25 +574,31 @@ struct Gone<'a> {
     plugin: &'a Resolved<Option<PathBuf>>,
     checked: Checked,
     found: [Option<PathBuf>; 3],
-    path: &'a OsString,
     unit: Option<Settings>,
+    scheduler: Timing,
 }
 
-fn finish(env: &Env, hand: &Hand<'_>, gone: Gone<'_>) -> Result<Outcome, Failure> {
+fn steps_of(
+    env: &Env,
+    hand: &Hand<'_>,
+    gone: Gone<'_>,
+    starting: &dyn Fn(&'static str),
+    made: Rc<Cell<bool>>,
+) -> Result<Ran, Failure> {
     let Gone {
         settings,
         programs,
         plugin,
         checked,
         found,
-        path,
         unit,
+        scheduler,
     } = gone;
     let Checked {
         decision,
         logs,
-        units,
         codex_home,
+        ..
     } = checked;
     let own = env
         .program
@@ -554,21 +622,6 @@ fn finish(env: &Env, hand: &Hand<'_>, gone: Gone<'_>) -> Result<Outcome, Failure
         codex_home.as_deref(),
         &section,
     );
-
-    let scheduler = match &hand.schedule {
-        None => Timing::Absent,
-        Some(schedule) => match (hand.find)(OsStr::new(schedule.program), path) {
-            Some(found) => Timing::Has((hand.scheduler)(
-                found,
-                units.clone().unwrap_or_default(),
-                &section,
-            )),
-            None => Timing::Missing {
-                program: schedule.program,
-                status: schedule.missing,
-            },
-        },
-    };
 
     let carried = carried_variables(env);
     let unit_var = carrying(&carried);
@@ -594,19 +647,28 @@ fn finish(env: &Env, hand: &Hand<'_>, gone: Gone<'_>) -> Result<Outcome, Failure
         config: settings.config.value.clone(),
         save: &saver,
         said: Rc::clone(&said),
+        made,
     };
     let ports = Ports {
         notes: Box::new(keeper),
         tools,
         scheduler,
+        starting,
     };
     let report = steps::run(&request, &ports);
+    drop(ports);
+    let said = said.borrow().clone();
+    Ok(Ran { report, said })
+}
+
+fn finish(env: &Env, hand: &Hand<'_>, gone: Gone<'_>) -> Result<Outcome, Failure> {
+    let Ran { report, said } = steps_of(env, hand, gone, &|_| {}, Rc::new(Cell::new(false)))?;
     let failed = view::failed(&report, false);
     let rows = report.clone();
     let mut outcome = Outcome::new(view::rows(&report, &crate::console::view::View::PLAIN))
         .with_human(move |view| view::rows(&rows, view))
         .on_every_terminal();
-    let mut diagnostics = said.borrow().clone();
+    let mut diagnostics = said;
     diagnostics.extend(failed.iter().cloned());
     if !diagnostics.is_empty() {
         outcome = outcome.with_diagnostics(diagnostics);
@@ -618,7 +680,6 @@ fn finish(env: &Env, hand: &Hand<'_>, gone: Gone<'_>) -> Result<Outcome, Failure
 }
 
 pub fn run(
-    _root: &Command,
     args: &Args,
     env: &mut Env,
     settings: &Settings,
@@ -637,7 +698,7 @@ pub fn run(
         let found = found_of(&path, programs.each_ref(), hand);
         return Ok(taken_out(settings, &path, hand, programs.each_ref(), found));
     }
-    if matches!(env.who, Who::Person) {
+    if env.terminal.is_some() {
         return asking(args, env, settings, hand, &path);
     }
     let none = File::default();
@@ -648,6 +709,7 @@ pub fn run(
     let (plugin, notes) = extras(args, settings, &source)?;
     let checked = preflight(settings, env, hand, &notes, false)?;
     let found = found_of(&path, programs.each_ref(), hand);
+    let scheduler = timing_of(hand, &path, checked.units.as_deref(), &settings.setup_timer);
     finish(
         env,
         hand,
@@ -657,8 +719,8 @@ pub fn run(
             plugin: &plugin,
             checked,
             found,
-            path: &path,
             unit: None,
+            scheduler,
         },
     )
 }
@@ -669,7 +731,6 @@ struct Loaded {
     programs: [Resolved<PathBuf>; 3],
     plugin: Resolved<Option<PathBuf>>,
     notes: Resolved<Option<PathBuf>>,
-    checked: Checked,
 }
 
 fn loaded(
@@ -695,14 +756,12 @@ fn loaded(
     };
     let programs = programs_of(args, &settings, &source)?;
     let (plugin, notes) = extras(args, &settings, &source)?;
-    let checked = preflight(&settings, env, hand, &notes, false)?;
     Ok(Loaded {
         settings,
         unit,
         programs,
         plugin,
         notes,
-        checked,
     })
 }
 
@@ -737,184 +796,184 @@ fn variable_of(origin: &Origin, key: &'static str) -> Option<(&'static str, &'st
     }
 }
 
-fn gathered(
-    args: &Args,
-    first: &Loaded,
-    hand: &Hand<'_>,
-    env: &Env,
-    found: &[Option<PathBuf>; 3],
-    offered: Offered,
-) -> Result<Now, Failure> {
-    let (settings, unit) = (&first.settings, &first.unit);
+fn decided(notes: &Resolved<Option<PathBuf>>) -> Resolved<Option<PathBuf>> {
+    Resolved {
+        value: notes.value.clone(),
+        origin: Origin::File {
+            path: PathBuf::new(),
+            line: 0,
+        },
+    }
+}
+
+fn control_in(path: &Path) -> Option<char> {
+    String::from_utf8_lossy(path.as_os_str().as_bytes())
+        .chars()
+        .find(|found| found.is_control())
+}
+
+pub fn two_folders(root: &Command, args: &Args, env: &Env) -> Result<(), Failure> {
+    let (Some(text), true) = (&args.notes, env.terminal.is_some()) else {
+        return Ok(());
+    };
+    let set = SETUP_NOTES
+        .about
+        .variable
+        .and_then(|variable| (env.var)(variable))
+        .is_some_and(|value| !value.is_empty());
+    if !set {
+        return Ok(());
+    }
     let none = File::default();
     let source = Source {
         var: &*env.var,
         file: &none,
     };
-    let sessions = FOLLOW
-        .resolve(&source)?
-        .value
-        .into_iter()
-        .filter(|follow| follow.kind.as_deref() == Some(hand.sessions))
-        .zip(FOLLOW_TOOLS)
-        .map(|(follow, word)| SessionNow {
-            word,
-            path: follow.path,
-        })
-        .collect();
-    let apart = |name: &str| {
-        if Some(name) == SETUP_NOTES.about.variable {
-            None
-        } else {
-            (env.var)(name)
+    let flag = Flag::parse(&SETUP_NOTES, &source, "--notes", text).map_err(Failure::from)?;
+    let Ok(named) = SETUP_NOTES.resolve(&source) else {
+        return Ok(());
+    };
+    let Origin::Variable(variable) = &named.origin else {
+        return Ok(());
+    };
+    let flagged = named.clone().with_flag(Some(flag));
+    let (Some(flagged), Some(named_folder)) = (&flagged.value, &named.value) else {
+        return Ok(());
+    };
+    if notes::canonical_of(flagged) == notes::canonical_of(named_folder) {
+        return Ok(());
+    }
+    Err(usage(root, texts::notes_two(variable), Some("setup")))
+}
+
+fn agents_folder(
+    first: &Loaded,
+    hand: &Hand<'_>,
+    config: &Path,
+) -> Result<notes::Decision, Failure> {
+    let settings = &first.settings;
+    let decision = notes::decide(
+        &decided(&first.notes),
+        &settings.follow.value,
+        hand.kind,
+        config,
+    );
+    if let notes::Plan::Failed(sentence) = &decision.plan {
+        return Err(Failure::Refused(sanitize(sentence)));
+    }
+    if decision.plan == notes::Plan::Skip {
+        return Ok(decision);
+    }
+    let canonical = notes::canonical_of(&decision.folder);
+    for path in [&decision.folder, &canonical] {
+        if let Some(found) = control_in(path) {
+            return Err(Failure::Refused(sanitize(&texts::control(path, found))));
         }
-    };
-    let own = SETUP_NOTES
-        .resolve(&Source {
-            var: &apart,
-            file: &none,
-        })?
+    }
+    let spellable = |path: &Path| path.to_str().is_some();
+    if (!spellable(&decision.folder) && !spellable(&canonical))
+        || (decision.plan == notes::Plan::Save && !spellable(&canonical))
+    {
+        return Err(Failure::Refused(texts::unspellable()));
+    }
+    let layout = settings.layout();
+    for path in [&decision.folder, &canonical] {
+        if Store::is_inside_root(&layout, path).map_err(unlooked)? {
+            return Err(Failure::Refused(sanitize(&texts::in_root(
+                &decision.folder,
+                &settings.root.value,
+            ))));
+        }
+    }
+    for other in settings
+        .follow
         .value
-        .unwrap_or_default();
-    let tool = |word: &'static str,
-                switch: &'static Key<bool>,
-                found: &Option<PathBuf>,
-                on: &Resolved<bool>| ToolNow {
-        word,
-        switch,
-        found: found.is_some(),
-        enabled: on.value,
-        origin: on.origin.clone(),
-    };
-    let vias = (hand.vias)(settings, &*env.var)?;
-    let variable = variable_of(&settings.derive.enabled.origin, ENABLED.about.name)
-        .or_else(|| variable_of(&settings.llm.provider.origin, PROVIDER.about.name))
-        .or(vias);
-    let provider = unit.llm.provider.value.clone();
-    let decision = &first.checked.decision;
-    Ok(Now {
-        ask: args.ask,
-        root: settings.root.value.clone(),
-        shell: hand.shell.to_owned(),
-        session: hand.sessions.to_owned(),
-        markdown: hand.kind.to_owned(),
-        tools: [
-            tool(
-                "claude",
-                &SETUP_CLAUDE_ENABLED,
-                &found[0],
-                &settings.setup.claude_enabled,
-            ),
-            tool(
-                "codex",
-                &SETUP_CODEX_ENABLED,
-                &found[1],
-                &settings.setup.codex_enabled,
-            ),
-            tool(
-                "agy",
-                &SETUP_AGY_ENABLED,
-                &found[2],
-                &settings.setup.agy_enabled,
-            ),
-        ],
-        follow: settings.follow.origin.clone(),
-        sessions,
-        list: settings.follow.value.clone(),
-        own,
-        notes: NotesNow {
-            key: SETUP_NOTES.about.name,
-            origin: first.notes.origin.clone(),
-            variable: matches!(settings.setup.notes.origin, Origin::Variable(_)),
-            held: match settings.setup.notes.origin {
-                Origin::File { .. } => settings.setup.notes.value.clone(),
-                _ => None,
-            },
-            destination: (decision.plan != notes::Plan::Skip).then(|| decision.folder.clone()),
-        },
-        ai: AiNow {
-            undecided: matches!(settings.derive.enabled.origin, Origin::Default),
-            variable,
-            enabled_key: ENABLED.about.name,
-            enabled: unit.derive.enabled.value,
-            provider_key: PROVIDER.about.name,
-            provider,
-            names_key: IN.about.name,
-            names: unit.derive.named.value.clone(),
-            names_set: !matches!(unit.derive.named.origin, Origin::Default),
-            offers: offered.offers,
-            way: offered.way,
-        },
-    })
+        .iter()
+        .filter(|follow| follow.kind.as_deref() == Some(hand.kind))
+    {
+        let held = notes::canonical_of(&other.path);
+        if held == canonical {
+            continue;
+        }
+        if held.starts_with(&canonical) {
+            return Err(Failure::Refused(sanitize(&texts::holds_read_only(
+                &decision.folder,
+                &other.path,
+            ))));
+        }
+        if canonical.starts_with(&held) {
+            return Err(Failure::Refused(sanitize(&texts::inside_read_only(
+                &decision.folder,
+                &other.path,
+            ))));
+        }
+    }
+    Ok(decision)
 }
 
 struct Disk<'a> {
     hand: &'a Hand<'a>,
-    settings: &'a Settings,
     var: Var,
-    config: &'a Path,
+    home: Option<PathBuf>,
+    usual: Vec<PathBuf>,
 }
 
 impl Looks for Disk<'_> {
-    fn count(&self, folder: &Path, kind: &str) -> Count {
-        (self.hand.count)(folder, kind)
+    fn kept_out(&self, path: &Path) -> Option<String> {
+        (self.hand.kept_out)(self.home.as_deref(), path)
     }
 
-    fn suggestions(&self, taken: &[PathBuf]) -> Vec<Suggestion> {
-        let apps = (self.hand.apps)(&*self.var);
-        let listed: Vec<&dyn Listed> = apps.iter().map(|app| &**app).collect();
-        let usual: Vec<PathBuf> = self
-            .settings
-            .setup
-            .suggest
-            .value
-            .iter()
-            .filter_map(|text| folder::typed(text, &*self.var).ok())
-            .collect();
-        suggest::folders(&listed, &usual, taken, &|path| match self.probe(path) {
-            Ok(Probe::Folder { canonical }) => Some(canonical),
-            _ => None,
-        })
+    fn link(&self, path: &Path) -> Linked {
+        (lister::real().link)(path)
+    }
+
+    fn probe(&self, path: &Path) -> Probed {
+        lister::probe(path)
     }
 
     fn canonical(&self, path: &Path) -> PathBuf {
         notes::canonical_of(path)
     }
 
-    fn probe(&self, path: &Path) -> Result<Probe, Failure> {
-        Ok(match notes::looked_at(path) {
-            Ok(Some(true)) => match fs::canonicalize(path) {
-                Ok(canonical) => Probe::Folder { canonical },
-                Err(error) => Probe::Unreadable(error.to_string()),
+    fn found(&self) -> Vec<Suggested> {
+        let apps = (self.hand.apps)(&*self.var);
+        let listed: Vec<&dyn Listed> = apps.iter().map(|app| &**app).collect();
+        suggest::folders(
+            &listed,
+            &self.usual,
+            &[],
+            &|path| match folders::guarded_with_link(self, path) {
+                Guard::Place(_) => Some(path.to_path_buf()),
+                Guard::Unknown => None,
+                Guard::Free => match lister::probe(&folders::resolve(path)) {
+                    Probed::Folder(canonical) => Some(canonical),
+                    _ => None,
+                },
             },
-            Ok(_) => Probe::Not,
-            Err(error) => Probe::Unreadable(error.to_string()),
+        )
+        .into_iter()
+        .map(|one| Suggested {
+            path: one.canonical,
+            hint: one.app,
         })
+        .collect()
     }
+}
 
-    fn inside(&self, path: &Path) -> Result<bool, Failure> {
-        Store::is_inside_root(&self.settings.layout(), path).map_err(unlooked)
-    }
-
-    fn kept_out(&self, path: &Path) -> Option<PathBuf> {
-        let home = folder::home(&*self.var)
-            .ok()
-            .and_then(|home| fs::canonicalize(home).ok());
-        (self.hand.kept_out)(home.as_deref(), path)
-    }
-
-    fn refuses(&self, folder: &Path, list: &[Follow]) -> Option<String> {
-        let asked = Resolved {
-            value: Some(folder.to_path_buf()),
-            origin: Origin::File {
-                path: PathBuf::new(),
-                line: 0,
+fn timing_of(hand: &Hand<'_>, path: &OsString, units: Option<&Path>, section: &Section) -> Timing {
+    match &hand.schedule {
+        None => Timing::Absent,
+        Some(schedule) => match (hand.find)(OsStr::new(schedule.program), path) {
+            Some(found) => Timing::Has((hand.scheduler)(
+                found,
+                units.map(Path::to_path_buf).unwrap_or_default(),
+                section,
+            )),
+            None => Timing::Missing {
+                program: schedule.program,
+                status: schedule.missing,
             },
-        };
-        match notes::decide(&asked, list, self.hand.kind, self.config).plan {
-            notes::Plan::Failed(sentence) => Some(sentence),
-            _ => None,
-        }
+        },
     }
 }
 
@@ -924,9 +983,273 @@ fn stopped(message: Message) -> Outcome {
         .with_exit(Exit::Config)
 }
 
+fn terminal_failure(error: &io::Error) -> Failure {
+    Failure::Refused(sanitize(&error.to_string()))
+}
+
+fn spoken(step: &str) -> Option<String> {
+    match step {
+        "notes" => Some(texts::SPIN_NOTES.to_owned()),
+        "claude" | "codex" | "agy" => Some(texts::spin_adding(name_of(step))),
+        "codex-hooks" => Some(texts::SPIN_CODEX.to_owned()),
+        "refresh-timer" => Some(texts::SPIN_TIMERS.to_owned()),
+        _ => None,
+    }
+}
+
+fn account_of<'a>(offered: &'a Offered, provider: &str, api: bool) -> Option<&'a Offer> {
+    offered
+        .offers
+        .iter()
+        .find(|offer| offer.provider == provider && offer.tool.is_none() == api)
+}
+
+struct Facts<'a> {
+    first: &'a Loaded,
+    sessions: Vec<answers::SessionNow>,
+    decision: &'a notes::Decision,
+    offered: &'a Offered,
+    found: &'a [Option<PathBuf>; 3],
+    scheduler: Sched,
+    home: PathBuf,
+    holder: &'a dyn Holder,
+    keyfile: &'a keyfile::KeyFile,
+    keeper: Option<&'static str>,
+    tables: Vec<Table>,
+    via: Named,
+}
+
+fn place_of(facts: &Facts<'_>, hand: &Hand<'_>, provider: &str) -> Place {
+    match facts.keeper {
+        Some("security") => Place::Keychain,
+        Some(_) => Place::Keyring,
+        None => Place::File {
+            path: facts.keyfile.path(provider),
+            lacks: match hand.keeper.as_ref().map(|keeper| keeper.program) {
+                Some("security") => "keychain",
+                _ => "keyring",
+            },
+        },
+    }
+}
+
+fn model_of(facts: &Facts<'_>, hand: &Hand<'_>) -> ModelNow {
+    let first = facts.first;
+    let (settings, unit) = (&first.settings, &first.unit);
+    let service = &settings.setup.key_service.value;
+    let provider = unit.llm.provider.value.clone();
+    let way = facts.offered.way;
+    let in_force = hand.names.iter().find(|name| **name == provider).map_or(
+        InForce::Nothing,
+        |name| match way {
+            Some("tool") => InForce::Login(name),
+            Some(_) => InForce::Api(name),
+            None => InForce::Nothing,
+        },
+    );
+    let login_found = facts
+        .offered
+        .offers
+        .iter()
+        .filter_map(|offer| offer.tool.as_ref())
+        .any(|tool| {
+            tool.found.is_some()
+                && (!tool.program.contains('/') || Path::new(&tool.program).is_absolute())
+        });
+    let providers = hand
+        .names
+        .iter()
+        .filter_map(|name| {
+            let offer = account_of(facts.offered, name, true)?;
+            let slot = Slot {
+                service: service.clone(),
+                account: (*name).to_owned(),
+            };
+            let held = offer
+                .command
+                .as_ref()
+                .map(|way| way.value.clone())
+                .unwrap_or_default();
+            let command = if held.is_empty() {
+                Cmd::Empty
+            } else if facts.holder.command(&slot).as_ref() == Some(&held) {
+                Cmd::Setup
+            } else {
+                Cmd::Own
+            };
+            Some(Provider {
+                word: name,
+                model: offer.model.clone(),
+                command,
+                place: place_of(facts, hand, name),
+            })
+        })
+        .collect();
+    let variable = variable_of(&settings.derive.enabled.origin, ENABLED.about.name)
+        .or_else(|| variable_of(&settings.llm.provider.origin, PROVIDER.about.name))
+        .or(facts.via)
+        .map(|(name, _)| name.to_owned());
+    ModelNow {
+        undecided: !matches!(settings.derive.enabled.origin, Origin::File { .. }),
+        variable,
+        enabled: unit.derive.enabled.value,
+        provider: (!provider.is_empty()).then_some(provider),
+        all: unit.derive.all.value.clone(),
+        names: unit.derive.named.value.clone(),
+        not_in: unit.derive.left_out.value.clone(),
+        login_found,
+        in_force,
+        providers,
+    }
+}
+
+fn tables_of(first: &Loaded, disk: &Disk<'_>) -> Vec<Table> {
+    folders::tables(disk, &first.settings.follow.value)
+}
+
+fn gathered(args: &Args, facts: &Facts<'_>, hand: &Hand<'_>, env: &Env) -> Result<Now, Failure> {
+    let first = facts.first;
+    let settings = &first.settings;
+    let none = File::default();
+    let session_of = |word: &str| {
+        facts
+            .sessions
+            .iter()
+            .find(|session| session.word == word)
+            .map(|session| notes::canonical_of(&session.path))
+    };
+    let apart = |name: &str| {
+        if Some(name) == SETUP_NOTES.about.variable {
+            None
+        } else {
+            (env.var)(name)
+        }
+    };
+    let default_notes = SETUP_NOTES
+        .resolve(&Source {
+            var: &apart,
+            file: &none,
+        })?
+        .value
+        .map(|path| notes::canonical_of(&path))
+        .unwrap_or_default();
+    let decision = facts.decision;
+    let tool = |word: &'static str, on: &Resolved<bool>, at: usize| ToolNow {
+        word,
+        found: facts.found[at].is_some(),
+        enabled: on.value,
+        switch: match &on.origin {
+            Origin::Default => Decided::Undecided,
+            Origin::Variable(name) => Decided::Variable {
+                name: (*name).to_owned(),
+            },
+            _ => Decided::Set,
+        },
+        sessions: session_of(word),
+    };
+    let minutes = |every: std::time::Duration| every.as_secs() / 60;
+    Ok(Now {
+        ask: args.ask,
+        home: facts.home.clone(),
+        config: settings.config.value.clone(),
+        root: settings.root.value.clone(),
+        root_id: notes::canonical_of(&settings.root.value),
+        default_notes,
+        notes: (decision.plan != notes::Plan::Skip).then(|| notes::canonical_of(&decision.folder)),
+        session: hand.sessions.to_owned(),
+        markdown: hand.kind.to_owned(),
+        tools: vec![
+            tool("claude", &settings.setup.claude_enabled, 0),
+            tool("codex", &settings.setup.codex_enabled, 1),
+            tool("agy", &settings.setup.agy_enabled, 2),
+        ],
+        declares: !matches!(settings.follow.origin, Origin::Default),
+        tables: facts.tables.clone(),
+        model: model_of(facts, hand),
+        refresh: minutes(settings.setup_timer.refresh_every.value),
+        derive: minutes(settings.setup_timer.derive_every.value),
+        scheduler: facts.scheduler.clone(),
+        most: settings.setup.complete_most.value,
+        names: settings.setup.complete_names.value,
+        suggested: matches!(settings.setup.suggest.origin, Origin::Default),
+    })
+}
+
+fn sessions_of(env: &Env, hand: &Hand<'_>) -> Result<Vec<answers::SessionNow>, Failure> {
+    let none = File::default();
+    let source = Source {
+        var: &*env.var,
+        file: &none,
+    };
+    Ok(FOLLOW
+        .resolve(&source)?
+        .value
+        .into_iter()
+        .filter(|follow| follow.kind.as_deref() == Some(hand.sessions))
+        .zip(FOLLOW_TOOLS)
+        .map(|(follow, word)| answers::SessionNow {
+            word,
+            path: follow.path,
+        })
+        .collect())
+}
+
+fn notes_written(notes: &Resolved<Option<PathBuf>>, folder: Option<&Path>) -> bool {
+    match (&notes.origin, folder) {
+        (_, None) | (Origin::Variable(_), _) => false,
+        (Origin::File { .. }, Some(folder)) => {
+            notes.value.as_deref().map(notes::canonical_of) != Some(notes::canonical_of(folder))
+        }
+        _ => true,
+    }
+}
+
+fn asked_of(now: &Now, facts: &Facts<'_>) -> answers::Now {
+    let settings = &facts.first.settings;
+    let decision = facts.decision;
+    let folder = (decision.plan != notes::Plan::Skip).then(|| decision.folder.clone());
+    let write = notes_written(&settings.setup.notes, folder.as_deref());
+    let tool = |at: usize, switch: &'static Key<bool>, on: &Resolved<bool>| answers::ToolNow {
+        word: now.tools[at].word,
+        switch,
+        enabled: now.tools[at].enabled,
+        origin: on.origin.clone(),
+    };
+    answers::Now {
+        ask: now.ask,
+        session: now.session.clone(),
+        markdown: now.markdown.clone(),
+        tools: vec![
+            tool(0, &SETUP_CLAUDE_ENABLED, &settings.setup.claude_enabled),
+            tool(1, &SETUP_CODEX_ENABLED, &settings.setup.codex_enabled),
+            tool(2, &SETUP_AGY_ENABLED, &settings.setup.agy_enabled),
+        ],
+        follow: settings.follow.origin.clone(),
+        sessions: facts.sessions.clone(),
+        list: settings.follow.value.clone(),
+        notes: answers::NotesNow {
+            key: SETUP_NOTES.about.name,
+            destination: folder,
+            write,
+        },
+        ai: answers::AiNow {
+            enabled_key: ENABLED.about.name,
+            enabled: now.model.enabled,
+            provider_key: PROVIDER.about.name,
+            provider: now.model.provider.clone().unwrap_or_default(),
+            offers: facts.offered.offers.clone(),
+        },
+    }
+}
+
+struct Ran {
+    report: Report,
+    said: Vec<Message>,
+}
+
 fn asking(
     args: &Args,
-    env: &mut Env,
+    env: &Env,
     settings: &Settings,
     hand: &Hand<'_>,
     path: &OsString,
@@ -936,6 +1259,21 @@ fn asking(
     let carried = carried_variables(env);
     let unit_var = carrying(&carried);
     let first = loaded(args, env, hand, &read.bytes, &config, &unit_var)?;
+    let decision = agents_folder(&first, hand, &config)?;
+    let checked = preflight(&first.settings, env, hand, &decided(&first.notes), false)?;
+    let keyfile = keyfile::KeyFile::new(first.settings.layout(), config.clone(), hand.shell);
+    for name in hand.names {
+        let clash = keyfile
+            .clashes(name)
+            .map_err(|trouble| Failure::Config(sanitize(&trouble.to_string())))?;
+        if clash {
+            return Err(Failure::Config(sanitize(
+                &Trouble::Config(keyfile.path(name)).to_string(),
+            )));
+        }
+    }
+    (hand.derive_kinds)(&first.unit.derive.all.value).map_err(Failure::Config)?;
+
     let found = found_of(path, first.programs.each_ref(), hand);
     let mut offered = (hand.offers)(&first.unit, &unit_var)?;
     for offer in &mut offered.offers {
@@ -944,109 +1282,326 @@ fn asking(
                 .and_then(|found| found.into_os_string().into_string().ok());
         }
     }
-    let now = gathered(args, &first, hand, env, &found, offered)?;
-    let looks = Disk {
+    let timing = timing_of(
         hand,
-        settings: &first.settings,
+        path,
+        checked.units.as_deref(),
+        &first.settings.setup_timer,
+    );
+    let store_program = hand.keeper.as_ref().and_then(|keeper| {
+        (hand.find)(OsStr::new(keeper.program), path).map(|found| (keeper, found))
+    });
+    let make_holder = || -> Box<dyn Holder + Send> {
+        match &store_program {
+            Some((keeper, found)) => (keeper.hold)(found.clone(), &first.settings.setup_timer),
+            None => Box::new(keyfile::KeyFile::new(
+                first.settings.layout(),
+                config.clone(),
+                hand.shell,
+            )),
+        }
+    };
+    let holder = make_holder();
+    let looker = make_holder();
+    let service = first.settings.setup.key_service.value.clone();
+    let home_found = folder::home(&*env.var)
+        .ok()
+        .map(|home| fs::canonicalize(&home).unwrap_or(home));
+    let disk = Disk {
+        hand,
         var: env.var.clone(),
-        config: &config,
+        home: home_found.clone(),
+        usual: first
+            .settings
+            .setup
+            .suggest
+            .value
+            .iter()
+            .filter_map(|text| folder::typed(text, &*env.var).ok())
+            .collect(),
     };
-    let stdin = std::mem::replace(&mut env.stdin, Box::new(io::empty()));
-    let mut input = BufReader::new(stdin);
-    let answered = match ask::ask(env, &mut input, &now, &looks)? {
-        Asked::Ended => {
-            return Ok(Outcome::new(String::new()).with_diagnostics(vec![question::ended()]));
-        }
-        Asked::Done(answered) => *answered,
+    let scheduler = match &timing {
+        Timing::Absent => Sched::NoSystem,
+        Timing::Missing { program, .. } => Sched::NoProgram((*program).to_owned()),
+        Timing::Has(_) | Timing::Refused(_) => Sched::Found,
     };
-    let mut current = first;
-    if answered.asked {
-        let saved = {
-            let shown: &Env = env;
-            let decide = |destination: Option<&Path>, decided: bool, list: &[Follow]| {
-                let resolved = Resolved {
-                    value: destination.map(Path::to_path_buf),
-                    origin: if decided {
-                        Origin::File {
-                            path: PathBuf::new(),
-                            line: 0,
-                        }
-                    } else {
-                        Origin::Default
-                    },
+    let facts = Facts {
+        first: &first,
+        sessions: sessions_of(env, hand)?,
+        decision: &decision,
+        offered: &offered,
+        found: &found,
+        scheduler,
+        home: home_found.clone().unwrap_or_else(|| PathBuf::from("/")),
+        holder: &*holder,
+        keyfile: &keyfile,
+        keeper: store_program.as_ref().map(|(keeper, _)| keeper.program),
+        tables: tables_of(&first, &disk),
+        via: (hand.vias)(&first.settings, &*env.var)?,
+    };
+    let now = gathered(args, &facts, hand, env)?;
+    let asked = asked_of(&now, &facts);
+    let terminal = env
+        .terminal
+        .as_deref()
+        .ok_or_else(|| Failure::Refused("setup needs a terminal".to_owned()))?;
+    let kept_out = hand.kept_out;
+    let kept: KeptOut = Arc::new(move |path| kept_out(home_found.as_deref(), path));
+    let bound = first.settings.setup.complete_names.value;
+    let driven = drive::drive(
+        terminal,
+        &disk,
+        Arc::new(now),
+        first.settings.setup.escape.value,
+        move |waker| {
+            let key: lister::KeyLook = Box::new(move |provider| {
+                let slot = Slot {
+                    service: service.clone(),
+                    account: provider.to_owned(),
                 };
-                let decision = notes::decide(&resolved, list, hand.kind, &config);
-                (decision.plan == notes::Plan::Save).then(|| notes::canonical_of(&decision.folder))
-            };
-            let verify = |seen: &Settings| -> Result<(), Failure> {
-                let none = File::default();
-                let source = Source {
-                    var: &*shown.var,
-                    file: &none,
-                };
-                let (_, notes) = extras(args, seen, &source)?;
-                preflight(seen, shown, hand, &notes, true).map(|_| ())
-            };
-            answers::save(&answers::Request {
-                now: &now,
-                answers: &answered,
-                config: &config,
-                read: &read,
-                table: hand.table,
-                decide: &decide,
-                verify: &verify,
-                run: &*shown.var,
-                unit: &unit_var,
-                kinds: hand.kinds,
-                groups: hand.providers,
-            })
-        };
-        match saved {
-            Ok(Saved::Nothing) => (env.notice)(&question::no_change()),
-            Ok(Saved::Written {
-                config: file,
-                bytes,
-                unsynced,
-                followed,
-            }) => {
-                if let Some(folder) = &followed
-                    && let Count::Files { files, .. } = (hand.count)(folder, hand.kind)
-                    && files > 0
-                {
-                    (env.notice)(&question::notes_there(folder, files));
+                match looker.give_back(&slot) {
+                    Held::Key(_) => KeyEnd::Came,
+                    Held::Nothing => KeyEnd::Nothing,
+                    Held::Unasked(_) => KeyEnd::Unasked,
                 }
-                (env.notice)(&match &unsynced {
-                    None => question::saved(&file),
-                    Some(error) => question::saved_unsynced(&file, error),
-                });
-                current = loaded(args, env, hand, &bytes, &config, &unit_var)?;
-            }
-            Err(Stopped::Changed) => return Ok(stopped(question::changed())),
-            Err(Stopped::Refused(refusal)) => return Ok(stopped(refusal.message())),
-            Err(Stopped::Failed(failure)) => return Err(failure),
-        }
-    }
-    let Loaded {
-        settings,
-        unit,
-        programs,
-        plugin,
-        checked,
-        ..
-    } = current;
-    finish(
-        env,
-        hand,
-        Gone {
-            settings: &settings,
-            programs: programs.each_ref(),
-            plugin: &plugin,
-            checked,
-            found,
-            path,
-            unit: Some(unit),
+            });
+            Ok(
+                Box::new(Lister::start(lister::real(), key, &kept, bound, &waker)?)
+                    as Box<dyn Reader>,
+            )
         },
-    )
+    );
+    let state = match driven {
+        Ok(driven) => driven.state,
+        Err(error) => return Err(terminal_failure(&error)),
+    };
+    if state.ended {
+        return Ok(Outcome::new(String::new()).with_exit(Exit::Refused));
+    }
+
+    let typed = state.key == Some(KeyDone::Entered);
+    let slot = plan::account(&state).map(|account| Slot {
+        service: first.settings.setup.key_service.value.clone(),
+        account: account.word,
+    });
+    let command = slot.as_ref().and_then(|slot| holder.command(slot));
+    let answered = answers::of(&state, &asked, command);
+    let keep = || {
+        slot.as_ref().map_or_else(
+            || Kept::Failed(Trouble::Words("no account was chosen".to_owned())),
+            |slot| secret::save(&*holder, slot, &state.typed),
+        )
+    };
+    let verify = |seen: &Settings| -> Result<(), Failure> {
+        let none = File::default();
+        let source = Source {
+            var: &*env.var,
+            file: &none,
+        };
+        let (_, notes) = extras(args, seen, &source)?;
+        preflight(seen, env, hand, &decided(&notes), true).map(|_| ())
+    };
+    let spin = first.settings.setup.spin.value;
+    let spinner = if typed {
+        let text = texts::spin_key(&plan::place(&state));
+        Some(
+            terminal
+                .spin(spin, &text)
+                .map_err(|e| terminal_failure(&e))?,
+        )
+    } else {
+        None
+    };
+    let place = plan::place_of(&state);
+    let landing = answers::save_with(
+        &answers::Request {
+            keep: typed.then_some(answers::Keeping {
+                keep: &keep,
+                place: &place,
+            }),
+            now: &asked,
+            answers: &answered,
+            config: &config,
+            read: &read,
+            table: hand.table,
+            verify: &verify,
+            replace: &bilbo_settings::edit::replace,
+            reread: &bilbo_settings::edit::read_regular,
+            run: &*env.var,
+            unit: &unit_var,
+            kinds: hand.kinds,
+            groups: hand.providers,
+        },
+        &mut |_| {},
+    );
+    let erased = match spinner {
+        Some(spinner) => spinner.stop(),
+        None => Ok(()),
+    };
+
+    let said = plan::after_yes(&state, &landing);
+    let view = terminal.view();
+    let drawn = |blocks: &[Block]| -> Vec<String> {
+        blocks
+            .iter()
+            .flat_map(|block| draw::safe_block(&view, block).drawn(&view, false))
+            .collect()
+    };
+    let printed = terminal
+        .print(&drawn(&said.blocks))
+        .map_err(|e| terminal_failure(&e));
+    if !said.steps {
+        return match landing {
+            Landing::Stopped {
+                why: Stopped::Changed,
+                ..
+            } => Ok(stopped(texts::changed())),
+            Landing::Stopped {
+                why: Stopped::Refused(mut refusal),
+                key,
+                ..
+            } => {
+                refusal.details = plan::by_hand(&state, &refusal.details, &key);
+                Ok(stopped(refusal.message()))
+            }
+            Landing::Stopped {
+                why: Stopped::Failed(failure),
+                ..
+            } => Err(failure),
+            Landing::Written { .. } => erased
+                .map_err(|e| terminal_failure(&e))
+                .and(printed)
+                .map(|()| Outcome::new(String::new())),
+        };
+    }
+    printed?;
+
+    let (current, checked) = match &landing {
+        Landing::Written {
+            saved: Saved::Written { bytes, .. },
+            ..
+        } => {
+            let current = loaded(args, env, hand, bytes, &config, &unit_var)?;
+            let checked = preflight(
+                &current.settings,
+                env,
+                hand,
+                &decided(&current.notes),
+                false,
+            )?;
+            (current, checked)
+        }
+        _ => (first, checked),
+    };
+    erased.map_err(|e| terminal_failure(&e))?;
+    let spinner = terminal
+        .spin(spin, texts::SPIN_NOTES)
+        .map_err(|e| terminal_failure(&e))?;
+    let made = Rc::new(Cell::new(false));
+    let ran = {
+        let starting = |step: &'static str| {
+            if let Some(text) = spoken(step) {
+                spinner.say(&text);
+            }
+        };
+        let Loaded {
+            settings,
+            unit,
+            programs,
+            plugin,
+            ..
+        } = current;
+        steps_of(
+            env,
+            hand,
+            Gone {
+                settings: &settings,
+                programs: programs.each_ref(),
+                plugin: &plugin,
+                checked,
+                found,
+                unit: Some(unit),
+                scheduler: timing,
+            },
+            &starting,
+            Rc::clone(&made),
+        )
+    };
+    let stopped_spin = spinner.stop();
+    let Ran {
+        report,
+        said: notes_said,
+    } = ran?;
+    stopped_spin.map_err(|e| terminal_failure(&e))?;
+
+    let finished: Vec<String> = report
+        .lines
+        .iter()
+        .filter(|row| {
+            ["claude", "codex", "agy"].contains(&row.step)
+                && matches!(
+                    row.status,
+                    Status::Installed | Status::Updated | Status::Kept
+                )
+        })
+        .map(|row| name_of(row.step).to_owned())
+        .collect();
+    let step_failed = report.failed();
+    let key_lost = said.exit == Some(1);
+    let end = plan::finish(step_failed || key_lost, &finished);
+    let mut closing = drawn(&[end]);
+    closing.push(String::new());
+    terminal.print(&closing).map_err(|e| terminal_failure(&e))?;
+
+    let keep_made = match &landing {
+        Landing::Written {
+            made: Made::Typed(keep),
+            ..
+        } => Some(keep),
+        _ => None,
+    };
+    let person = view::Person {
+        notes: if decision.plan == notes::Plan::Skip {
+            String::new()
+        } else {
+            folders::shown(&state.now.home, &notes::canonical_of(&decision.folder))
+        },
+        notes_made: made.get(),
+        notes_followed: matches!(
+            &landing,
+            Landing::Written {
+                saved: Saved::Written {
+                    followed: Some(_),
+                    ..
+                },
+                ..
+            }
+        ),
+        refresh: state.now.refresh,
+        derive: state.now.derive,
+        scheduler: state.now.scheduler.clone(),
+        home: state.now.home.clone(),
+        model: plan::report_case(&state, keep_made),
+        key: plan::key_line(&state, keep_made),
+        found: state.found().iter().map(|tool| tool.word).collect(),
+    };
+    let rows = report.clone();
+    let mut outcome = Outcome::new(view::rows(&report, &crate::console::view::View::PLAIN))
+        .with_human(move |view| {
+            let mut text = view::sentences(&rows, &person, view).join("\n");
+            text.push('\n');
+            text
+        });
+    if !notes_said.is_empty() {
+        outcome = outcome.with_diagnostics(notes_said);
+    }
+    if let Some(message) = view::failed(&report, false) {
+        outcome = outcome.with_plain_diagnostics(vec![message]);
+    }
+    if step_failed || key_lost {
+        outcome = outcome.with_exit(Exit::Refused);
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -1061,6 +1616,7 @@ mod tests {
 
     use bilbo_setup::keys::Section;
     use bilbo_setup::plugin::Agent;
+    use bilbo_setup::secret::Holder;
     use bilbo_setup::timer::Scheduler;
 
     use bilbo_store::entries::StoreError;
@@ -1069,13 +1625,14 @@ mod tests {
     use bilbo_entries::follows::Follow;
     use bilbo_setup::suggest::Listed;
 
-    use super::ask::{Offer, Offered, ToolWay};
-    use super::question::Count;
-    use super::{Hand, Vars, notes, run};
+    use super::answers::{Offer, Offered, ToolWay};
+    use super::scripted::Scripted;
+    use super::{Hand, Keeper, Schedule, Vars, notes, run};
     use crate::console::args::{Parsed, parse, typed};
     use crate::console::env::{Env, Who};
     use crate::console::outcome::Failure;
     use crate::console::settings::{self, Settings};
+    use crate::console::terminal::Terminal;
     use crate::console::view::View;
     use crate::{Cli, bilbo, kind_keys, provider_keys};
 
@@ -1170,6 +1727,36 @@ mod tests {
         assert!(setup(&["--notes", "x", "--plugin", "y"]).is_ok());
     }
 
+    #[test]
+    fn the_timers_row_reads_both_lists() {
+        let clause_of = |text: &str| {
+            let var: crate::console::env::Var = Rc::new(|name| match name {
+                "HOME" => Some(OsString::from("/home/me")),
+                _ => None,
+            });
+            let simulated = |path: &Path| {
+                if path == Path::new(CONFIG) {
+                    Ok(text.as_bytes().to_vec())
+                } else {
+                    Err(io::Error::from(io::ErrorKind::NotFound))
+                }
+            };
+            let loaded = settings::load(&*var, &simulated, &kind_keys(), &provider_keys())
+                .expect("settings");
+            super::clause(&loaded)
+        };
+        let on = "derive.enabled = true\nllm.provider = \"anthropic\"\n";
+        assert_eq!(
+            clause_of(on).as_deref(),
+            Some("derive.in is empty in the config and the unit")
+        );
+        assert_eq!(
+            clause_of(&format!("{on}derive.all = [\"session\"]\n")),
+            None
+        );
+        assert_eq!(clause_of(&format!("{on}derive.in = [\"garden\"]\n")), None);
+    }
+
     const CONFIG: &str = "/home/me/.config/bilbo/config.toml";
     const CONFIG_TEXT: &str = "setup.notes = \"\"\n";
 
@@ -1178,6 +1765,74 @@ mod tests {
         only: Option<&'static str>,
         extra: Option<(&'static str, &'static str)>,
         said: &'a Rc<RefCell<Vec<String>>>,
+        terminal: Option<&'a Scripted>,
+        ports: bool,
+    }
+
+    struct Unused;
+
+    impl Scheduler for Unused {
+        fn manager(&self) -> bilbo_setup::timer::Manager {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn label(&self, _: &bilbo_setup::timer::Job) -> String {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn files(&self, _: &bilbo_setup::timer::Job) -> Result<bilbo_setup::timer::Files, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn loaded(
+            &self,
+            _: &bilbo_setup::timer::Job,
+        ) -> Result<bilbo_setup::timer::Loaded, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn log_path(
+            &self,
+            _: &bilbo_setup::timer::Job,
+        ) -> Result<bilbo_setup::timer::LogPath, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn log_folder(&self, _: &bilbo_setup::timer::Job) -> Result<bool, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn make_log_folder(&self, _: &bilbo_setup::timer::Job) -> Result<(), String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn unload(
+            &self,
+            _: &bilbo_setup::timer::Job,
+            _: bilbo_setup::timer::Loaded,
+        ) -> Result<(), String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn write(&self, _: &bilbo_setup::timer::Job) -> Result<(), String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn load(&self, _: &bilbo_setup::timer::Job) -> Result<String, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn left(&self, _: &bilbo_setup::timer::Job) -> Result<bilbo_setup::timer::Left, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
+
+        fn take_out(
+            &self,
+            _: &bilbo_setup::timer::Job,
+            _: &bilbo_setup::timer::Left,
+        ) -> Result<Option<String>, String> {
+            unreachable!("a screen asks the scheduler nothing")
+        }
     }
 
     struct Rig {
@@ -1202,23 +1857,15 @@ mod tests {
             words: &[&str],
             agy_off: bool,
         ) -> Result<crate::console::outcome::Outcome, Failure> {
-            self.drive_as(words, agy_off, None)
-        }
-
-        fn drive_as(
-            &self,
-            words: &[&str],
-            agy_off: bool,
-            answers: Option<&str>,
-        ) -> Result<crate::console::outcome::Outcome, Failure> {
             self.drive_found(
                 words,
                 agy_off,
-                answers,
                 Found {
                     only: None,
                     extra: None,
                     said: &Rc::new(RefCell::new(Vec::new())),
+                    terminal: None,
+                    ports: false,
                 },
             )
         }
@@ -1227,7 +1874,6 @@ mod tests {
             &self,
             words: &[&str],
             agy_off: bool,
-            answers: Option<&str>,
             found: Found<'_>,
         ) -> Result<crate::console::outcome::Outcome, Failure> {
             let root = bilbo();
@@ -1264,22 +1910,24 @@ mod tests {
             let loaded = settings::load(&*var, &simulated, &kinds, &providers).expect("settings");
             let mut env = Env {
                 var,
-                who: if answers.is_some() {
-                    Who::Person
-                } else {
-                    Who::Nobody
-                },
-                stdin: Box::new(io::Cursor::new(
-                    answers.unwrap_or_default().as_bytes().to_vec(),
-                )),
+                terminal: found
+                    .terminal
+                    .map(|terminal| Box::new(terminal.clone()) as Box<dyn Terminal>),
                 notice: {
                     let said = Rc::clone(found.said);
                     Box::new(move |message| said.borrow_mut().extend(message.plain_lines()))
                 },
                 ..Env::quiet()
             };
-            let person = answers.is_some();
+            let person = found.terminal.is_some();
             let find = |value: &OsStr, _: &OsStr| {
+                if let Some(terminal) = found.terminal {
+                    assert_eq!(
+                        terminal.opens(),
+                        0,
+                        "a program is looked up after the first screen"
+                    );
+                }
                 let value = value.to_string_lossy().into_owned();
                 let again = self.calls.borrow().contains(&value);
                 self.calls.borrow_mut().push(value.clone());
@@ -1295,24 +1943,22 @@ mod tests {
                     panic!("a tool the first lookup missed was found by a second")
                 };
             let scheduler =
-                |_: PathBuf, _: PathBuf, _: &Section| -> Box<dyn Scheduler> { panic!("no timer") };
+                |_: PathBuf, _: PathBuf, _: &Section| -> Box<dyn Scheduler> { Box::new(Unused) };
             let save = |_: &Settings, _: &Path| notes::Answer::Already;
             let table = |_: &Follow| -> String { panic!("no table is written") };
-            let count = |_: &Path, _: &str| Count::Unreadable;
             let apps = |_: &Vars<'_>| -> Vec<Box<dyn Listed>> { Vec::new() };
-            let kept_out = |_: Option<&Path>, _: &Path| -> Option<PathBuf> { None };
+            let kept_out = |_: Option<&Path>, _: &Path| -> Option<String> { None };
+            let derive_kinds = |_: &[String]| Ok(());
             let offers = |_: &Settings, _: &Vars<'_>| -> Result<Offered, Failure> {
                 assert!(person, "a run with nobody lists no offer");
                 let offers = vec![Offer {
-                    text: "through Claude Code and its own login".to_owned(),
                     provider: "anthropic",
                     way: bilbo_llm::model::Way::Tool,
                     via_key: "llm.anthropic.via",
                     via: "\"tool\"".to_owned(),
                     via_now: false,
-                    model_key: "llm.anthropic.model",
+                    via_set: false,
                     model: "claude-sonnet-5-5".to_owned(),
-                    now: false,
                     command: None,
                     tool: Some(ToolWay {
                         key: "llm.anthropic.tool.program",
@@ -1342,27 +1988,40 @@ mod tests {
                 self.reads.borrow_mut().push(path.to_path_buf());
                 simulated(path)
             };
+            let units = || Ok(PathBuf::from("/home/me/Library/LaunchAgents"));
+            let hold = |_: PathBuf, _: &Section| -> Box<dyn Holder + Send> {
+                panic!("a store that is not found is held")
+            };
             let hand = Hand {
                 kind: "markdown",
                 sessions: "session",
                 shell: "/bin/sh",
                 save: &save,
                 table: &table,
-                count: &count,
                 apps: &apps,
-                kept_out: &kept_out,
+                kept_out,
                 offers: &offers,
                 vias: &vias,
-                schedule: None,
+                schedule: found.ports.then_some(Schedule {
+                    units: &units,
+                    program: "launchctl",
+                    missing: bilbo_setup::report::Status::Skipped,
+                }),
                 kinds: &kinds,
                 providers: &providers,
                 agent: &agent,
                 scheduler: &scheduler,
                 find: &find,
+                keeper: found.ports.then_some(Keeper {
+                    program: "security",
+                    hold: &hold,
+                }),
+                names: &[],
+                derive_kinds: &derive_kinds,
                 check: &check,
                 read: &read,
             };
-            run(&root, &setup, &mut env, &loaded, &hand)
+            run(&setup, &mut env, &loaded, &hand)
         }
     }
 
@@ -1442,6 +2101,8 @@ mod tests {
         };
         let env = |who| Env {
             who,
+            terminal: matches!(who, Who::Person)
+                .then(|| Box::new(Scripted::new(Vec::new())) as Box<dyn Terminal>),
             ..Env::quiet()
         };
         for (words, who, reason) in [
@@ -1481,74 +2142,67 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_that_appears_while_a_person_answers_is_not_installed() {
+    fn each_program_is_looked_up_once_before_the_first_screen() {
+        let keys = |parts: &[char]| {
+            Scripted::new(
+                parts
+                    .iter()
+                    .map(|key| {
+                        super::scripted::Item::Input(crate::console::terminal::Input::Key(
+                            crate::console::keys::Key::Char(*key),
+                        ))
+                    })
+                    .collect(),
+            )
+        };
+        let terminal = keys(&['n', 'n', 'y']);
         let rig = Rig::new(false);
         let done = rig
-            .drive_as(&["setup", "--ask"], true, Some(&"\n".repeat(40)))
+            .drive_found(
+                &["setup", "--ask"],
+                true,
+                Found {
+                    only: None,
+                    extra: None,
+                    said: &Rc::new(RefCell::new(Vec::new())),
+                    terminal: Some(&terminal),
+                    ports: true,
+                },
+            )
             .expect("a run");
-        assert_eq!(*rig.calls.borrow(), ["claude", "codex", "agy", "claude"]);
-        let rows = done.stdout(&View::PLAIN);
-        assert!(rows.contains("codex is not on PATH"), "{rows}");
-        assert!(
-            rows.starts_with("notes\tskipped\tsetup.notes is empty\n"),
-            "{rows}"
+        assert_eq!(
+            *rig.calls.borrow(),
+            ["claude", "codex", "agy", "claude", "launchctl", "security"]
         );
-    }
+        assert_eq!(terminal.opens(), 1);
+        assert_eq!(done.exit_code(), 0);
+        assert!(done.stdout(&View::PLAIN).starts_with("notes\tskipped\t"));
 
-    #[test]
-    fn question_1_is_asked_about_the_tool_the_lookup_found_under_its_own_switch() {
-        for (tool, line, variable) in [
-            ("claude", "1  Claude Code", "BILBO_SETUP_CLAUDE_ENABLED"),
-            (
-                "codex",
-                "1  Codex, where bilbo also trusts the plugin's hooks",
-                "BILBO_SETUP_CODEX_ENABLED",
-            ),
-            ("agy", "1  AGY", "BILBO_SETUP_AGY_ENABLED"),
-        ] {
-            let said = Rc::new(RefCell::new(Vec::new()));
-            let rig = Rig::new(false);
-            let found = Found {
-                only: Some(tool),
-                extra: None,
-                said: &said,
-            };
-            let done = rig
-                .drive_found(&["setup"], false, Some(""), found)
-                .expect("a run");
-            assert_eq!(done.stdout(&View::PLAIN), "", "{tool}");
-            let lines = said.borrow().clone();
-            let at = lines
-                .iter()
-                .position(|found| found == "bilbo: Which tools should get bilbo's plugin?")
-                .unwrap_or_else(|| panic!("{tool}: {lines:?}"));
-            assert_eq!(lines[at + 1], format!("bilbo: {line}"), "{tool}");
-            assert!(
-                !lines[at + 2].starts_with("bilbo: 2  "),
-                "{tool}: {lines:?}"
-            );
-
-            let said = Rc::new(RefCell::new(Vec::new()));
-            let rig = Rig::new(false);
-            let found = Found {
-                only: Some(tool),
-                extra: Some((variable, "false")),
-                said: &said,
-            };
-            rig.drive_found(&["setup", "--ask"], false, Some(""), found)
-                .expect("a run");
-            let lines = said.borrow().clone();
-            let key = format!("setup.{tool}.enabled");
-            assert!(
-                lines.contains(&format!(
-                    "bilbo: {variable} is set and wins over {key}: setup leaves it and does not ask"
-                )),
-                "{tool}: {lines:?}"
-            );
-            assert!(
-                !lines.contains(&"bilbo: Which tools should get bilbo's plugin?".to_owned()),
-                "{tool}: {lines:?}"
-            );
-        }
+        let terminal = Scripted::new(vec![super::scripted::Item::Input(
+            crate::console::terminal::Input::Key(crate::console::keys::Key::Char('n')),
+        )]);
+        let rig = Rig::new(false);
+        rig.drive_found(
+            &["setup"],
+            true,
+            Found {
+                only: Some("launchctl"),
+                extra: Some(("BILBO_SETUP_REFRESH_EVERY", "1m")),
+                said: &Rc::new(RefCell::new(Vec::new())),
+                terminal: Some(&terminal),
+                ports: true,
+            },
+        )
+        .expect("a run");
+        let shown: Vec<String> = terminal
+            .frames()
+            .into_iter()
+            .flat_map(|frame| frame.open)
+            .collect();
+        assert!(
+            shown.iter().any(|line| line.contains("every minute")),
+            "{shown:#?}"
+        );
+        assert!(!shown.iter().any(|line| line.contains("10 minutes")));
     }
 }

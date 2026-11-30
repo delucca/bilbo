@@ -1,3 +1,4 @@
+mod secret;
 mod steps;
 mod suggest;
 mod timers;

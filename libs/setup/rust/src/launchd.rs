@@ -7,19 +7,31 @@ use crate::program::{self, Bounds, End, Ran, first_stderr_line};
 use crate::report::Status;
 use crate::timer::{Files, Job, Left, Loaded, LogPath, Manager, Scheduler};
 
-pub fn kept_out(home: Option<&Path>, path: &Path) -> Option<PathBuf> {
-    home.into_iter()
-        .flat_map(|home| {
-            [
-                "Documents",
-                "Desktop",
-                "Downloads",
-                "Library/Mobile Documents",
-            ]
-            .map(|place| home.join(place))
-        })
-        .chain([PathBuf::from("/Volumes")])
-        .find(|place| path.starts_with(place))
+const PLACES: [(&str, &str); 4] = [
+    ("Documents", "~/Documents"),
+    ("Desktop", "~/Desktop"),
+    ("Downloads", "~/Downloads"),
+    ("Library/Mobile Documents", "iCloud Drive"),
+];
+
+pub fn kept_out(home: Option<&Path>, path: &Path) -> Option<String> {
+    let spelled = path.to_string_lossy().to_lowercase();
+    let low = match spelled.strip_prefix("/system/volumes/data") {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest.to_owned(),
+        _ => spelled,
+    };
+    let inside = |place: &str| {
+        let place = place.to_lowercase();
+        low == place || low.starts_with(&format!("{place}/"))
+    };
+    if let Some(home) = home {
+        for (place, name) in PLACES {
+            if inside(&home.join(place).to_string_lossy()) {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    inside("/Volumes").then(|| "/Volumes".to_owned())
 }
 
 pub fn label(job: &Job) -> String {
@@ -361,18 +373,18 @@ mod tests {
     #[test]
     fn macos_keeps_a_timer_out_of_five_places_and_of_nothing_beside_them() {
         let home = Path::new("/home/me");
-        for place in [
-            "/home/me/Documents",
-            "/home/me/Desktop",
-            "/home/me/Downloads",
-            "/home/me/Library/Mobile Documents",
-            "/Volumes",
+        for (place, name) in [
+            ("/home/me/Documents", "~/Documents"),
+            ("/home/me/Desktop", "~/Desktop"),
+            ("/home/me/Downloads", "~/Downloads"),
+            ("/home/me/Library/Mobile Documents", "iCloud Drive"),
+            ("/Volumes", "/Volumes"),
         ] {
             let place = PathBuf::from(place);
-            assert_eq!(kept_out(Some(home), &place), Some(place.clone()));
+            assert_eq!(kept_out(Some(home), &place).as_deref(), Some(name));
             assert_eq!(
-                kept_out(Some(home), &place.join("vault/inner")),
-                Some(place.clone())
+                kept_out(Some(home), &place.join("vault/inner")).as_deref(),
+                Some(name)
             );
         }
         for apart in [
@@ -384,9 +396,53 @@ mod tests {
             assert_eq!(kept_out(Some(home), Path::new(apart)), None, "{apart}");
         }
         assert_eq!(
-            kept_out(None, Path::new("/Volumes/disk/notes")),
-            Some(PathBuf::from("/Volumes"))
+            kept_out(None, Path::new("/Volumes/disk/notes")).as_deref(),
+            Some("/Volumes")
         );
         assert_eq!(kept_out(None, Path::new("/home/me/Documents/vault")), None);
+    }
+
+    #[test]
+    fn a_guarded_place_is_told_without_regard_to_case() {
+        let home = Path::new("/home/me");
+        for (path, name) in [
+            ("/home/me/documents", "~/Documents"),
+            ("/home/me/DOCUMENTS/x", "~/Documents"),
+            ("/home/me/Documents/vault", "~/Documents"),
+            ("/home/me/desktop/a/b", "~/Desktop"),
+            ("/home/me/DOWNLOADS", "~/Downloads"),
+            ("/home/me/library/mobile documents", "iCloud Drive"),
+            (
+                "/home/me/Library/Mobile Documents/com~apple",
+                "iCloud Drive",
+            ),
+            ("/volumes/disk", "/Volumes"),
+            ("/Volumes", "/Volumes"),
+            ("/System/Volumes/Data/home/me/Documents/x", "~/Documents"),
+            ("/system/volumes/data/home/me/DESKTOP", "~/Desktop"),
+            ("/System/Volumes/Data/Volumes/disk", "/Volumes"),
+        ] {
+            assert_eq!(
+                kept_out(Some(home), Path::new(path)).as_deref(),
+                Some(name),
+                "{path}"
+            );
+        }
+        for apart in [
+            "/home/me/Documents-old",
+            "/home/me/Library/Application Support",
+            "/Volumesx",
+            "/home/me/notes",
+            "/home/other/Documents",
+            "/System/Volumes/Datax/home/me/Documents",
+            "/System/Volumes/Data/home/me/notes",
+        ] {
+            assert_eq!(kept_out(Some(home), Path::new(apart)), None, "{apart}");
+        }
+        assert_eq!(kept_out(None, Path::new("/home/me/Documents")), None);
+        assert_eq!(
+            kept_out(None, Path::new("/VOLUMES/x")).as_deref(),
+            Some("/Volumes")
+        );
     }
 }

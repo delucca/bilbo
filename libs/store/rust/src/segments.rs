@@ -1047,6 +1047,22 @@ impl Store {
         guarded_root(layout).map(|_| ())
     }
 
+    pub fn state_folder(configured: &Layout, make: bool) -> Result<Option<State>, StoreError> {
+        let state = files::resolve(&configured.state)?;
+        files::check_parents(&state)?;
+        if make {
+            files::create_dir(&state)?;
+        }
+        files::check_private_if_present(&state)?;
+        files::check_parents(&state)?;
+        if !state.exists() {
+            return Ok(None);
+        }
+        let path = canonical(&state)?;
+        let folder = files::open_private_dir_checked(&path)?;
+        Ok(Some(State { path, folder }))
+    }
+
     pub fn is_inside_root(configured: &Layout, path: &Path) -> Result<bool, StoreError> {
         let root = files::resolve(&configured.root)?;
         inside(&root_forms(configured, &root)?, path)

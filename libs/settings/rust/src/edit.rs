@@ -106,6 +106,7 @@ pub fn inline(before: &[u8], line: usize) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Declared {
     No,
+    Empty,
     Tables(usize),
     Otherwise,
 }
@@ -120,7 +121,48 @@ pub fn declares(before: &[u8], name: &str) -> Declared {
     }
     match document(before) {
         Some(Held::Table(map)) if !map.contains_key(name) => Declared::No,
+        Some(Held::Table(map))
+            if map.get(name) == Some(&Held::List(Vec::new()))
+                && empty_line(text, &scan(text), name).is_some() =>
+        {
+            Declared::Empty
+        }
         _ => Declared::Otherwise,
+    }
+}
+
+fn empty_line(text: &str, lines: &[Line], name: &str) -> Option<usize> {
+    let first_header = lines
+        .iter()
+        .position(|line| line.header.is_some())
+        .unwrap_or(lines.len());
+    (0..first_header).find(|&index| {
+        let line = &lines[index];
+        let content = text[line.start..line.end].trim_start_matches(BOM).trim();
+        !line.inside
+            && content
+                .strip_prefix(name)
+                .and_then(|rest| rest.trim_start().strip_prefix('='))
+                .is_some_and(|value| value.trim() == "[]")
+    })
+}
+
+pub fn without_empty_list(before: &[u8], name: &str) -> Result<Vec<u8>, Failed> {
+    let text = std::str::from_utf8(before).map_err(|_| Failed::Changed)?;
+    let lines = scan(text);
+    let at = empty_line(text, &lines, name).ok_or(Failed::Changed)?;
+    let start = if at == 0 { bom(text) } else { lines[at].start };
+    let mut after = text.to_owned();
+    after.replace_range(start..lines[at].next, "");
+    let after = after.into_bytes();
+    let Some(Held::Table(mut expected)) = document(before) else {
+        return Err(Failed::Changed);
+    };
+    expected.remove(name);
+    if document(&after).is_some_and(|found| found == Held::Table(expected)) {
+        Ok(after)
+    } else {
+        Err(Failed::Changed)
     }
 }
 
@@ -143,8 +185,22 @@ pub fn removed(before: &[u8], name: &str, tables: &[usize]) -> Result<Vec<u8>, F
             lines[header].start
         };
         let mut stop = section_end(&lines, header);
-        while stop > header + 1 && is_comment(text, &lines[stop - 1]) && stop < lines.len() {
-            stop -= 1;
+        if stop < lines.len() {
+            while stop > header + 1 && is_comment(text, &lines[stop - 1]) {
+                stop -= 1;
+            }
+        } else if let Some(last) = anchor(text, &lines, header, stop) {
+            let mut blank = false;
+            for index in last + 1..stop {
+                if is_comment(text, &lines[index]) {
+                    if blank {
+                        stop = index;
+                        break;
+                    }
+                } else if text[lines[index].start..lines[index].end].trim().is_empty() {
+                    blank = true;
+                }
+            }
         }
         let end = lines.get(stop).map_or(text.len(), |line| line.start);
         spans.push((start, end));
@@ -722,6 +778,7 @@ mod tests {
 
     use super::{
         Declared, Failed, How, Misplaced, Value, appended, declares, finish, inline, removed, set,
+        without_empty_list,
     };
     use crate::file::File;
 
@@ -1272,7 +1329,11 @@ mod tests {
             Declared::Tables(2)
         );
         assert_eq!(says("follow = [{ path = \"a\" }]\n"), Declared::Otherwise);
-        assert_eq!(says("follow = []\n"), Declared::Otherwise);
+        assert_eq!(says("follow = []\n"), Declared::Empty);
+        assert_eq!(says("follow = [] # none\n"), Declared::Otherwise);
+        assert_eq!(says("x = 1\nfollow   =   []\n# note\n"), Declared::Empty);
+        assert_eq!(says("follow = [ ]\n"), Declared::Otherwise);
+        assert_eq!(says("[a]\nfollow = []\n"), Declared::No);
         assert_eq!(says("[follow]\npath = \"a\"\n"), Declared::Otherwise);
         assert_eq!(
             says("\u{feff}[[follow]]\npath = \"a\"\n"),
@@ -1322,6 +1383,67 @@ mod tests {
             taken("[[follow]]\npath = \"a\"\n", &[0]).expect("taken"),
             ""
         );
+    }
+
+    #[test]
+    fn a_comment_stays_where_the_rule_says() {
+        let crlf = "[store]\r\nseal_at = 1\r\n\r\n[[follow]]\r\npath = \"a\"\r\n\r\n[[follow]]\r\npath = \"b\"\r\n\r\n# keep me\r\n";
+        assert_eq!(
+            taken(crlf, &[1]).expect("taken"),
+            "[store]\r\nseal_at = 1\r\n\r\n[[follow]]\r\npath = \"a\"\r\n\r\n# keep me\r\n"
+        );
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n# mine\n", &[0]).expect("taken"),
+            ""
+        );
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n# mine\n\n# free\n", &[0]).expect("taken"),
+            "# free\n"
+        );
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n\n# one\n[store]\nk = 1\n", &[0]).expect("taken"),
+            "# one\n[store]\nk = 1\n"
+        );
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n# one\n[store]\nk = 1\n", &[0]).expect("taken"),
+            "# one\n[store]\nk = 1\n"
+        );
+        assert_eq!(
+            taken("[[follow]]\npath = \"a\"\n\n\n# free\n# second\n", &[0]).expect("taken"),
+            "# free\n# second\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_list_setup_wrote_is_filled_again() {
+        let before = "# top\nx = 1\n# about follow\nfollow = []\n# after\ny = 2\n";
+        assert_eq!(declares(before.as_bytes(), "follow"), Declared::Empty);
+        let taken_out = without_empty_list(before.as_bytes(), "follow").expect("taken out");
+        assert_eq!(
+            String::from_utf8(taken_out.clone()).expect("utf8"),
+            "# top\nx = 1\n# about follow\n# after\ny = 2\n"
+        );
+        let filled = appended(&taken_out, "[[follow]]\npath = \"a\"\n");
+        assert_eq!(
+            String::from_utf8(filled.clone()).expect("utf8"),
+            "# top\nx = 1\n# about follow\n# after\ny = 2\n\n[[follow]]\npath = \"a\"\n"
+        );
+        assert_eq!(declares(&filled, "follow"), Declared::Tables(1));
+        let crlf = "follow = []\r\nx = 1\r\n";
+        assert_eq!(
+            without_empty_list(crlf.as_bytes(), "follow").expect("taken out"),
+            b"x = 1\r\n"
+        );
+        for refused in [
+            "follow = [] # none\n",
+            "follow = [{ path = \"a\" }]\n",
+            "[a]\nfollow = []\n",
+        ] {
+            assert_eq!(
+                without_empty_list(refused.as_bytes(), "follow"),
+                Err(Failed::Changed)
+            );
+        }
     }
 
     #[test]

@@ -539,3 +539,111 @@ fn a_note_entry_that_ends_in_no_run_record_is_due_from_record_1() {
     let plan = world.plan(Asked::Every);
     assert_eq!(state_of(&plan, parent), State::Covered);
 }
+
+#[test]
+fn a_kind_of_derive_all_names_every_entry_of_that_kind() {
+    let mut world = World::new();
+    let first = world.entry("plain", &["a"]);
+    let second = world.entry("plain", &["b", "c"]);
+    unnamed(&mut world, first);
+    unnamed(&mut world, second);
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, first), State::NotNamed);
+    assert_eq!(state_of(&plan, second), State::NotNamed);
+    world.section.named.value.clear();
+    world.section.all.value = vec!["plain".to_owned()];
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, first), State::Due);
+    assert_eq!(state_of(&plan, second), State::Due);
+    let mut script = Script::new()
+        .then(answer("r1-2\nThe user asked about a topic."))
+        .then(answer("r1-1\nThe user asked about a topic."));
+    world.derive(&mut script);
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, first), State::Covered);
+    assert_eq!(state_of(&plan, second), State::Covered);
+}
+
+#[test]
+fn derive_not_in_leaves_out_an_entry_derive_all_names() {
+    let mut world = World::new();
+    let named = world.entry("plain", &["a"]);
+    let out = world.entry("plain", &["b"]);
+    unnamed(&mut world, named);
+    unnamed(&mut world, out);
+    world.name("out", &[out]);
+    world.section.all.value = vec!["plain".to_owned()];
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, named), State::Due);
+    assert_eq!(state_of(&plan, out), State::LeftOut);
+    assert_eq!(plan.counted.named, 2);
+    assert_eq!(plan.counted.left_out, 1);
+}
+
+#[test]
+fn an_entry_of_another_kind_is_named_only_by_derive_in() {
+    let mut world = World::new();
+    let plain = world.entry("plain", &["a"]);
+    let folded = world.entry("folded", &["b"]);
+    unnamed(&mut world, plain);
+    unnamed(&mut world, folded);
+    world.section.all.value = vec!["plain".to_owned()];
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, plain), State::Due);
+    assert_eq!(state_of(&plan, folded), State::NotNamed);
+    world.table.names[0].1.push(folded);
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, plain), State::Due);
+    assert_eq!(state_of(&plan, folded), State::Due);
+}
+
+#[test]
+fn labels_not_current_still_stop_an_entry_derive_all_names() {
+    let mut world = World::new();
+    let stale = world.entry("plain", &["a"]);
+    let fresh = world.entry("plain", &["b"]);
+    unnamed(&mut world, stale);
+    unnamed(&mut world, fresh);
+    world.section.all.value = vec!["plain".to_owned()];
+    world.table.standing = Some(Standing::NotCurrent(vec![stale]));
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, stale), State::LabelsNotCurrent);
+    assert_eq!(state_of(&plan, fresh), State::Due);
+    world.table.standing = Some(Standing::Untrusted(Untrusted::Behind));
+    let plan = world.plan(Asked::Every);
+    assert_eq!(plan.untrusted, Some(Untrusted::Behind));
+    assert!(plan.states.is_empty() && plan.due.is_empty());
+}
+
+#[test]
+fn the_scope_count_holds_an_entry_that_belongs_to_another() {
+    let mut world = World::new();
+    let owner = world.entry("plain", &["a"]);
+    let child = world.entry("plain", &["b"]);
+    world.shelf.belong(child, owner);
+    unnamed(&mut world, owner);
+    unnamed(&mut world, child);
+    world.section.named.value.clear();
+    world.section.all.value = vec!["plain".to_owned()];
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, child), State::BelongsToAnother);
+    assert_eq!(state_of(&plan, owner), State::Due);
+    assert_eq!((plan.counted.named, plan.counted.left_out), (2, 0));
+}
+
+#[test]
+fn a_stale_entry_whose_meta_cannot_be_read_stops_no_plan() {
+    let mut world = World::new();
+    let stale = world.entry("plain", &["a"]);
+    let fresh = world.entry("plain", &["b"]);
+    unnamed(&mut world, stale);
+    unnamed(&mut world, fresh);
+    world.section.named.value.clear();
+    world.section.all.value = vec!["plain".to_owned()];
+    world.table.standing = Some(Standing::NotCurrent(vec![stale]));
+    world.shelf.unreadable.push(stale);
+    let plan = world.plan(Asked::Every);
+    assert_eq!(state_of(&plan, stale), State::LabelsNotCurrent);
+    assert_eq!(state_of(&plan, fresh), State::Due);
+    assert_eq!((plan.counted.named, plan.counted.left_out), (1, 0));
+}

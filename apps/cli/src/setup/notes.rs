@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -253,6 +253,7 @@ pub struct Keeper<'a> {
     pub config: PathBuf,
     pub save: &'a dyn Fn(&Path) -> Answer,
     pub said: Rc<RefCell<Vec<Message>>>,
+    pub made: Rc<Cell<bool>>,
 }
 
 impl Keeper<'_> {
@@ -295,6 +296,7 @@ impl Notes for Keeper<'_> {
                 return Keeper::failed(format!("cannot make {}: {error}", folder.display()));
             }
         };
+        self.made.set(made);
         let canonical = match fs::canonicalize(folder) {
             Ok(canonical) => canonical,
             Err(error) => {
@@ -327,12 +329,65 @@ impl Notes for Keeper<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::fs;
     use std::path::Path;
+    use std::rc::Rc;
 
     use bilbo_setup::report::Status;
+    use bilbo_setup::steps::Notes;
 
-    use super::{Answer, worded};
+    use super::{Answer, Decision, Keeper, Plan, worded};
     use crate::console::message::Message;
+
+    fn claim(temp: &Path, make: &dyn Fn(&Path) -> std::io::Result<()>) -> std::path::PathBuf {
+        (0..)
+            .map(|n| temp.join(format!("notes-step-{}-{n}", std::process::id())))
+            .find_map(|candidate| match make(&candidate) {
+                Ok(()) => Some(candidate),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => panic!("a scratch folder: {error}"),
+            })
+            .expect("a free name")
+    }
+
+    #[test]
+    fn the_notes_step_writes_no_config_in_a_persons_run() {
+        let temp = std::env::temp_dir().canonicalize().expect("a temp folder");
+        let base = claim(&temp, &|path| fs::create_dir(path));
+        let tried = std::cell::Cell::new(0);
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            claim(&temp, &|_| {
+                tried.set(tried.get() + 1);
+                assert!(tried.get() < 2, "a permanent error was tried twice");
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            })
+        }));
+        assert!(refused.is_err());
+        assert_eq!(tried.get(), 1);
+        let folder = base.join("notes");
+        let made = Rc::new(Cell::new(false));
+        let save = |_: &Path| -> Answer { panic!("a decision that plans no save asks for one") };
+        let keeper = Keeper {
+            decision: Decision {
+                plan: Plan::Keep,
+                folder: folder.clone(),
+                followed: true,
+            },
+            kind: "markdown",
+            config: base.join("config.toml"),
+            save: &save,
+            said: Rc::new(RefCell::new(Vec::new())),
+            made: Rc::clone(&made),
+        };
+        let first = keeper.see_to();
+        assert_eq!(first.status, Status::Installed, "{first:?}");
+        assert!(made.get());
+        let second = keeper.see_to();
+        assert_eq!(second.status, Status::Kept, "{second:?}");
+        assert!(!made.get());
+        let _ = fs::remove_dir_all(&base);
+    }
 
     fn saved(defaults: bool, unsynced: Option<&str>) -> Answer {
         Answer::Saved {

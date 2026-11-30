@@ -49,6 +49,7 @@ pub fn bilbo_with(var: Var, args: &[&str], tune: &bilbo_cli::Tune) -> Run {
     let said = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
     let mut env = Env {
+        terminal: None,
         var,
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
