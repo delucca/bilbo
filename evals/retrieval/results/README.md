@@ -1,9 +1,10 @@
 # Retrieval results
 
 Saved scores from the retrieval eval. Each arm’s JSON file is a copy of its run’s
-`score.json`. bilbo’s rows are not here yet: its earlier rows are in the
-[history of the bilbo arm](../reference.md#bilbos-earlier-rows), and the new ones are recorded when the arm is run again;
-the [results table](../reference.md#results) records the run dates, store keys,
+`score.json`. bilbo has a file for each of its six [rows](../reference.md#bilbos-rows), `bilbo*.json`, each a copy of
+the score file of that row's pack; its earlier rows are in the
+[history of the bilbo arm](../reference.md#bilbos-earlier-rows).
+The [results table](../reference.md#results) records the run dates, store keys,
 class scores, and judge checks. The [variation analysis](../reference.md#query-variation)
 reports sensitivity to question wording separately.
 

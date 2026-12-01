@@ -259,7 +259,7 @@ follows, which must report `unread 0` and `failed 0`, and then one `bilbo recall
 `entries.jsonl` (store, entry id, repo, session file).
 
 The scope is `BILBO_EVAL_SCOPE`, part of the key: `all` (the default) puts the 22 repositories in one store, the task's arm;
-`repo` makes one store a repository, for the comparison like for like. The judged runs, in
+`repo` makes one store a repository, for the comparison like for like. The judged runs, in [Results](#results) and
 [bilbo's earlier rows](#bilbos-earlier-rows), are of the `all` scope; the `repo` scope has only the comparison with bm25
 without a judge. A store is a folder of `/work/store/stores/<name>/` holding `root`, `state`, `cache`, `home` and
 `config.toml` (`follow = []`); every `bilbo` run sets `HOME`, `BILBO_HOME`,
@@ -362,7 +362,9 @@ every other arm; the other four are at a pack of their own (6,500 tokens, or the
 
 #### bilbo's earlier rows
 
-The rows of 2026-11-12 and 2026-11-14 were recorded in `results/` and have left it; those of 2026-11-19 never were.
+The arm's current rows, of 2026-12-01, are in `results/`, one file a row of the table above, and in
+[Results](#results). The rows of 2026-11-12 and 2026-11-14 were recorded in `results/` and have left it; those of
+2026-11-19 never were.
 Each row below names the commit that holds its JSON, and the files' `arm` field says `bilbo-next`, the arm's name
 then. All were judged by Claude Opus 5.5 on the 143 answerable questions, over one store of all 22 projects. The rows
 of 2026-11-12 and 2026-11-14 are packed at 4,000 tokens; the three of 2026-11-19 are three packs of one search of the
@@ -1156,13 +1158,25 @@ comparisons with their intervals.
 
 ## Results
 
-Each arm's `score.json` from its run is copied to `results/<arm>.json`. Share of facts present in what each arm
+Each arm's `score.json` from its run is copied to `results/<arm>.json`, and each of bilbo's six rows to
+`results/bilbo*.json` from its pack's score file ([bilbo's rows](#bilbos-rows)). Share of facts present in what each arm
 returned, 4,000 tokens, all 143 answerable questions; `misled` counts questions with an older value, in brackets.
 These runs (2026-11-05, evening; the three marked \* on 2026-11-06) follow every fix of the audit: the harness bugs,
 each arm scoped to the question's project, the read rules, and auto-memory's rebuilt store. The judge passed both
 gates: gold 1.00, a dropped fact caught in 58 of 60, a swapped older value in 19 of 20, another project's gold 0.00;
 `gpt-6.1-sol` agreed with Opus on 150 verdicts at kappa 0.90 (0.93 on the first runs). That audit sampled the runs of
 2026-11-05, not the three rows marked \* or the variation runs.
+
+The three rows marked ‡ were run on 2026-12-01 at `2f1ce86`, one judge on one day: bilbo's two rows at 4,000 tokens,
+and bm25 searched and judged again on its published store with its same search (`e6bc9d876ce8`), so that bilbo is set
+against it by the same judge. That judge is the one that runs since 2026-11-17 (`JUDGE = 2` in `scripts/judge.py`:
+`--safe-mode`, which keeps the user's `CLAUDE.md` and memory out, and medium effort); the unmarked rows were judged as
+it ran on 2026-11-05. On 2026-11-05 bm25's row read
+60.3% and 62.3% (`results/bm25.json` at `75d59dc`). The judge passed both gates that day: the stress gate, judged
+afresh in a cache of its own, gave gold 0.999, a dropped fact caught 0.967, a swapped older value 0.950 and another
+project's gold 0.000, the values of 2026-11-19; `gpt-6.1-sol` agreed with Opus on 150 verdicts sampled from bilbo's row
+with no scope and bm25's at kappa 0.94 (agreement 0.97 on 408 items), not from bilbo's `--in` row or the four rows at a
+pack of their own below.
 
 | Arm | Store | overview | status | decision | rules | procedure | fact | refind | headline `query` | `prompt` | misled `query` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1172,7 +1186,9 @@ gates: gold 1.00, a dropped fact caught in 58 of 60, a swapped older value in 19
 | [graphiti](results/graphiti.json) | `eac10edab868` | 36% | 34% | 47% | 21% | 37% | 50% | 75% | **38%** | 42% | 2 of 17 |
 | [ai-memory](results/ai-memory.json) | `aba1b3153a9b` | 47% | 38% | 44% | 56% | 22% | 44% | 20% | **43%** | 43% | 5 of 17 |
 | [auto-memory](results/auto-memory.json) | `c138c09fda93` | 0% | 0% | 0% | 40% | 29% | 17% | 0% | **12%** | 12% | 0 of 17 |
-| [bm25](results/bm25.json) | `cc0c68a903d7` | 41% | 44% | 81% | 69% | 62% | 72% | 72% | **60%** | 62% | 2 of 17 |
+| [bm25](results/bm25.json)‡ | `cc0c68a903d7` | 40% | 44% | 84% | 69% | 62% | 78% | 72% | **61%** | 63% | 3 of 17 |
+| [bilbo 1.0.0](results/bilbo.json)‡ | `ebaf760d4d5b` | 43% | 48% | 86% | 77% | 52% | 69% | 75% | **62%** | 59% | 4 of 17 |
+| [bilbo 1.0.0, `--in`](results/bilbo-in.json)‡ | `ebaf760d4d5b` | 45% | 48% | 86% | 77% | 65% | 75% | 82% | **65%** | 68% | 5 of 17 |
 | [claude-mem](results/claude-mem.json) | `c277bbdc782f` | 18% | 25% | 52% | 20% | 35% | 44% | 42% | **31%** | 4%† | 2 of 17 |
 | [dense](results/dense.json) | `0eac8883d38c` | 30% | 46% | 61% | 42% | 68% | 50% | 55% | **47%** | 50% | 6 of 17 |
 | [hindsight](results/hindsight.json)\* | `9fc2bf01cb2c` | 65% | 71% | 72% | 54% | 49% | 44% | 85% | **62%** | 64% | 3 of 17 |
@@ -1185,14 +1201,34 @@ first runs below.
 † claude-mem's `prompt` column is its SessionStart injection, the same text for every question of a project, not a
 search with the prompt. See [Caveats](#caveats).
 
-bilbo is not in this table. Its earlier rows have left `results/`; they are in [bilbo's earlier
-rows](#bilbos-earlier-rows),
-and the arm's rows are recorded here when it is run again.
+‡ run on 2026-12-01; see above. bilbo's row with no scope searches one store of all 22 projects, so other projects'
+sessions compete for its 4,000 tokens: about three quarters of the results it packs are from the question's project,
+where its row with `--in` and every other arm pack the question's project alone.
+
+bilbo's other four rows ([bilbo's rows](#bilbos-rows)) are at a pack of their own, where no other arm was run: the
+chunks alone in 6,500 tokens, the answer `recall` hands back from a store with no notes, and the chunks in 4,000 with
+the notes `derive` wrote in 2,500. They were run on 2026-12-01 with the rows marked ‡, by the same judge; the audit
+sampled none of them. Beside the rows above they would read as a gain that is partly room, so they are set against one
+another:
+
+| Arm | Store | Pack | overview | status | decision | rules | procedure | fact | refind | headline `query` | `prompt` | misled `query` |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [bilbo 1.0.0, its own answer size](results/bilbo-room.json) | `ebaf760d4d5b` | 6,500 | 51% | 58% | 90% | 84% | 55% | 78% | 78% | **69%** | 66% | 3 of 17 |
+| [bilbo 1.0.0, `--in`, its own answer size](results/bilbo-in-room.json) | `ebaf760d4d5b` | 6,500 | 57% | 63% | 90% | 84% | 69% | 89% | 85% | **74%** | 73% | 3 of 17 |
+| [bilbo 1.0.0 with AI notes](results/bilbo-notes.json) | `42317474d84a` | 4,000 and 2,500 | 61% | 65% | 96% | 77% | 66% | 75% | 90% | **74%** | 72% | 2 of 17 |
+| [bilbo 1.0.0 with AI notes, `--in`](results/bilbo-notes-in.json) | `42317474d84a` | 4,000 and 2,500 | 62% | 71% | 98% | 77% | 74% | 83% | 92% | **77%** | 80% | 2 of 17 |
+
+The store with notes holds the notes of 2026-11-19, replayed from the kept answers with no call. Its chunks are the
+store's with no notes, and the notes move none of them: in each notes row the chunks' 4,000 tokens are the same text as
+in the row without notes, in all 286 contexts. The three packs of the `--in` search were judged on 2026-11-19 too
+([bilbo's earlier rows](#bilbos-earlier-rows)). Twelve days and a new binary later the two of this table each read 0.3
+points higher on `query` (73.8% and 76.5% then), and the row at 4,000 above, which gave the judge the same 286
+contexts as then, 0.8 points lower (65.7% then): a difference of that size comes from the judge alone.
 
 Class scores are on the `query` form. The questions per class: overview 27, status 21, decision 16, rules 15,
 procedure 26, fact 18, refind 20.
 
-The first runs, earlier the same day, before those fixes, for comparison:
+The first runs, earlier on 2026-11-05, before those fixes, for comparison:
 
 | Arm | Store | overview | status | decision | rules | procedure | fact | refind | headline `query` | `prompt` | misled `query` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -1223,7 +1259,7 @@ questions below, which is of the ten arms other than bm25 that ran that day.
 every one of the eight the interval of bm25's extra drop still reaches 5 points (upper bounds 5.0 to 8.2). What the
 result supports is narrower: bm25's lead survives a reframed question once an agent reduces it to a keyword query.
 Its own drop is also much smaller than its lead over the next arm down, dense: 13.4 points between the two headlines
-(60.3% and 46.9%), a difference of two saved scores with no interval.
+of 2026-11-05 (60.3% and 46.9%), a difference of two scores with no interval.
 
 The variation kept the topic vocabulary, so it tests framing, not the vocabulary the questions share with the
 sessions. On average 98.5% of an original prompt's topic words that also occur in the answer's evidence survive, and
@@ -1247,7 +1283,8 @@ dense falls from 12.8 points (5.0 to 20.6) to 1.2 (-7.8 to 10.0), and hindsight 
 
 Run on 2026-11-06, questions file SHA-256 `ab30562a3c57…`, variation key `cf8c972429b6`; each arm's variation scores
 are in `results/variation/<arm>.json`. mem0, mempalace and hindsight are compared with the original runs in the
-headline above, made the same day. Five variations still fail the checker and are scored as they are: four queries
+headline above, made the same day. bm25's original is its run of 2026-11-05 (`results/bm25.json` at `75d59dc`), not
+its row of 2026-12-01 above. Five variations still fail the checker and are scored as they are: four queries
 leave out a tool the original query added and the developer never typed (`git`, `git stash`, `git push`, `docker
 compose`; linear-cycle-drain-010, port-cli-015, port-cli-104, contoso-019), and port-cli-030's query adds "failures".
 Leaving the five out moves bm25's `query` drop from 1.5 to 1.2 points. mempalace's search does not repeat: on the 38
@@ -1299,7 +1336,7 @@ search file.
 
 ### Caveats
 
-Read each row with these. They come from the audit of 2026-11-05, bilbo's from its run of 2026-11-14, and each arm's
+Read each row with these. They come from the audit of 2026-11-05, bilbo's from its runs of 2026-12-01, and each arm's
 section has the detail.
 
 - **Every arm**: each fills the same 4,000 tokens from its tool's own ranking, which
@@ -1307,23 +1344,23 @@ section has the detail.
   tools return 3, 10 and 5 by default, and Hindsight recalls up to 8,192 tokens where its tool asks for 4,096. The
   table measures what each tool can give in that budget, not what a default install hands an agent. A real agent
   read less than the budget (600 to 1,800 tokens, see [Running the eval](#running-the-eval)).
-- **bilbo**: the run of 2026-11-14 was recall over one store of all 22 projects. Its row with no scope is not like for
-  like with the rows that search the question's project alone: 1,694 of its 2,482 `query` results and 1,677 of its
-  2,490 `prompt` results were from the question's project, and 8 `query` and 3 `prompt` questions got none from it.
-  The arm's rows with no scope (`bilbo`, `bilbo-room`, `bilbo-notes`) are not like for like either.
-  Its row with `--in` passed the question's project folder: every one of its results was from that project, so it was
-  like for like. The audit of 2026-11-05 did not sample that run, and it has no query variation. The arm asks `recall`
-  for 8,000 tokens and the packer cut every context of both rows at 4,000 (3,997 and 3,996 on average), as it cuts the
-  bm25 arm's (3,997).
+- **bilbo**: the rows of 2026-12-01 are recall over one store of all 22 projects. Its row with no scope is not like
+  for like with the rows that search the question's project alone: of the results packed in its 4,000 tokens, 1,078
+  of 1,449 on `query` and 1,061 of 1,447 on `prompt` were from the question's project, and 8 `query` and 4 `prompt`
+  questions got none from it. The arm's rows with no scope (`bilbo`, `bilbo-room`, `bilbo-notes`) are not like for
+  like either. Its rows with `--in` pass the question's project folder: every one of their results is from that
+  project, so they are like for like. The audit of 2026-12-01 sampled `bilbo` (no scope, 4,000) and none of the arm's
+  other rows, and no row has a query variation. The arm asks `recall` for 8,000 tokens and the packer cut every
+  context of the four rows without notes, at 4,000 or 6,500 (3,997 and 6,494 on average), as it cuts the bm25 arm's.
   A comparison of one store a project with bm25 was made without a judge on the build of 2026-11-12, before
   `recall` passed over copies, and is not a score: with `recall`'s budget lifted and no question words, its contexts
   were byte-equal to the bm25 arm's in 271 of 286 forms and differed in the other 15 only in the order of chunks with
   equal scores.
 - **claude-mem**: `mem_search` sees only the 90 days before the repository's last session, and the 30 questions whose
   evidence all lies before that window (21 in readaloud, 5 in port-cli, 4 in bosarsalog) score 0. Its headline is
-  30.9% on all 143 questions and 39.7% without those 30. The same cut moves the other arms by 3.5 points or less, in
-  either direction (mempalace 38.1% to 34.6%, bm25 60.3% to 58.2%). Its `prompt` column is the SessionStart
-  injection, not a search, so it is not comparable with the other arms' `prompt` column.
+  30.9% on all 143 questions and 39.7% without those 30. The same cut moves the other arms run on 2026-11-05 and
+  2026-11-06 by 3.5 points or less, in either direction (mempalace 38.1% to 34.6%, bm25 60.3% to 58.2%). Its `prompt`
+  column is the SessionStart injection, not a search, so it is not comparable with the other arms' `prompt` column.
 - **mem0**: the plugin's search returns 3 memories by default and at most 20, in 4,000 characters by default; the eval
   takes 100 from each lane. The plugin searches with `latest_only`, which open-source mem0 cannot reproduce: its
   history only adds, so superseded memories stay searchable here and can count as misled. Personal memories were built
