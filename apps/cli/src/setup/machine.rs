@@ -135,7 +135,7 @@ impl Machine {
             tools: vec![
                 word("claude", Some("/Users/you/.claude/projects")),
                 word("codex", Some("/Users/you/.codex/sessions")),
-                word("agy", None),
+                word("agy", Some("/Users/you/.gemini/antigravity-cli/brain")),
             ],
             declares: false,
             tables: Vec::<Table>::new(),

@@ -2552,3 +2552,155 @@ fn digest_without_the_option_prints_and_logs_what_it_did() {
     assert!(marks.contains(&four));
     assert!(!marks.contains(&one) && !marks.contains(&three));
 }
+
+const AGY_P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+const AGY_C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+const AGY_CONVERSATION: &str =
+    include_str!("../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl");
+
+impl Sandbox {
+    fn brain(&self) {
+        let generated = format!("home/.gemini/antigravity-cli/brain/{AGY_P}/.system_generated");
+        sandbox::write(
+            &self
+                .dir
+                .join(format!("{generated}/logs/transcript_full.jsonl")),
+            AGY_CONVERSATION,
+        );
+        sandbox::write(
+            &self.dir.join(format!("{generated}/subagents/{AGY_C}.json")),
+            include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json"),
+        );
+        sandbox::write(
+            &self.dir.join(format!(
+                "home/.gemini/antigravity-cli/brain/{AGY_C}/.system_generated/logs/transcript_full.jsonl"
+            )),
+            include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl"),
+        );
+        self.remember(&[
+            "remember",
+            &self.path("home/.gemini/antigravity-cli/brain"),
+            "--kind",
+            "session",
+        ]);
+    }
+}
+
+const AGY_PROMPT: &str = "bark mulch bags shed north bed";
+
+#[test]
+fn an_agy_conversation_is_a_row_and_its_subagent_is_not() {
+    let sandbox = Sandbox::new("digest_agy_row");
+    sandbox.brain();
+    let run = sandbox.first(AGY_PROMPT);
+    assert_eq!((run.code, run.stderr.clone()), (0, Vec::<String>::new()));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some("sessions: 1 may bear on this prompt; bilbo read <ref> prints it")
+    );
+    let rows: Vec<Vec<&str>> = run
+        .stdout
+        .lines()
+        .skip(1)
+        .map(|row| row.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), 1, "{}", run.stdout);
+    let parent = sandbox.entry_of(AGY_P);
+    let row = &rows[0];
+    assert_eq!(row.len(), 4, "{row:?}");
+    assert!(
+        row[0].starts_with(&format!("{}#r", &parent[16..])),
+        "{row:?}"
+    );
+    assert_eq!((row[1], row[2]), ("2026-11-08", "-"));
+    let first: u64 = row[0]
+        .split_once("#r")
+        .and_then(|(_, records)| records.split('-').next())
+        .and_then(|first| first.parse().ok())
+        .expect("a first record");
+    let line = [
+        (
+            1,
+            "user: Mulch the north bed, then tell me how many bags are left in the shed.",
+        ),
+        (14, "compact summary: # Resuming from a checkpoint"),
+        (15, "user: Now water it."),
+    ]
+    .into_iter()
+    .rev()
+    .find(|(record, _)| *record <= first)
+    .map(|(_, line)| line);
+    assert_eq!(Some(row[3]), line, "{row:?}");
+
+    let with = sandbox.digest_with(
+        &fresh(),
+        AGY_PROMPT,
+        &[("BILBO_DIGEST_SESSION_SUBAGENTS", "true")],
+    );
+    assert_eq!(
+        with.stdout.lines().next(),
+        Some("sessions: 2 may bear on this prompt, best first; bilbo read <ref> prints one")
+    );
+    let child = sandbox.entry_of(AGY_C);
+    let rows: Vec<&str> = with.stdout.lines().skip(1).collect();
+    assert_eq!(rows.len(), 2, "{}", with.stdout);
+    let row = rows
+        .iter()
+        .find(|row| row.starts_with(&child[16..]))
+        .expect("the subagent's row");
+    assert!(
+        row.ends_with(&format!(
+            "\tsystem: The following is your task, from the conversation {AGY_P}."
+        )),
+        "{row}"
+    );
+}
+
+#[test]
+fn the_prompts_own_agy_conversation_and_its_subagent_are_passed_over() {
+    let sandbox = Sandbox::new("digest_agy_own");
+    sandbox.brain();
+    let first_step = AGY_CONVERSATION.lines().next().expect("a record");
+    let transcript = sandbox.transcript(&format!("{first_step}\n"));
+    let on = [("BILBO_DIGEST_SESSION_SUBAGENTS", "true")];
+    let unknown = sandbox.digest_agy_with(&agy_input(&fresh(), &transcript, Some("0")), &on);
+    assert_eq!(
+        (unknown.code, unknown.stderr.clone()),
+        (0, Vec::<String>::new())
+    );
+    assert_eq!(
+        unknown.stdout.matches('\n').count(),
+        1,
+        "{}",
+        unknown.stdout
+    );
+    let plain = sandbox.digest_with(&fresh(), AGY_PROMPT, &on);
+    assert_eq!(unknown.stdout, injected(&plain.stdout));
+    let text = plain.stdout.as_str();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "sessions: 2 may bear on this prompt, best first; bilbo read <ref> prints one"
+    );
+    assert_eq!(lines.len(), 3, "{text}");
+    for id in [AGY_P, AGY_C] {
+        let short = &sandbox.entry_of(id)[16..];
+        assert_eq!(
+            lines[1..]
+                .iter()
+                .filter(|row| row.starts_with(short))
+                .count(),
+            1,
+            "{text}"
+        );
+    }
+    let own = sandbox.digest_agy_with(&agy_input(AGY_P, &transcript, Some("0")), &on);
+    assert_eq!(
+        (own.code, own.stdout, own.stderr),
+        (0, String::new(), Vec::<String>::new())
+    );
+    let log = sandbox.log();
+    let last = log.last().expect("a line");
+    assert_eq!(last[2], "nothing", "{last:?}");
+    assert_eq!(last[15], "own=2", "{last:?}");
+}

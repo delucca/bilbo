@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use crate::files::{Files, Node};
 use crate::kind::{Claim, Claims, Kind, Proposal, Refusal};
 
-/// Claims the files whose name ends with a suffix; each file is one record.
 pub struct Suffix {
     pub name: &'static str,
     pub suffix: &'static str,
@@ -56,7 +55,7 @@ impl Kind for Suffix {
 
     fn propose(
         &self,
-        _path: &Path,
+        _claim: &Claim,
         _bytes: &[u8],
         _kept: &dyn Fn(&Path) -> Option<bilbo_store::id::Id>,
     ) -> Proposal {

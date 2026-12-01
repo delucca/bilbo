@@ -256,7 +256,7 @@ fn a_note_renamed_and_deleted_by_the_skills_commands_stays_one_entry_and_leaves_
     assert_eq!(
         pass.stderr,
         format!(
-            "bilbo: skipped {home}/.claude/projects: no such file or folder\nbilbo: skipped {home}/.codex/sessions: no such file or folder\n{withdrew}\n",
+            "bilbo: skipped {home}/.claude/projects: no such file or folder\nbilbo: skipped {home}/.codex/sessions: no such file or folder\nbilbo: skipped {home}/.gemini/antigravity-cli/brain: no such file or folder\n{withdrew}\n",
             home = scratch.path("home")
         )
     );

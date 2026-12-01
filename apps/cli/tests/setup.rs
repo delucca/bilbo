@@ -564,7 +564,7 @@ fn a_fresh_home_gets_a_notes_folder_followed_after_the_defaults() {
     assert_eq!(
         bilbo(vars, &["config", "follow"]).stdout,
         format!(
-            "[{{ path = \"{h}/.claude/projects\", kind = \"session\" }}, {{ path = \"{h}/.codex/sessions\", kind = \"session\" }}, {{ path = \"{n}\", kind = \"markdown\" }}]\n",
+            "[{{ path = \"{h}/.claude/projects\", kind = \"session\" }}, {{ path = \"{h}/.codex/sessions\", kind = \"session\" }}, {{ path = \"{h}/.gemini/antigravity-cli/brain\", kind = \"session\" }}, {{ path = \"{n}\", kind = \"markdown\" }}]\n",
             h = home.display(),
             n = notes.display()
         )
@@ -865,6 +865,10 @@ fn a_config_setup_cannot_write_fails_the_step_and_says_the_lines() {
         ));
         wanted.extend(table(
             format!("{}/.codex/sessions", home.display()),
+            "session",
+        ));
+        wanted.extend(table(
+            format!("{}/.gemini/antigravity-cli/brain", home.display()),
             "session",
         ));
         wanted.extend(table(notes.display().to_string(), "markdown"));
@@ -1548,6 +1552,7 @@ mod saving {
             list: vec![
                 held(&home.join(".claude/projects"), "session"),
                 held(&home.join(".codex/sessions"), "session"),
+                held(&home.join(".gemini/antigravity-cli/brain"), "session"),
             ],
             notes: NotesNow {
                 key: "setup.notes",
@@ -3420,7 +3425,7 @@ fn a_second_plain_run_shows_the_box_alone() {
             "│  Once one is available, run",
             "│  bilbo setup",
             "│",
-            "●  Neither Claude Code nor Codex is checked, so setup skips the AI notes part.",
+            "●  No tool is checked, so setup skips the AI notes part.",
             "│",
             "◇  Setup will ──────────────────────────────────────────────────────────────╮",
             "│                                                                           │",
@@ -4017,7 +4022,7 @@ fn a_run_that_is_handed_no_terminal_asks_nothing_and_keeps_no_key() {
     assert_eq!(
         sandbox.text(),
         format!(
-            "[[follow]]\npath = \"{0}/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"{0}/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"{1}\"\nkind = \"markdown\"\n",
+            "[[follow]]\npath = \"{0}/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"{0}/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"{0}/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"{1}\"\nkind = \"markdown\"\n",
             home.display(),
             sandbox.notes().display()
         )

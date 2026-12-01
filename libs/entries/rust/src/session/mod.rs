@@ -1,3 +1,4 @@
+mod agy;
 mod claude;
 mod codex;
 mod dialect;
@@ -5,7 +6,8 @@ mod json;
 mod packed;
 mod render;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::files::{Files, Node};
@@ -95,7 +97,6 @@ pub const WIDE_FIELDS: Key<usize> = Key {
     show: ToString::to_string,
 };
 
-/// Claude Code's and Codex's transcripts, and Cursor's Claude-shaped ones: one record per line.
 #[derive(Debug, Clone, Copy)]
 pub struct Session {
     unpack_floor: u64,
@@ -154,6 +155,7 @@ impl Reader for Session {
                 claude::read::passages(records, self.wide_fields)
             }
             Some(Dialect::Codex) => codex::read::passages(records, self.wide_fields),
+            Some(Dialect::Agy) => agy::read::passages(records, self.wide_fields),
             None => Vec::new(),
         }
     }
@@ -168,7 +170,7 @@ impl Reader for Session {
                 claude::read::labels(records, self.wide_fields)
             }
             Some(Dialect::Codex) => codex::read::labels(records, self.wide_fields),
-            None => Vec::new(),
+            Some(Dialect::Agy) | None => Vec::new(),
         }
     }
 
@@ -176,7 +178,14 @@ impl Reader for Session {
         let started = records
             .iter()
             .filter_map(|record| json::parse(record, self.wide_fields).filter(Value::is_dict))
-            .find_map(|record| render::time(record.get("timestamp")));
+            .find_map(|record| {
+                let stamp = if agy::dialect(&record).is_some() {
+                    agy::CREATED_AT
+                } else {
+                    "timestamp"
+                };
+                render::time(record.get(stamp))
+            });
         Some(match started {
             Some(time) => format!("Session started {} UTC:", render::minute(time)),
             None => "Session date unknown:".to_owned(),
@@ -189,26 +198,23 @@ impl Kind for Session {
         NAME
     }
 
-    /// Main sessions first, then subagents, so a subagent's session is kept before it.
     fn claims(&self, files: &dyn Files, target: &Path) -> Claims {
         let mut walk = Walk::default();
         match files.node(target) {
             Ok(Node::File) => walk.file(target),
             Ok(Node::Folder) => {
+                if let Some(conversation) = agy::conversation_on_path(target) {
+                    walk.conversation(files, conversation);
+                }
                 let below = target.ancestors().any(claude::is_subagents);
                 walk.folder(files, target, below);
             }
             Ok(Node::Other) => {}
             Err(error) => walk.gone(files, target, &error),
         }
-        walk.sessions.append(&mut walk.subagents);
-        Claims {
-            entries: walk.sessions,
-            refused: walk.refused,
-        }
+        walk.finish(files)
     }
 
-    /// Complete lines only: a line still being written is kept by a later run.
     fn split(&self, bytes: &[u8]) -> Result<Vec<usize>, Refusal> {
         let complete = bytes
             .iter()
@@ -243,41 +249,168 @@ impl Kind for Session {
         }
     }
 
-    fn propose(&self, label: &Path, _bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+    fn propose(
+        &self,
+        claim: &Claim,
+        _bytes: &[u8],
+        kept: &dyn Fn(&Path) -> Option<Id>,
+    ) -> Proposal {
         Proposal {
             id: None,
-            id_label: claude::session_of(label).and_then(|session| kept(&session)),
+            id_label: claim.belongs_to().and_then(kept),
         }
     }
+}
+
+enum Slot {
+    Session(Claim),
+    Subagent(Claim),
+    Agy(Claim, PathBuf),
 }
 
 #[derive(Default)]
 struct Walk {
-    sessions: Vec<Claim>,
-    subagents: Vec<Claim>,
+    slots: Vec<Slot>,
     seen: HashSet<PathBuf>,
     refused: Vec<(PathBuf, String)>,
 }
 
+fn is_gone(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 impl Walk {
-    /// Ends in a UUID and `.jsonl`: `<uuid>.jsonl`, `rollout-<time>-<uuid>.jsonl`,
-    /// `<time>--<uuid>.jsonl`, each also packed. Codex publishes a rollout's other form before it removes the first,
-    /// so one of the two is there at every instant, and a run that looks at them in turn can still miss both once.
     fn file(&mut self, path: &Path) {
+        if let Some(conversation) = agy::conversation_of(path) {
+            return self.transcript(path, conversation);
+        }
         let label = packed::plain(path).unwrap_or_else(|| path.to_path_buf());
-        let subagent = claude::session_of(&label).is_some();
-        if !(subagent || is_session_name(&label)) || !self.seen.insert(label.clone()) {
+        let session = claude::session_of(&label);
+        if !(session.is_some() || is_session_name(&label)) || !self.seen.insert(label.clone()) {
             return;
         }
         let claim = Claim::file(label.clone()).or(packed::beside(&label));
-        if subagent {
-            self.subagents.push(claim);
-        } else {
-            self.sessions.push(claim);
+        self.slots.push(match session {
+            Some(session) => Slot::Subagent(claim.belonging_to(session)),
+            None => Slot::Session(claim),
+        });
+    }
+
+    fn transcript(&mut self, path: &Path, conversation: &Path) {
+        if self.seen.insert(path.to_path_buf()) {
+            self.slots.push(Slot::Agy(
+                Claim::file(path.to_path_buf()),
+                conversation.to_path_buf(),
+            ));
         }
     }
 
-    /// A name that was there when listed or asked for and is not now may have changed form since.
+    fn asked<T>(&mut self, path: &Path, answer: std::io::Result<T>) -> Option<T> {
+        match answer {
+            Ok(found) => Some(found),
+            Err(error) => {
+                if !is_gone(&error) {
+                    self.refuse(path, &error);
+                }
+                None
+            }
+        }
+    }
+
+    fn looked(&mut self, files: &dyn Files, path: &Path) -> Option<Node> {
+        self.asked(path, files.node(path))
+    }
+
+    fn listed(&mut self, files: &dyn Files, folder: &Path) -> Option<Vec<OsString>> {
+        self.asked(folder, files.list(folder))
+    }
+
+    fn conversation(&mut self, files: &dyn Files, conversation: &Path) {
+        let logs = conversation.join(agy::SYSTEM).join(agy::LOGS);
+        let transcript = agy::transcript_of(conversation);
+        for (path, wanted) in [
+            (conversation.join(agy::SYSTEM), Node::Folder),
+            (logs, Node::Folder),
+            (transcript.clone(), Node::File),
+        ] {
+            if self.looked(files, &path) != Some(wanted) {
+                return;
+            }
+        }
+        self.transcript(&transcript, conversation);
+    }
+
+    fn links(&mut self, files: &dyn Files, group: &Path) -> HashMap<String, PathBuf> {
+        let mut links = HashMap::new();
+        for name in self.listed(files, group).unwrap_or_default() {
+            let folder = group.join(&name);
+            let system = folder.join(agy::SYSTEM);
+            let subagents = system.join(agy::SUBAGENTS);
+            if !agy::is_conversation(&folder)
+                || [&folder, &system, &subagents]
+                    .into_iter()
+                    .any(|path| self.looked(files, path) != Some(Node::Folder))
+            {
+                continue;
+            }
+            for marker in self.listed(files, &subagents).unwrap_or_default() {
+                if let Some(child) = agy::child(&marker)
+                    && self.looked(files, &subagents.join(&marker)) == Some(Node::File)
+                {
+                    links.entry(child).or_insert_with(|| folder.clone());
+                }
+            }
+        }
+        links
+    }
+
+    fn finish(mut self, files: &dyn Files) -> Claims {
+        let mut groups: Vec<(PathBuf, HashMap<String, PathBuf>)> = Vec::new();
+        let conversations: Vec<PathBuf> = self
+            .slots
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Agy(_, conversation) => Some(conversation.clone()),
+                _ => None,
+            })
+            .collect();
+        for conversation in &conversations {
+            let Some(group) = conversation.parent() else {
+                continue;
+            };
+            if !groups.iter().any(|(held, _)| held == group) {
+                let links = self.links(files, group);
+                groups.push((group.to_path_buf(), links));
+            }
+        }
+        let mut sessions = Vec::new();
+        let mut subagents = Vec::new();
+        for slot in std::mem::take(&mut self.slots) {
+            match slot {
+                Slot::Session(claim) => sessions.push(claim),
+                Slot::Subagent(claim) => subagents.push(claim),
+                Slot::Agy(claim, conversation) => {
+                    let links = conversation
+                        .parent()
+                        .and_then(|group| groups.iter().find(|(held, _)| held == group))
+                        .map(|(_, links)| links);
+                    match links.and_then(|links| top(links, &conversation)) {
+                        Some(top) => subagents.push(claim.belonging_to(agy::transcript_of(&top))),
+                        None => sessions.push(claim),
+                    }
+                }
+            }
+        }
+        sessions.append(&mut subagents);
+        Claims {
+            entries: sessions,
+            refused: self.refused,
+        }
+    }
+
     fn gone(&mut self, files: &dyn Files, path: &Path, error: &std::io::Error) {
         if error.kind() == std::io::ErrorKind::NotFound {
             let label = packed::plain(path).unwrap_or_else(|| path.to_path_buf());
@@ -291,12 +424,14 @@ impl Walk {
         self.refuse(path, error);
     }
 
-    /// `below_subagents`: nothing is skipped under `subagents/`.
     fn folder(&mut self, files: &dyn Files, folder: &Path, below_subagents: bool) {
         let names = match files.list(folder) {
             Ok(names) => names,
             Err(error) => return self.refuse(folder, &error),
         };
+        if agy::is_conversation(folder) && names.iter().any(|name| name == agy::SYSTEM) {
+            self.conversation(files, folder);
+        }
         for name in names {
             let bytes = name.as_encoded_bytes();
             if bytes.first() == Some(&b'.')
@@ -321,6 +456,21 @@ impl Walk {
         self.refused
             .push((path.to_path_buf(), format!("cannot read: {error}")));
     }
+}
+
+fn top(links: &HashMap<String, PathBuf>, conversation: &Path) -> Option<PathBuf> {
+    let mut at = agy::id_of(conversation)?;
+    let mut passed = vec![at.clone()];
+    let mut top = conversation;
+    while let Some(parent) = links.get(&at) {
+        at = agy::id_of(parent)?;
+        if passed.contains(&at) {
+            return None;
+        }
+        passed.push(at.clone());
+        top = parent;
+    }
+    (passed.len() > 1).then(|| top.to_path_buf())
 }
 
 fn is_session_name(label: &Path) -> bool {
@@ -374,13 +524,15 @@ mod tests {
         "../../fixtures/session/rollout-2026-11-06T09-10-00-019a4f2e-7c1d-7b3a-9e55-2d8c41f0a6b7.jsonl.zst"
     );
     const CURSOR: &[u8] = include_bytes!("../../fixtures/session/cursor-session.jsonl");
+    const AGY: &[u8] = include_bytes!("../../fixtures/session/agy-conversation.jsonl");
+    const AGY_SUBAGENT: &[u8] = include_bytes!("../../fixtures/session/agy-subagent.jsonl");
     const NONE: &[u8] = include_bytes!("../../fixtures/session/not-a-session.jsonl");
     const NOT_UTF8: &[u8] = include_bytes!("../../fixtures/session/not-utf8.jsonl");
 
     const MAIN: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
     const OTHER: &str = "0e1d2c3b-4a59-4687-b6a5-a4b3c2d1e0f9";
 
-    fn claimed(files: &Memory, target: &str) -> Vec<String> {
+    fn claimed(files: &dyn Files, target: &str) -> Vec<String> {
         Session::default()
             .claims(files, Path::new(target))
             .entries
@@ -532,7 +684,7 @@ mod tests {
 
     #[test]
     fn each_line_is_a_record_and_the_records_join_back_to_the_file() {
-        for bytes in [CLAUDE, SUBAGENT, CODEX, CURSOR] {
+        for bytes in [CLAUDE, SUBAGENT, CODEX, CURSOR, AGY, AGY_SUBAGENT] {
             let ends = Session::default().split(bytes).expect("a session");
             assert_eq!(ends.last().copied(), Some(bytes.len()));
             assert_eq!(ends.len(), bytes.iter().filter(|&&b| b == b'\n').count());
@@ -613,25 +765,56 @@ mod tests {
             Some(held)
         };
         let p = "/h/.claude/projects/-h-src-garden";
-        let subagent = format!("{p}/{MAIN}/subagents/agent-ad63c2b3c9e7a4b3d.jsonl");
+        let claims = Session::default().claims(&projects(), Path::new("/h/.claude/projects"));
+        let claim = |name: &str| {
+            claims
+                .entries
+                .iter()
+                .find(|claim| claim.label().ends_with(name))
+                .expect("a claim")
+        };
+        let session = format!("{p}/{MAIN}.jsonl");
+        let subagent = claim("agent-ad63c2b3c9e7a4b3d.jsonl");
+        assert_eq!(subagent.belongs_to(), Some(Path::new(&session)));
         assert_eq!(
-            Session::default().propose(Path::new(&subagent), SUBAGENT, &kept),
+            Session::default().propose(subagent, SUBAGENT, &kept),
             Proposal {
                 id: None,
                 id_label: Some(held)
             }
         );
+        assert_eq!(*asked.borrow(), [PathBuf::from(&session)]);
         assert_eq!(
-            *asked.borrow(),
-            [PathBuf::from(format!("{p}/{MAIN}.jsonl"))]
-        );
-        let main = format!("{p}/{MAIN}.jsonl");
-        assert_eq!(
-            Session::default().propose(Path::new(&main), CLAUDE, &kept),
+            Session::default().propose(subagent, SUBAGENT, &|_| None),
             Proposal::default()
         );
         assert_eq!(
-            Session::default().propose(Path::new(&subagent), SUBAGENT, &|_| None),
+            claim("agent-b2.jsonl").belongs_to(),
+            Some(Path::new(&session))
+        );
+        let main = claim(&format!("{MAIN}.jsonl"));
+        assert_eq!(main.belongs_to(), None);
+        assert_eq!(claim(&format!("{OTHER}.jsonl")).belongs_to(), None);
+        asked.borrow_mut().clear();
+        assert_eq!(
+            Session::default().propose(main, CLAUDE, &kept),
+            Proposal::default()
+        );
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_claim_made_of_a_subagents_path_alone_proposes_no_id_label() {
+        let path = format!(
+            "/h/.claude/projects/-h-src-garden/{MAIN}/subagents/agent-ad63c2b3c9e7a4b3d.jsonl"
+        );
+        let held = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("id");
+        assert_eq!(
+            Session::default().propose(
+                &crate::kind::Claim::file(PathBuf::from(path)),
+                SUBAGENT,
+                &|_| Some(held)
+            ),
             Proposal::default()
         );
     }
@@ -676,6 +859,14 @@ mod tests {
             Some((
                 3,
                 "user: Water the beans, then show me the bed.\nuser: [input_image]".to_owned()
+            ))
+        );
+        assert_eq!(
+            first(AGY),
+            Some((
+                1,
+                "user: Mulch the north bed, then tell me how many bags are left in the shed.\n\nUse the bark mulch."
+                    .to_owned()
             ))
         );
         assert_eq!(first(NONE), None);
@@ -831,10 +1022,19 @@ mod tests {
     #[test]
     fn no_record_makes_a_reader_panic_or_leave_its_generation() {
         use crate::reader::Reader;
-        let lines: Vec<&[u8]> = [CLAUDE, SUBAGENT, CODEX, CURSOR, NONE, NOT_UTF8]
-            .into_iter()
-            .flat_map(|file| file.split_inclusive(|&byte| byte == b'\n'))
-            .collect();
+        let lines: Vec<&[u8]> = [
+            CLAUDE,
+            SUBAGENT,
+            CODEX,
+            CURSOR,
+            AGY,
+            AGY_SUBAGENT,
+            NONE,
+            NOT_UTF8,
+        ]
+        .into_iter()
+        .flat_map(|file| file.split_inclusive(|&byte| byte == b'\n'))
+        .collect();
         let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
         let mut rendered = 0;
         for case in 0..4000 {
@@ -853,6 +1053,7 @@ mod tests {
                 Session::default().passages(&records),
                 crate::session::claude::read::passages(&records, 32),
                 crate::session::codex::read::passages(&records, 32),
+                crate::session::agy::read::passages(&records, 32),
             ] {
                 sound(&passages, records.len(), case);
                 assert!(passages.iter().all(|passage| passage.range.count == 1));
@@ -961,6 +1162,10 @@ mod tests {
             Some("Session started 2026-11-06 09:10 UTC:")
         );
         assert_eq!(same(CURSOR).as_deref(), Some("Session date unknown:"));
+        assert_eq!(
+            same(AGY).as_deref(),
+            Some("Session started 2026-11-08 09:00 UTC:")
+        );
         let moved = |fixture: &[u8], from: &str, to: &str| {
             let text = String::from_utf8(fixture.to_vec())
                 .expect("utf-8")
@@ -979,6 +1184,61 @@ mod tests {
                 "2026-11-09T04:05:06.000Z"
             ),
         );
+        assert_eq!(
+            moved(AGY, "2026-11-08T09:00:00Z", "2026-11-09T04:05:06.000Z"),
+            moved(
+                CODEX,
+                "2026-11-06T09:10:00.000Z",
+                "2026-11-09T04:05:06.000Z"
+            ),
+        );
+    }
+
+    #[test]
+    fn the_preface_reads_created_at_for_an_agy_session_alone() {
+        let said = Some("Session date unknown:".to_owned());
+        assert_eq!(
+            preface(
+                "{\"type\":\"user\",\"created_at\":\"2026-11-08T09:00:00Z\",\"message\":{\"content\":\"x\"}}\n"
+            ),
+            said
+        );
+        assert_eq!(
+            preface(
+                "{\"type\":\"USER_INPUT\",\"step_index\":0,\"timestamp\":\"2026-11-08T09:00:00Z\",\"content\":\"x\"}\n"
+            ),
+            said
+        );
+    }
+
+    #[test]
+    fn the_first_passages_time_is_not_the_prefaces_when_a_silent_record_leads() {
+        use crate::reader::Reader;
+        let text = concat!(
+            "{\"type\":\"SYSTEM_MESSAGE\",\"step_index\":0,\"source\":\"SYSTEM_SDK\",\"created_at\":\"2026-11-08T09:00:00Z\",\"content\":\"hook\"}\n",
+            "{\"type\":\"USER_INPUT\",\"step_index\":1,\"created_at\":\"2026-11-08T09:05:00Z\",\"content\":\"<USER_REQUEST>hi</USER_REQUEST>\"}\n",
+        );
+        let records: Vec<&[u8]> = text.split_inclusive('\n').map(str::as_bytes).collect();
+        let passages = Session::default().passages(&records);
+        assert_eq!(passages.len(), 1);
+        assert_eq!(passages[0].range.first, 2);
+        assert_eq!(
+            passages[0].at,
+            crate::session::render::time(Some(&crate::session::json::Value::Str(
+                "2026-11-08T09:05:00Z".to_owned()
+            )))
+        );
+        assert_eq!(
+            preface(text).as_deref(),
+            Some("Session started 2026-11-08 09:00 UTC:")
+        );
+    }
+
+    #[test]
+    fn an_agy_session_gives_no_entry_label() {
+        use crate::reader::Reader;
+        let records: Vec<&[u8]> = AGY.split_inclusive(|&byte| byte == b'\n').collect();
+        assert!(Session::default().entry_labels(&records).is_empty());
     }
 
     #[test]
@@ -2231,10 +2491,481 @@ mod tests {
             ("codex two", rollout_two),
             ("codex three", rollout_three),
             ("cursor", CURSOR),
+            ("agy", AGY),
+            ("agy subagent", AGY_SUBAGENT),
             ("codex unpacked", unpacked_one.as_slice()),
             ("codex two unpacked", unpacked_two.as_slice()),
         ] {
             crate::fake::prefixes_split_alike(&kind, name, bytes);
         }
+    }
+
+    const MARKER: &[u8] = include_bytes!("../../fixtures/session/agy-subagent.json");
+    const BRAIN: &str = "/h/.gemini/antigravity-cli/brain";
+    const P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+    const C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+    const N: &str = "b28d1f6e-3c40-4d79-8e81-2f3a4b5c6d7e";
+    const D: &str = "5b8e2a1c-7d4f-4a90-8c13-0e1f2a3b4c5d";
+    const E: &str = "6c9f3b2d-8e5a-4ba1-9d24-1f2a3b4c5d6e";
+    const F: &str = "7da04c3e-9f6b-4cb2-8e35-2a3b4c5d6e7f";
+    const G: &str = "8eb15d4f-a07c-4dc3-9f46-3b4c5d6e7f80";
+    const A: &str = "9fc26e50-b18d-4ed4-8a57-4c5d6e7f8091";
+    const B: &str = "a0d37f61-c29e-4fe5-9b68-5d6e7f8091a2";
+    const Q: &str = "0e5a7d28-3b1c-4f90-8a42-7d6e5f4a3b2c";
+
+    fn t(id: &str) -> String {
+        format!("{BRAIN}/{id}/.system_generated/logs/transcript_full.jsonl")
+    }
+
+    fn sg(id: &str) -> String {
+        format!("{BRAIN}/{id}/.system_generated")
+    }
+
+    fn agy_tree() -> Memory {
+        Memory::new()
+            .file(t(P), AGY)
+            .file(format!("{}/logs/transcript.jsonl", sg(P)), AGY)
+            .file(
+                format!("{}/logs/chunks/transcript_full/1.jsonl", sg(P)),
+                AGY,
+            )
+            .file(format!("{}/logs/chunks/{D}.jsonl", sg(P)), CLAUDE)
+            .file(format!("{}/steps/3/output.txt", sg(P)), "out")
+            .file(format!("{}/steps/3/content.md", sg(P)), "# a\nb\n")
+            .file(format!("{}/tasks/task-1.log", sg(P)), "log")
+            .file(format!("{}/messages/{E}.json", sg(P)), "{}")
+            .file(format!("{}/subagents/{C}.json", sg(P)), MARKER)
+            .file(format!("{BRAIN}/{P}/.user_uploaded/{E}.jsonl"), CLAUDE)
+            .file(format!("{BRAIN}/{P}/scratch/{F}.jsonl"), CLAUDE)
+            .file(format!("{BRAIN}/{P}/scratch/notes.md"), "notes")
+            .file(t(C), AGY_SUBAGENT)
+            .folder(sg(N))
+            .file(format!("{BRAIN}/notes.txt"), "x")
+            .file(format!("{BRAIN}/.hidden/{E}.jsonl"), CLAUDE)
+            .file(
+                format!("/h/.gemini/antigravity-cli/conversations/{P}.db"),
+                "db",
+            )
+    }
+
+    fn claims_of(files: &dyn Files, target: &str) -> crate::kind::Claims {
+        Session::default().claims(files, Path::new(target))
+    }
+
+    fn parent_of(files: &dyn Files, target: &str, label: &str) -> Option<PathBuf> {
+        claims_of(files, target)
+            .entries
+            .iter()
+            .find(|claim| claim.label() == Path::new(label))
+            .and_then(|claim| claim.belongs_to().map(Path::to_path_buf))
+    }
+
+    #[test]
+    fn each_target_of_the_one_tree_claims_what_the_base_claims_and_the_transcript() {
+        let files = agy_tree();
+        let root = "/h/.gemini/antigravity-cli";
+        let scratch = format!("{BRAIN}/{P}/scratch/{F}.jsonl");
+        let chunk = format!("{}/logs/chunks/{D}.jsonl", sg(P));
+        let user = format!("{BRAIN}/{P}/.user_uploaded/{E}.jsonl");
+        let rows: Vec<(String, Vec<String>, Vec<String>)> = vec![
+            (
+                root.to_owned(),
+                vec![scratch.clone()],
+                vec![t(P), scratch.clone(), t(C)],
+            ),
+            (
+                BRAIN.to_owned(),
+                vec![scratch.clone()],
+                vec![t(P), scratch.clone(), t(C)],
+            ),
+            (
+                format!("{BRAIN}/{P}"),
+                vec![scratch.clone()],
+                vec![t(P), scratch.clone()],
+            ),
+            (sg(P), vec![chunk.clone()], vec![t(P), chunk.clone()]),
+            (
+                format!("{}/logs", sg(P)),
+                vec![chunk.clone()],
+                vec![t(P), chunk.clone()],
+            ),
+            (
+                format!("{}/logs/chunks", sg(P)),
+                vec![chunk.clone()],
+                vec![chunk.clone()],
+            ),
+            (format!("{}/steps/3", sg(P)), vec![], vec![]),
+            (format!("{}/tasks", sg(P)), vec![], vec![]),
+            (format!("{}/messages", sg(P)), vec![], vec![]),
+            (format!("{}/subagents", sg(P)), vec![], vec![]),
+            (
+                format!("{BRAIN}/{P}/scratch"),
+                vec![scratch.clone()],
+                vec![scratch.clone()],
+            ),
+            (
+                format!("{BRAIN}/{P}/.user_uploaded"),
+                vec![user.clone()],
+                vec![user],
+            ),
+            (format!("{BRAIN}/{C}"), vec![], vec![t(C)]),
+            (format!("{BRAIN}/{N}"), vec![], vec![]),
+            (t(P), vec![], vec![t(P)]),
+            (format!("{}/logs/transcript.jsonl", sg(P)), vec![], vec![]),
+            (chunk.clone(), vec![chunk.clone()], vec![chunk]),
+            (scratch.clone(), vec![scratch.clone()], vec![scratch]),
+        ];
+        for (target, base, after) in rows {
+            let claims = claims_of(&files, &target);
+            let found: Vec<String> = claims
+                .entries
+                .iter()
+                .map(|claim| claim.label().to_str().unwrap_or_default().to_owned())
+                .collect();
+            assert_eq!(found, after, "{target}");
+            let without: Vec<String> = found
+                .iter()
+                .filter(|label| label.ends_with("transcript_full.jsonl"))
+                .cloned()
+                .collect();
+            assert_eq!(
+                found
+                    .iter()
+                    .filter(|label| !without.contains(label))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                base,
+                "{target}"
+            );
+            assert!(claims.refused.is_empty(), "{target}");
+            for claim in &claims.entries {
+                let wanted = (claim.label() == Path::new(&t(C))).then(|| PathBuf::from(t(P)));
+                assert_eq!(
+                    claim.belongs_to().map(Path::to_path_buf),
+                    wanted,
+                    "{target}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_transcript_is_claimed_as_its_one_plain_file() {
+        let claims = claims_of(&agy_tree(), BRAIN);
+        let claim = &claims.entries[0];
+        assert_eq!(claim.files(), [PathBuf::from(t(P))]);
+    }
+
+    #[test]
+    fn claims_keep_the_walks_order_across_two_groups() {
+        let mut files = agy_tree();
+        let inner = format!("{BRAIN}/0");
+        files = files
+            .file(t(C), AGY_SUBAGENT)
+            .file(
+                format!("{inner}/{P}/.system_generated/logs/transcript_full.jsonl"),
+                AGY,
+            )
+            .file(
+                format!("{inner}/{C}/.system_generated/logs/transcript_full.jsonl"),
+                AGY_SUBAGENT,
+            )
+            .file(
+                format!("{inner}/{P}/.system_generated/subagents/{C}.json"),
+                MARKER,
+            );
+        let inner_p = format!("{inner}/{P}/.system_generated/logs/transcript_full.jsonl");
+        let inner_c = format!("{inner}/{C}/.system_generated/logs/transcript_full.jsonl");
+        let found = claimed(&files, BRAIN);
+        let transcripts: Vec<&String> = found
+            .iter()
+            .filter(|label| label.ends_with("transcript_full.jsonl"))
+            .collect();
+        assert_eq!(transcripts, [&inner_p, &t(P), &inner_c, &t(C)]);
+        assert_eq!(
+            parent_of(&files, BRAIN, &inner_c),
+            Some(PathBuf::from(&inner_p))
+        );
+        assert_eq!(parent_of(&files, BRAIN, &t(C)), Some(PathBuf::from(t(P))));
+    }
+
+    #[test]
+    fn a_parent_is_claimed_before_a_child_that_sorts_before_it() {
+        assert!(C < P);
+        let found = claimed(&agy_tree(), BRAIN);
+        let at = |label: String| found.iter().position(|found| *found == label).unwrap();
+        assert!(at(t(P)) < at(t(C)));
+    }
+
+    #[test]
+    fn a_uuid_folder_with_no_system_generated_is_walked_as_before() {
+        let files = Memory::new().file(format!("{BRAIN}/{N}/x/{F}.jsonl"), CLAUDE);
+        assert_eq!(claimed(&files, BRAIN), [format!("{BRAIN}/{N}/x/{F}.jsonl")]);
+    }
+
+    #[test]
+    fn no_link_is_followed_to_a_transcript_or_to_a_marker() {
+        let scratch = format!("{BRAIN}/{P}/scratch/{F}.jsonl");
+        let cases: Vec<(&str, Memory, Vec<String>, Option<PathBuf>)> = vec![
+            (
+                "logs",
+                agy_tree().other(format!("{}/logs", sg(P))),
+                vec![scratch.clone(), t(C)],
+                Some(PathBuf::from(t(P))),
+            ),
+            (
+                "system",
+                agy_tree().other(sg(P)),
+                vec![t(C), scratch.clone()],
+                None,
+            ),
+            (
+                "transcript",
+                agy_tree().other(t(P)),
+                vec![scratch.clone(), t(C)],
+                Some(PathBuf::from(t(P))),
+            ),
+            (
+                "folder",
+                agy_tree().other(format!("{BRAIN}/{P}")),
+                vec![t(C)],
+                None,
+            ),
+            (
+                "subagents",
+                agy_tree().other(format!("{}/subagents", sg(P))),
+                vec![t(C), t(P), scratch.clone()],
+                None,
+            ),
+            (
+                "marker link",
+                agy_tree().other(format!("{}/subagents/{C}.json", sg(P))),
+                vec![t(C), t(P), scratch.clone()],
+                None,
+            ),
+            (
+                "marker folder",
+                agy_tree().folder(format!("{}/subagents/{C}.json", sg(P))),
+                vec![t(C), t(P), scratch],
+                None,
+            ),
+        ];
+        for (name, files, wanted, parent) in cases {
+            let claims = claims_of(&files, BRAIN);
+            let found: Vec<String> = claims
+                .entries
+                .iter()
+                .map(|claim| claim.label().to_str().unwrap_or_default().to_owned())
+                .collect();
+            assert_eq!(found, wanted, "{name}");
+            assert!(claims.refused.is_empty(), "{name}");
+            assert_eq!(parent_of(&files, BRAIN, &t(C)), parent, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_agy_transcript_is_claimed_as_its_one_plain_file() {
+        let packed = format!("{}.zst", t(P));
+        let files = Memory::new().file(&packed, "z").file(t(C), AGY_SUBAGENT);
+        assert_eq!(claimed(&files, BRAIN), [t(C)]);
+        let named = claims_of(&files, &packed);
+        assert!(named.entries.is_empty() && named.refused.is_empty());
+        let gone = claims_of(&files, &t(P));
+        assert!(gone.entries.is_empty());
+        assert_eq!(gone.refused.len(), 1);
+        assert!(gone.refused[0].1.starts_with("cannot read: "));
+    }
+
+    fn chain(links: &[(&str, &[&str])]) -> Memory {
+        let mut files = Memory::new();
+        for (id, children) in links {
+            files = files.file(t(id), AGY_SUBAGENT);
+            for child in *children {
+                files = files.file(format!("{}/subagents/{child}.json", sg(id)), MARKER);
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn a_way_up_ends_at_the_conversation_no_marker_names() {
+        let one = chain(&[(P, &[C]), (C, &[])]);
+        assert_eq!(claimed(&one, BRAIN), [t(P), t(C)]);
+        assert_eq!(parent_of(&one, BRAIN, &t(C)), Some(PathBuf::from(t(P))));
+        assert_eq!(parent_of(&one, BRAIN, &t(P)), None);
+        let two = chain(&[(P, &[C]), (C, &[G]), (G, &[])]);
+        assert_eq!(claimed(&two, BRAIN), [t(P), t(C), t(G)]);
+        assert_eq!(parent_of(&two, BRAIN, &t(C)), Some(PathBuf::from(t(P))));
+        assert_eq!(parent_of(&two, BRAIN, &t(G)), Some(PathBuf::from(t(P))));
+        let round = chain(&[(A, &[B]), (B, &[A])]);
+        assert_eq!(claimed(&round, BRAIN), [t(A), t(B)]);
+        assert_eq!(parent_of(&round, BRAIN, &t(A)), None);
+        assert_eq!(parent_of(&round, BRAIN, &t(B)), None);
+    }
+
+    #[test]
+    fn a_link_carries_the_parents_folder_as_the_listing_spelt_it() {
+        let upper = P.to_uppercase();
+        let files = Memory::new()
+            .file(t(&upper), AGY)
+            .file(
+                format!("{}/subagents/{}.json", sg(&upper), C.to_uppercase()),
+                MARKER,
+            )
+            .file(t(C), AGY_SUBAGENT);
+        assert_eq!(
+            parent_of(&files, BRAIN, &t(C)),
+            Some(PathBuf::from(t(&upper)))
+        );
+        assert_eq!(claimed(&files, BRAIN)[0], t(&upper));
+    }
+
+    #[test]
+    fn a_marker_that_names_no_claimed_conversation_links_nothing() {
+        let files = agy_tree()
+            .file(format!("{}/subagents/{G}.json", sg(P)), MARKER)
+            .file(format!("{}/subagents/notes.txt", sg(P)), "x")
+            .file(format!("{}/subagents/x.json", sg(P)), "x")
+            .file(t(Q), AGY)
+            .file(format!("{}/subagents/{C}.json", sg(Q)), MARKER);
+        let claims = claims_of(&files, BRAIN);
+        assert!(claims.refused.is_empty());
+        assert_eq!(
+            claimed(&files, BRAIN),
+            [t(Q), t(P), format!("{BRAIN}/{P}/scratch/{F}.jsonl"), t(C)]
+        );
+        assert_eq!(parent_of(&files, BRAIN, &t(C)), Some(PathBuf::from(t(Q))));
+        assert_eq!(parent_of(&files, BRAIN, &t(P)), None);
+        assert_eq!(parent_of(&files, BRAIN, &t(Q)), None);
+    }
+
+    struct Watching {
+        inner: Memory,
+        read: RefCell<Vec<PathBuf>>,
+    }
+
+    impl Files for Watching {
+        fn canonical(&self, path: &Path) -> std::io::Result<PathBuf> {
+            self.inner.canonical(path)
+        }
+        fn node(&self, path: &Path) -> std::io::Result<Node> {
+            self.inner.node(path)
+        }
+        fn list(&self, folder: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+            self.inner.list(folder)
+        }
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.read.borrow_mut().push(path.to_path_buf());
+            self.inner.read(path)
+        }
+        fn stamp(&self, path: &Path) -> std::io::Result<bilbo_store::entries::Stamp> {
+            self.inner.stamp(path)
+        }
+    }
+
+    #[test]
+    fn no_marker_is_ever_read() {
+        let marker = format!("{}/subagents/{C}.json", sg(P));
+        for inner in [
+            agy_tree().file(&marker, "{}"),
+            agy_tree().unreadable(&marker, Node::File),
+        ] {
+            let files = Watching {
+                inner,
+                read: RefCell::new(Vec::new()),
+            };
+            assert_eq!(parent_of(&files, BRAIN, &t(C)), Some(PathBuf::from(t(P))));
+            assert!(files.read.borrow().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_child_named_alone_finds_its_parent_beside_it() {
+        let files = agy_tree();
+        let claims = claims_of(&files, &t(C));
+        assert_eq!(claims.entries.len(), 1);
+        let claim = &claims.entries[0];
+        assert_eq!(claim.belongs_to(), Some(Path::new(&t(P))));
+        let held = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("id");
+        let asked = RefCell::new(Vec::new());
+        let kept = |path: &Path| {
+            asked.borrow_mut().push(path.to_path_buf());
+            Some(held)
+        };
+        assert_eq!(
+            Session::default().propose(claim, AGY_SUBAGENT, &kept),
+            Proposal {
+                id: None,
+                id_label: Some(held)
+            }
+        );
+        assert_eq!(*asked.borrow(), [PathBuf::from(t(P))]);
+    }
+
+    #[test]
+    fn a_subagents_folder_that_cannot_be_listed_is_refused_and_the_walk_goes_on() {
+        let subagents = format!("{}/subagents", sg(P));
+        let files = agy_tree().unreadable(&subagents, Node::Folder);
+        let claims = claims_of(&files, BRAIN);
+        let found: Vec<&Path> = claims
+            .entries
+            .iter()
+            .map(crate::kind::Claim::label)
+            .collect();
+        assert!(found.contains(&Path::new(&t(P))) && found.contains(&Path::new(&t(C))));
+        assert_eq!(claims.refused.len(), 1);
+        assert_eq!(claims.refused[0].0, PathBuf::from(&subagents));
+        assert!(claims.refused[0].1.starts_with("cannot read: "));
+    }
+
+    struct Forbidding(Memory);
+
+    impl Files for Forbidding {
+        fn canonical(&self, path: &Path) -> std::io::Result<PathBuf> {
+            self.0.canonical(path)
+        }
+        fn node(&self, path: &Path) -> std::io::Result<Node> {
+            Self::refuse(path)?;
+            self.0.node(path)
+        }
+        fn list(&self, folder: &Path) -> std::io::Result<Vec<std::ffi::OsString>> {
+            Self::refuse(folder)?;
+            self.0.list(folder)
+        }
+        fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+            self.0.read(path)
+        }
+        fn stamp(&self, path: &Path) -> std::io::Result<bilbo_store::entries::Stamp> {
+            self.0.stamp(path)
+        }
+    }
+
+    impl Forbidding {
+        fn refuse(path: &Path) -> std::io::Result<()> {
+            if path
+                .file_name()
+                .is_some_and(|name| name == ".system_generated")
+            {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_uuid_folder_that_lists_no_system_generated_is_never_asked_for_it() {
+        let p = "/h/.claude/projects";
+        let files = Forbidding(projects());
+        let claims = claims_of(&files, p);
+        assert!(claims.refused.is_empty(), "{:?}", claims.refused);
+        assert_eq!(
+            claimed(&files, p),
+            [
+                format!("{p}/-h-src-garden/{MAIN}.jsonl"),
+                format!("{p}/-h-src-tools/{OTHER}.jsonl"),
+                format!("{p}/-h-src-garden/{MAIN}/subagents/agent-ad63c2b3c9e7a4b3d.jsonl"),
+                format!("{p}/-h-src-garden/{MAIN}/subagents/workflows/wf_1/agent-b2.jsonl"),
+            ]
+        );
     }
 }

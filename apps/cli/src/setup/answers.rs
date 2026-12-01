@@ -1694,15 +1694,15 @@ mod tests {
         let row = |bytes: String, want: &str| assert_eq!(bytes, want, "{bytes:?}");
         row(
             whole("", &NO, |_| {}, |_| {}),
-            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = false\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = false\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         row(
             whole("", &["enter", "n", "y", "enter", "enter"], |_| {}, |_| {}),
-            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = '/home/me/.local/bin/claude'\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = '/home/me/.local/bin/claude'\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         row(
             whole("", &API, |_| {}, |_| {}),
-            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[llm.anthropic.api]\nkey_command = ['/bin/sh']\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[llm.anthropic.api]\nkey_command = ['/bin/sh']\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         let mut empty = API.to_vec();
         empty.remove(5);
@@ -1714,11 +1714,11 @@ mod tests {
                 |shown| shown.model.providers[0].command = Command::Own,
                 |_| {},
             ),
-            "[llm.anthropic.api]\nkey_command = ['x']\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[llm.anthropic.api]\nkey_command = ['x']\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         row(
             whole("", &empty, |_| {}, |_| {}),
-            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = false\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[derive]\nenabled = false\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"api\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         let by_tool = "[derive]\nenabled = false\n\n[llm]\nprovider = \"openai\"\n\n[llm.openai]\nvia = \"tool\"\n";
         row(
@@ -1731,7 +1731,7 @@ mod tests {
                 },
                 |_| {},
             ),
-            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"openai\"\n\n[llm.openai]\nvia = \"tool\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
+            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"openai\"\n\n[llm.openai]\nvia = \"tool\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"/Users/you/.local/share/bilbo/notes\"\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.local/share/bilbo/notes\"\nkind = \"markdown\"\n",
         );
         let (answers, _) = written(
             &[" ", "down", " ", "down", " ", "enter", "n", "enter"],
@@ -1799,6 +1799,9 @@ mod tests {
                     shown.notes = None;
                     for tool in &mut shown.tools {
                         tool.found = tool.word == "agy";
+                        if tool.found {
+                            tool.sessions = None;
+                        }
                     }
                     if declared {
                         shown.declares = true;
@@ -1858,6 +1861,9 @@ mod tests {
             shown.notes = None;
             for tool in &mut shown.tools {
                 tool.found = tool.word == "agy";
+                if tool.found {
+                    tool.sessions = None;
+                }
             }
         };
         let (state, around) = walked(&[" ", "enter", "enter"], only_agy);
@@ -1874,6 +1880,66 @@ mod tests {
         assert_eq!(
             text("", &around, &answers),
             "[setup.agy]\nenabled = false\n"
+        );
+    }
+
+    #[test]
+    fn a_first_save_writes_antigravitys_table_though_its_switch_is_set() {
+        let read = "[setup.agy]\nenabled = true\n";
+        let tweak = |shown: &mut sc::Now| {
+            shown.notes = None;
+            for tool in &mut shown.tools {
+                if tool.word == "agy" {
+                    tool.switch = sc::Decided::Set;
+                }
+            }
+        };
+        let quiet = |around: &mut Now| {
+            around.notes.write = false;
+            around.notes.destination = None;
+        };
+        let (state, _) = walked(&NO, tweak);
+        let listed: Vec<&str> = state.listed().iter().map(|tool| tool.word).collect();
+        assert_eq!(listed, ["claude", "codex"]);
+        let bytes = whole(read, &NO, tweak, quiet);
+        assert!(bytes.starts_with(read), "{bytes:?}");
+        assert_eq!(bytes.matches("[setup.agy]").count(), 1, "{bytes:?}");
+        assert!(
+            bytes.ends_with(
+                "\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n"
+            ),
+            "{bytes:?}"
+        );
+    }
+
+    #[test]
+    fn unchecking_antigravity_takes_its_table_out_and_writes_its_switch() {
+        let read = "[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n";
+        let tweak = |shown: &mut sc::Now| {
+            shown.ask = true;
+            shown.notes = None;
+            shown.declares = true;
+            shown.tables = shown
+                .tools
+                .iter()
+                .filter_map(|tool| tool.sessions.clone())
+                .map(|path| sc::Table {
+                    path,
+                    kind: Some("session".to_owned()),
+                    folder: true,
+                    guarded: false,
+                })
+                .collect();
+        };
+        let parts = ["down", "down", " ", "enter", "enter", "enter", "enter"];
+        let (_, _, built) = read_text(read, &parts, tweak, |around| {
+            around.notes.write = false;
+            around.notes.destination = None;
+        });
+        let bytes = String::from_utf8(built.expect("built").bytes.expect("a save")).expect("utf8");
+        assert_eq!(
+            bytes,
+            "[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[setup.agy]\nenabled = false\n"
         );
     }
 
@@ -1941,7 +2007,7 @@ mod tests {
             })
             .map(|tool| crate::setup::texts::name_of(tool.word).to_owned())
             .collect();
-        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept.len(), 3, "{kept:?}");
         let line = format!(
             "Keep a copy of your {} sessions on this machine",
             crate::setup::texts::join_and(&kept)
@@ -2341,7 +2407,7 @@ mod tests {
     #[test]
     fn the_agents_folder_is_what_the_skill_will_read() {
         let own = "/Users/you/.local/share/bilbo/notes";
-        let defaults = "[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n";
+        let defaults = "[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n";
         let table =
             |folder: &str| format!("[[follow]]\npath = \"{folder}\"\nkind = \"markdown\"\n");
         let (bytes, followed, seen) = notes_run("", &[], None);
@@ -2644,7 +2710,7 @@ mod tests {
         let plain = whole(by_tool, &login, in_force, quiet);
         assert_eq!(
             plain,
-            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n"
+            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n"
         );
         let by_key = "[derive]\nenabled = true\n\n[llm]\nprovider = \"openai\"\n";
         let up = ["enter", "n", "y", "up", "up", "enter", "enter"];
@@ -2656,7 +2722,7 @@ mod tests {
         );
         assert_eq!(
             moved,
-            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = '/home/me/.local/bin/claude'\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n"
+            "[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = true\n\n[setup.agy]\nenabled = true\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = '/home/me/.local/bin/claude'\n\n[[follow]]\npath = \"/Users/you/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/Users/you/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n"
         );
     }
 }

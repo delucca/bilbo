@@ -17,7 +17,8 @@
 [2m│[22m
 [2m●  An AI model can read your finished sessions and write notes about them for[22m
 [2m│  later sessions. If you say yes, bilbo sends the text of all your finished[22m
-[2m│  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.[22m
+[2m│  Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account[22m
+[2m│  you pick next.[22m
 [2m│[22m
 [2m◇  Should a model write notes about your sessions?[22m
 [2m│  Yes[22m
@@ -30,16 +31,15 @@
 [2m◇  Setup will ────────────────────────────────────────────────────────────────╮[22m
 [2m│                                                                             │[22m
 [2m│  Add bilbo to Claude Code and Antigravity                                   │[22m
-[2m│  Keep a copy of your Claude Code sessions on this machine                   │[22m
-[2m│  Leave Antigravity's sessions alone: bilbo can't read them yet              │[22m
+[2m│  Keep a copy of your Claude Code and Antigravity sessions on this machine   │[22m
 [2m│  Search your notes in ~/vault and ~/Field Notes, and never change them      │[22m
 [2m│  Save the notes your agents write in ~/.local/share/bilbo/notes             │[22m
-[2m│  Send text from your finished Claude Code sessions to Anthropic for AI      │[22m
-[2m│    notes                                                                    │[22m
+[2m│  Send text from your finished Claude Code and Antigravity sessions to       │[22m
+[2m│    Anthropic for AI notes                                                   │[22m
 [2m│  Use claude-sonnet-5-5 with your Claude Code login                          │[22m
 [2m│  Check every 10 minutes for new sessions and changes in your notes folders  │[22m
-[2m│  Check every 30 minutes for finished Claude Code sessions that still need   │[22m
-[2m│    notes                                                                    │[22m
+[2m│  Check every 30 minutes for finished Claude Code and Antigravity sessions   │[22m
+[2m│    that still need notes                                                    │[22m
 [2m│                                                                             │[22m
 [2m├─────────────────────────────────────────────────────────────────────────────╯[22m
 [2m│[22m

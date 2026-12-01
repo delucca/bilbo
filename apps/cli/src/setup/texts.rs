@@ -27,8 +27,7 @@ pub const NOTES_INFO: [&str; 2] = [
 ];
 pub const NO_FOLDERS: &str =
     "bilbo looked for an Obsidian vault and a ~/Notes folder, and found neither.";
-pub const NO_SESSIONS: &str =
-    "Neither Claude Code nor Codex is checked, so setup skips the AI notes part.";
+pub const NO_SESSIONS: &str = "No tool is checked, so setup skips the AI notes part.";
 pub const NO_SESSIONS_KEPT: &str =
     "bilbo isn't set to keep any sessions, so setup skips the AI notes part.";
 pub const NO_FOLDERS_SUGGESTED: [&str; 2] = [
@@ -392,7 +391,6 @@ pub const ALLOW_CODEX: &str = "Allow Codex to run the plugin's two commands auto
 pub const KEEP_MORE: &str = "Keep a copy of sessions from other places your settings name";
 pub const KEEP_MAYBE: &str = "Keep a copy of any sessions found in other places your settings name";
 pub const NO_NEW_SESSIONS: &str = "Collect no new sessions";
-pub const LEAVE_AGY: &str = "Leave Antigravity's sessions alone: bilbo can't read them yet";
 pub const NO_TIMER_SYSTEM: &str =
     "Skip scheduling background checks because bilbo can't schedule them here";
 pub const SPIN_NOTES: &str = "Preparing the folder for your agents' notes";

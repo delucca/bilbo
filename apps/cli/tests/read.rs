@@ -25,7 +25,11 @@ mod summaries;
 const CLAUDE: &str = "8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b";
 const OLDER: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
 const CODEX: &str = "019a5b3c-2d4e-7f60-8a1b-3c5d7e9f0a2b";
-const SESSIONS: [(&str, &[u8]); 6] = [
+const AGY_P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+const AGY_C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+const AGY_MARKER: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json");
+const SESSIONS: [(&str, &[u8]); 8] = [
     (
         "claude/p/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
         include_bytes!(
@@ -57,6 +61,14 @@ const SESSIONS: [(&str, &[u8]); 6] = [
     (
         "cursor/0e1d2c3b-4a59-4687-b6a5-a4b3c2d1e0f9.jsonl",
         include_bytes!("../../../libs/entries/rust/fixtures/session/cursor-session.jsonl"),
+    ),
+    (
+        "agy/brain/3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b/.system_generated/logs/transcript_full.jsonl",
+        include_bytes!("../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl"),
+    ),
+    (
+        "agy/brain/1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d/.system_generated/logs/transcript_full.jsonl",
+        include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl"),
     ),
 ];
 /// One frontmatter id each: the other Markdown fixtures share `crlf.md`'s.
@@ -213,6 +225,10 @@ impl Scratch {
         for (name, bytes) in SESSIONS {
             scratch.write(&format!("sessions/{name}"), bytes);
         }
+        scratch.write(
+            &format!("sessions/agy/brain/{AGY_P}/.system_generated/subagents/{AGY_C}.json"),
+            AGY_MARKER,
+        );
         for (name, bytes) in NOTES {
             scratch.write(&format!("notes/{name}"), bytes);
         }
@@ -2312,4 +2328,112 @@ fn a_summarys_row_counts_in_the_pages_budget() {
     assert!(outline_lines(&after.stdout) >= 1, "{}", after.stdout);
     assert!(outline_lines(&after.stdout) < outline_lines(&before.stdout));
     assert!(more(&after.stdout) < first_more);
+}
+
+fn agy_label(scratch: &Scratch, id: &str) -> String {
+    scratch.path(&format!(
+        "sessions/agy/brain/{id}/.system_generated/logs/transcript_full.jsonl"
+    ))
+}
+
+#[test]
+fn an_agy_conversation_reads_by_its_uuid_or_eight_characters_of_it() {
+    let scratch = Scratch::remembered("read_agy");
+    for reference in [
+        AGY_P.to_owned(),
+        AGY_P.to_uppercase(),
+        AGY_P[..8].to_owned(),
+    ] {
+        let run = scratch.bilbo.run(&["read", &format!("{reference}#r15")]);
+        assert_eq!(run.code, 0, "{reference}: {:?}", run.stderr);
+        assert_eq!(
+            run.stdout,
+            "#r15 user: Now water it.\nend: #r15 of 17 records\n"
+        );
+    }
+    let outline = scratch.bilbo.run(&["read", AGY_P]);
+    assert_eq!(outline.code, 0, "{:?}", outline.stderr);
+    let text = &outline.stdout;
+    assert!(text.contains("\nkind: session\n"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "\nlabel: file:{} (capture)\n",
+            agy_label(&scratch, AGY_P)
+        )),
+        "{text}"
+    );
+    assert_eq!(text.matches("\nlabel: ").count(), 1, "{text}");
+    assert!(text.contains("\nstarted: 2026-11-08 09:00 UTC\n"), "{text}");
+    assert!(text.contains("\nrecords: 17\n"), "{text}");
+    assert!(
+        text.ends_with(
+            "outline:\n#r1 user: Mulch the north bed, then tell me how many bags are left in the shed.\n\
+             #r14 compact summary: # Resuming from a checkpoint\n#r15 user: Now water it.\n\
+             end: #r1-17 of 17 records\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_agy_page_prints_each_step_under_its_label() {
+    let scratch = Scratch::remembered("read_agy_page");
+    let page = scratch.bilbo.run(&["read", &format!("{AGY_P}#r3-4")]);
+    assert_eq!(page.code, 0, "{:?}", page.stderr);
+    assert_eq!(
+        page.stdout,
+        "#r3 assistant: I'll count the bags first.\ntool_use run_command:\n\
+         CommandLine: ls shed/mulch\nCwd: /home/me/src/garden\nWaitMsBeforeAsync: 1000\n\
+         toolAction: Listing the shed\ntoolSummary: List the mulch bags\n\
+         #r4 tool_result run_command:\nThe command completed with exit code 0.\nOutput:\n\
+         bark-1\nbark-2\nbark-3\nbark-4\nend: #r3-4 of 17 records\n"
+    );
+}
+
+#[test]
+fn an_agy_subagent_reads_by_its_own_uuid_and_names_its_main_conversation() {
+    let scratch = Scratch::remembered("read_agy_child");
+    let parent = entry(&scratch, AGY_P);
+    let outline = scratch.bilbo.run(&["read", AGY_C]);
+    assert_eq!(outline.code, 0, "{:?}", outline.stderr);
+    assert!(
+        outline
+            .stdout
+            .contains(&format!("\nlabel: bilbo:{parent}\n")),
+        "{}",
+        outline.stdout
+    );
+    assert!(
+        outline.stdout.contains(&format!(
+            "\n#r1 system: The following is your task, from the conversation {AGY_P}.\n"
+        )),
+        "{}",
+        outline.stdout
+    );
+    let main = scratch.bilbo.run(&["read", AGY_P]);
+    assert!(!main.stdout.contains("your task"), "{}", main.stdout);
+}
+
+#[test]
+fn a_prefix_an_agy_conversation_shares_with_a_claude_code_session_names_both() {
+    let scratch = Scratch::remembered("read_agy_prefix");
+    let other = "sessions/claude/p/3f9d2c1a-1111-4222-8333-444455556666.jsonl";
+    scratch.write(other, SESSIONS[0].1);
+    let kept = scratch.bilbo.run(&["remember", &scratch.path("sessions")]);
+    assert_eq!(kept.code, 0, "{:?}", kept.stderr);
+    let run = scratch.bilbo.run(&["read", "3f9d2c1a"]);
+    assert_eq!(run.code, 2, "{:?}", run.stderr);
+    let line = run.stderr.first().expect("a line");
+    assert!(
+        line.starts_with("bilbo: 3f9d2c1a names 2 entries: ")
+            && line.ends_with("; give the id of one")
+            && line.contains(&format!("file:{}", agy_label(&scratch, AGY_P)))
+            && line.contains(&format!("file:{}", scratch.path(other))),
+        "{line}"
+    );
+    for reference in ["3f9d2c1a-6", AGY_P] {
+        let run = scratch.bilbo.run(&["read", reference]);
+        assert_eq!(run.code, 0, "{reference}: {:?}", run.stderr);
+        assert!(run.stdout.contains("\nrecords: 17\n"), "{}", run.stdout);
+    }
 }

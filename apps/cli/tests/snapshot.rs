@@ -1724,7 +1724,7 @@ fn walked() -> bilbo_cli::setup::screen::State {
         tools: vec![
             tool("claude", Some("/Users/you/.claude/projects")),
             tool("codex", Some("/Users/you/.codex/sessions")),
-            tool("agy", None),
+            tool("agy", Some("/Users/you/.gemini/antigravity-cli/brain")),
         ],
         declares: false,
         tables: Vec::new(),

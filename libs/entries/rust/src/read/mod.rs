@@ -265,22 +265,36 @@ impl From<StoreError> for Error {
     }
 }
 
-/// A note named for a UUID is no session.
 fn names(label: &CaptureLabel, prefix: &str) -> bool {
-    let Some(name) = label
-        .path()
-        .and_then(|path| path.file_name())
-        .and_then(|name| name.to_str())
-    else {
+    let Some(path) = label.path() else {
         return false;
     };
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let starts = |uuid: &str| {
+        uuid.len() == refs::UUID
+            && refs::is_session(uuid)
+            && uuid.to_ascii_lowercase().starts_with(prefix)
+    };
+    if name == "transcript_full.jsonl" {
+        let mut above = path.ancestors().skip(1).map(|folder| {
+            folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+        });
+        return above.next() == Some("logs")
+            && above.next() == Some(".system_generated")
+            && above.next().is_some_and(starts);
+    }
     let Some(stem) = name.strip_suffix(".jsonl") else {
         return false;
     };
     stem.len()
         .checked_sub(refs::UUID)
         .and_then(|start| stem.get(start..))
-        .is_some_and(|uuid| refs::is_session(uuid) && uuid.to_ascii_lowercase().starts_with(prefix))
+        .is_some_and(starts)
 }
 
 fn named(prefix: &str, entries: &dyn Entries) -> Result<Vec<(Id, CaptureLabel)>, StoreError> {
@@ -764,6 +778,67 @@ mod tests {
     }
 
     #[test]
+    fn a_conversations_transcript_is_named_by_its_folders_uuid() {
+        const UUID: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+        let label = |path: &str| CaptureLabel::file(Path::new(path)).expect("a label");
+        let brain = "/h/.gemini/antigravity-cli/brain";
+        for folder in [UUID.to_owned(), UUID.to_uppercase()] {
+            let transcript = label(&format!(
+                "{brain}/{folder}/.system_generated/logs/transcript_full.jsonl"
+            ));
+            assert!(names(&transcript, UUID));
+            assert!(names(&transcript, &UUID[..8]));
+            assert!(!names(&transcript, "3f9d2c1b"));
+            assert!(!names(&transcript, "1a7c0e5d"));
+        }
+        for path in [
+            format!("{brain}/{UUID}/.system_generated/logs/transcript.jsonl"),
+            format!("{brain}/{UUID}/.system_generated/logs/chunks/transcript_full/1.jsonl"),
+            format!("{brain}/{UUID}/scratch/transcript_full.jsonl"),
+            format!("{brain}/{UUID}/.system_generated/transcript_full.jsonl"),
+            format!("{brain}/x/.system_generated/logs/transcript_full.jsonl"),
+            format!("{brain}/{UUID}x/.system_generated/logs/transcript_full.jsonl"),
+        ] {
+            assert!(!names(&label(&path), &UUID[..8]), "{path}");
+        }
+        let written =
+            CaptureLabel::new("note:01JC5Q3V7XKM4P8R2T6W9YB0DE".to_owned()).expect("a label");
+        assert!(!names(&written, &UUID[..8]));
+        let held = label(&format!(
+            "{brain}/{UUID}/.system_generated/logs/transcript_full.jsonl"
+        ));
+        let forgotten = crate::forget::Forgotten {
+            id: Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("id"),
+            held: bilbo_store::entries::Mark::of(b"a transcript\n"),
+            had: held,
+        }
+        .label();
+        assert!(!names(&forgotten, &UUID[..8]));
+        for path in [
+            format!(
+                "{brain}/{}/.system_generated/logs/transcript_full.jsonl",
+                &UUID[..8]
+            ),
+            format!("{brain}/{UUID}/scratch/logs/transcript_full.jsonl"),
+            format!("{brain}/{UUID}/.system_generated/tasks/transcript_full.jsonl"),
+        ] {
+            assert!(!names(&label(&path), &UUID[..8]), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_file_below_a_uuid_folder_is_named_by_no_id_unless_it_is_the_transcript() {
+        const UUID: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+        let label = |path: &str| CaptureLabel::file(Path::new(path)).expect("a label");
+        for path in [
+            format!("/p/{UUID}/subagents/agent-a1.jsonl"),
+            format!("/p/{UUID}/subagents/workflows/wf_1/agent-b2.jsonl"),
+        ] {
+            assert!(!names(&label(&path), &UUID[..8]), "{path}");
+        }
+    }
+
+    #[test]
     fn a_label_names_a_session_when_its_file_name_ends_in_that_uuid() {
         const UUID: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
         let label = |path: &str| CaptureLabel::file(Path::new(path)).expect("a label");
@@ -861,6 +936,7 @@ mod tests {
     #[test]
     fn every_entry_kept_from_a_sessions_file_is_named_by_its_id() {
         const UUID: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
+        const CONVERSATION: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
         let label = |path: &str| CaptureLabel::file(Path::new(path)).expect("a label");
         let first = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("id");
         let second = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DF").expect("id");
@@ -904,6 +980,43 @@ mod tests {
         let eight = Target::Session(UUID[..8].to_owned());
         assert!(matches!(
             resolve(&eight, 5, &kept),
+            Err(Error::Ambiguous { .. })
+        ));
+        let transcript = |folder: &str, brain: &str| {
+            label(&format!(
+                "/h/{brain}/{folder}/.system_generated/logs/transcript_full.jsonl"
+            ))
+        };
+        let agy = Kept {
+            held: vec![
+                (third, transcript(&CONVERSATION.to_uppercase(), "b")),
+                (first, transcript(CONVERSATION, "a")),
+            ],
+            asked: std::cell::RefCell::new(Vec::new()),
+        };
+        for given in [CONVERSATION.to_owned(), CONVERSATION.to_uppercase()] {
+            let found = kept_from(&given, &agy).expect("a lookup");
+            assert_eq!(
+                found.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                [first, third]
+            );
+        }
+        let single = Kept {
+            held: vec![(first, transcript(CONVERSATION, "a"))],
+            asked: std::cell::RefCell::new(Vec::new()),
+        };
+        let eight = Target::Session(CONVERSATION[..8].to_owned());
+        assert_eq!(resolve(&eight, 5, &single).expect("one entry"), first);
+        let error = resolve(&eight, 5, &agy).expect_err("two entries");
+        let text = error.to_string();
+        assert!(
+            text.contains("names 2 entries")
+                && text.contains("/h/a/")
+                && text.contains(&format!("/h/b/{}/", CONVERSATION.to_uppercase())),
+            "{text}"
+        );
+        assert!(matches!(
+            resolve(&Target::Session(CONVERSATION.to_owned()), 5, &agy),
             Err(Error::Ambiguous { .. })
         ));
     }

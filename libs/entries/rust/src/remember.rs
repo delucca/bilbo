@@ -366,10 +366,6 @@ enum Step {
     NotAFile,
 }
 
-/// Unchanged size and mtime: not read. The stamp is taken before the read, so a write during it
-/// shows next run. An entry without an id label proposes one again, so a subagent kept before its
-/// session gets it once it grows. A kind may move an entry from one of its files to another
-/// between two looks, so a claim whose files are all gone is looked at once more.
 fn keep_file(
     kind: &dyn Kind,
     claim: &Claim,
@@ -516,12 +512,12 @@ fn look(
     let mut head = entry.head.copied();
     let proposal = if head.is_some() {
         Proposal {
-            id: kind.propose(claim.label(), records, &|_| None).id,
+            id: kind.propose(claim, records, &|_| None).id,
             id_label: None,
         }
     } else {
         let entries: &dyn Entries = entries;
-        kind.propose(claim.label(), records, &|other| kept(entries, other))
+        kind.propose(claim, records, &|other| kept(entries, other))
     };
     let holder = match proposal.id {
         Some(id) if head.is_none_or(|head| head.id != id) => entries.meta(id)?,
@@ -589,7 +585,7 @@ fn look(
         Ok(captured) => {
             let (adopted, tagged) = match head {
                 Some(head) => {
-                    let adopted = adopt(kind, claim.label(), records, head.id, entries)?;
+                    let adopted = adopt(kind, claim, records, head.id, entries)?;
                     match declared(entry.tags, head.id, entries)? {
                         Ok((tagged, bytes)) => (adopted + bytes, tagged),
                         Err(reason) => return Ok(refused(reason)),
@@ -880,7 +876,9 @@ fn gives_way(kind: &dyn Kind, holder: &Meta, file: &Path, files: &dyn Files) -> 
             let Some(records) = bytes.get(..ends.last().copied().unwrap_or(0)) else {
                 return false;
             };
-            kind.propose(old, records, &|_| None).id != Some(holder.id)
+            kind.propose(&Claim::file(old.to_path_buf()), records, &|_| None)
+                .id
+                != Some(holder.id)
         }
     }
 }
@@ -959,7 +957,7 @@ fn declared(
 
 fn adopt(
     kind: &dyn Kind,
-    path: &Path,
+    claim: &Claim,
     records: &[u8],
     id: Id,
     entries: &mut dyn Entries,
@@ -969,7 +967,7 @@ fn adopt(
     };
     let found = {
         let entries: &dyn Entries = entries;
-        kind.propose(path, records, &|other| kept(entries, other))
+        kind.propose(claim, records, &|other| kept(entries, other))
             .id_label
             .filter(|found| *found != id)
     };
@@ -1359,7 +1357,7 @@ mod tests {
             }
             fn propose(
                 &self,
-                _: &Path,
+                _: &Claim,
                 _: &[u8],
                 _: &dyn Fn(&Path) -> Option<bilbo_store::id::Id>,
             ) -> Proposal {

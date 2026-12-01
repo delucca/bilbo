@@ -50,6 +50,15 @@ const SECOND_BYTES: &[u8] = include_bytes!(
     "../../../libs/entries/rust/fixtures/session/rollout-2026-11-07T08-00-00-019a5b3c-2d4e-7f60-8a1b-3c5d7e9f0a2b.jsonl"
 );
 
+const AGY: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl");
+const AGY_SUBAGENT: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl");
+const AGY_MARKER: &[u8] =
+    include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json");
+const PARENT: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+const CHILD: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+
 struct Sandbox {
     dir: PathBuf,
 }
@@ -84,6 +93,38 @@ impl Sandbox {
 
     fn home(&self) -> PathBuf {
         self.dir.join("home")
+    }
+
+    fn skipped(&self) -> String {
+        format!(
+            "bilbo: skipped {}: no such file or folder",
+            text(&self.brain())
+        )
+    }
+
+    fn brain(&self) -> PathBuf {
+        self.home().join(".gemini/antigravity-cli/brain")
+    }
+
+    fn generated(&self, id: &str) -> PathBuf {
+        self.brain().join(id).join(".system_generated")
+    }
+
+    fn transcript(&self, id: &str) -> PathBuf {
+        self.generated(id).join("logs/transcript_full.jsonl")
+    }
+
+    fn conversations(&self) {
+        write(&self.transcript(PARENT), AGY);
+        write(&self.transcript(CHILD), AGY_SUBAGENT);
+        write(
+            &self
+                .generated(PARENT)
+                .join(format!("subagents/{CHILD}.json")),
+            AGY_MARKER,
+        );
+        settle(&self.transcript(PARENT));
+        settle(&self.transcript(CHILD));
     }
 
     fn projects(&self) -> PathBuf {
@@ -330,7 +371,8 @@ fn a_run_that_finds_the_again_flag_runs_the_follows_once_more_before_it_stops() 
     assert_eq!(
         run.stderr,
         [
-            "bilbo: ran the follows again for another bilbo: new 4, appended 0, new generation 0, unchanged 0, refused 0"
+            sandbox.skipped(),
+            "bilbo: ran the follows again for another bilbo: new 4, appended 0, new generation 0, unchanged 0, refused 0".to_owned()
         ]
     );
     assert_eq!(sandbox.meta(&sandbox.rollout()).kind, "session");
@@ -358,7 +400,10 @@ fn refresh_keeps_what_a_followed_session_gained_and_indexes_it() {
     let more = b"{\"type\":\"user\",\"message\":{\"content\":\"one more\"}}\n";
     fs::write(sandbox.main(), [CLAUDE, more].concat()).expect("the session grows");
     let next = sandbox.refresh();
-    assert_eq!((next.code, next.stderr.clone()), (0, Vec::<String>::new()));
+    assert_eq!(
+        (next.code, next.stderr.clone()),
+        (0, vec![sandbox.skipped()])
+    );
     assert_eq!(
         next.stdout.lines().next(),
         Some(counts(0, 1, 0, 3, 0).as_str())
@@ -1231,7 +1276,7 @@ fn a_session_whose_file_is_gone_keeps_its_entry_and_its_records() {
 
     let run = sandbox.refresh();
     assert_eq!(run.code, 0, "{:?}", run.stderr);
-    assert_eq!(run.stderr, Vec::<String>::new());
+    assert_eq!(run.stderr, vec![sandbox.skipped()]);
     assert_eq!(
         run.stdout.lines().next(),
         Some(counts(0, 0, 0, kept - 2, 0).as_str())
@@ -1450,6 +1495,7 @@ fn two_follow_saves_at_once_keep_both_follows_and_the_files_own_bytes() {
             "# mine\n[store]\ncompression = 3\n\n\
              [[follow]]\npath = \"{home}/.claude/projects\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{home}/.codex/sessions\"\nkind = \"session\"\n\n\
+             [[follow]]\npath = \"{home}/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{}\"\nkind = \"markdown\"\n\n\
              [[follow]]\npath = \"{}\"\nkind = \"markdown\"\n",
             text(&first.path),
@@ -1881,7 +1927,7 @@ fn a_followed_rollout_file_stays_followed_when_codex_packs_or_unpacks_it() {
         run.stdout.lines().next(),
         Some(counts(0, 0, 0, 5, 0).as_str())
     );
-    assert_eq!(run.stderr, Vec::<String>::new());
+    assert_eq!(run.stderr, vec![sandbox.skipped()]);
     fs::remove_file(Path::new(&name)).expect("Codex unpacks it");
     write(&followed, CODEX);
     let run = sandbox.refresh();
@@ -1891,4 +1937,285 @@ fn a_followed_rollout_file_stays_followed_when_codex_packs_or_unpacks_it() {
         "{:?}",
         run.stderr
     );
+}
+
+fn agy_run(sandbox: &Sandbox, target: &Path, kind: Option<&str>) -> Run {
+    let target = text(target);
+    match kind {
+        Some(kind) => sandbox.run(&[target, "--kind", kind]),
+        None => sandbox.run(&[target]),
+    }
+}
+
+#[test]
+fn a_brain_folder_keeps_each_conversation_and_a_subagent_names_its_main_conversation() {
+    let sandbox = Sandbox::new("brain");
+    sandbox.conversations();
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(2, 0, 0, 0, 0).as_str())
+    );
+    assert!(
+        run.stdout
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("records 22, ")),
+        "{}",
+        run.stdout
+    );
+    let parent = sandbox.meta(&sandbox.transcript(PARENT));
+    let child = sandbox.meta(&sandbox.transcript(CHILD));
+    assert_eq!(
+        (parent.kind.as_str(), child.kind.as_str()),
+        ("session", "session")
+    );
+    assert_eq!(parent.labels.id, None);
+    assert_eq!(child.labels.id, Some(parent.id));
+    let again = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(
+        again.stdout.lines().next(),
+        Some(counts(0, 0, 0, 2, 0).as_str())
+    );
+}
+
+#[test]
+fn a_grown_conversation_appends_its_new_steps() {
+    let sandbox = Sandbox::new("brain_grown");
+    sandbox.conversations();
+    agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    let file = sandbox.transcript(PARENT);
+    write(
+        &file,
+        [AGY, b"{\"step_index\":17,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-11-08T09:17:00Z\",\"input_tokens\":1200,\"cache_read_tokens\":900,\"output_tokens\":40,\"content\":\"Done.\"}\n"].concat(),
+    );
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(0, 1, 0, 1, 0).as_str())
+    );
+    assert!(
+        run.stdout
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("records 1, ")),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn an_agy_subagent_kept_before_its_main_conversation_gets_its_id_label_when_a_run_reads_it_again() {
+    let sandbox = Sandbox::new("brain_child_first");
+    sandbox.conversations();
+    let child = sandbox.transcript(CHILD);
+    assert_eq!(agy_run(&sandbox, &child, None).code, 0);
+    assert_eq!(sandbox.meta(&child).labels.id, None);
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 1, 0).as_str())
+    );
+    assert_eq!(
+        sandbox.meta(&child).labels.id,
+        None,
+        "not read, so it waits"
+    );
+    write(
+        &child,
+        [AGY_SUBAGENT, b"{\"step_index\":5,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"created_at\":\"2026-11-08T09:15:00Z\",\"input_tokens\":1200,\"cache_read_tokens\":900,\"output_tokens\":40,\"content\":\"Done.\"}\n"].concat(),
+    );
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(0, 1, 0, 1, 0).as_str())
+    );
+    assert_eq!(
+        sandbox.meta(&child).labels.id,
+        Some(sandbox.meta(&sandbox.transcript(PARENT)).id)
+    );
+}
+
+#[test]
+fn an_agy_subagent_named_alone_after_its_main_conversation_names_it_at_once() {
+    let sandbox = Sandbox::new("brain_child_after");
+    sandbox.conversations();
+    assert_eq!(agy_run(&sandbox, &sandbox.transcript(PARENT), None).code, 0);
+    let run = agy_run(&sandbox, &sandbox.transcript(CHILD), None);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 0, 0).as_str())
+    );
+    assert_eq!(
+        sandbox.meta(&sandbox.transcript(CHILD)).labels.id,
+        Some(sandbox.meta(&sandbox.transcript(PARENT)).id)
+    );
+}
+
+#[test]
+fn a_packed_agy_transcript_keeps_nothing() {
+    let sandbox = Sandbox::new("brain_packed");
+    let packed = sandbox
+        .generated(PARENT)
+        .join("logs/transcript_full.jsonl.zst");
+    write(&packed, b"not read");
+    write(&sandbox.transcript(CHILD), AGY_SUBAGENT);
+    settle(&sandbox.transcript(CHILD));
+    let run = agy_run(&sandbox, &packed, Some("session"));
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [format!(
+            "bilbo: nothing to keep: session claims no file under {}",
+            text(&packed)
+        )]
+    );
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 0, 0).as_str())
+    );
+}
+
+#[test]
+fn a_brain_folder_with_a_markdown_file_in_a_scratch_needs_its_kind_named() {
+    let sandbox = Sandbox::new("brain_scratch_md");
+    sandbox.conversations();
+    write(
+        &sandbox.brain().join(PARENT).join("scratch/notes.md"),
+        "# Notes\nwater\n",
+    );
+    let run = agy_run(&sandbox, &sandbox.brain(), None);
+    assert_eq!(run.code, 2, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr.first().map(String::as_str),
+        Some(
+            format!(
+                "bilbo: several kinds claim files under {}: markdown and session; choose one with --kind",
+                text(&sandbox.brain())
+            )
+            .as_str()
+        )
+    );
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(2, 0, 0, 0, 0).as_str())
+    );
+}
+
+#[test]
+fn a_step_folder_with_a_content_md_is_the_markdown_kinds() {
+    let sandbox = Sandbox::new("brain_step");
+    sandbox.conversations();
+    let step = sandbox.generated(PARENT).join("steps/3");
+    write(&step.join("content.md"), "# Beds\nwater them\n");
+    write(&step.join("output.txt"), "out");
+    let run = agy_run(&sandbox, &step, None);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 0, 0).as_str())
+    );
+    assert_eq!(sandbox.meta(&step.join("content.md")).kind, "markdown");
+    let run = agy_run(&sandbox, &step, Some("markdown"));
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(0, 0, 0, 1, 0).as_str())
+    );
+    let run = agy_run(&sandbox, &step, Some("session"));
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [format!(
+            "bilbo: nothing to keep: session claims no file under {}",
+            text(&step)
+        )]
+    );
+    let run = agy_run(&sandbox, &sandbox.generated(PARENT), None);
+    assert_eq!(run.code, 2, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr.first().map(String::as_str),
+        Some(
+            format!(
+                "bilbo: several kinds claim files under {}: markdown and session; choose one with --kind",
+                text(&sandbox.generated(PARENT))
+            )
+            .as_str()
+        )
+    );
+}
+
+#[test]
+fn a_session_file_inside_a_conversation_is_kept_as_before() {
+    let sandbox = Sandbox::new("brain_inside");
+    sandbox.conversations();
+    let scratch = sandbox
+        .brain()
+        .join(PARENT)
+        .join(format!("scratch/{MAIN}.jsonl"));
+    let chunk = sandbox
+        .generated(PARENT)
+        .join(format!("logs/chunks/{OTHER}.jsonl"));
+    write(&scratch, CLAUDE);
+    write(&chunk, CLAUDE);
+    settle(&scratch);
+    settle(&chunk);
+    let run = agy_run(&sandbox, &sandbox.brain(), Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(3, 0, 0, 0, 0).as_str()),
+        "{:?}",
+        run.stderr
+    );
+    assert_eq!(sandbox.meta(&scratch).kind, "session");
+    let fresh = Sandbox::new("brain_inside_fresh");
+    fresh.conversations();
+    let chunk = fresh
+        .generated(PARENT)
+        .join(format!("logs/chunks/{OTHER}.jsonl"));
+    write(&chunk, CLAUDE);
+    settle(&chunk);
+    let run = agy_run(&fresh, chunk.parent().expect("a folder"), Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 0, 0).as_str())
+    );
+    assert_eq!(fresh.meta(&chunk).kind, "session");
+    let logs = fresh.generated(PARENT).join("logs");
+    let run = agy_run(&fresh, &logs, Some("session"));
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some(counts(1, 0, 0, 1, 0).as_str())
+    );
+}
+
+#[test]
+fn a_follow_of_a_brain_folder_with_no_kind_fails_at_each_pass_while_two_kinds_claim() {
+    let sandbox = Sandbox::new("brain_follow_two_kinds");
+    sandbox.conversations();
+    write(
+        &sandbox.brain().join(PARENT).join("scratch/notes.md"),
+        "# Notes\nwater\n",
+    );
+    write(
+        &sandbox.dir.join("config/config.toml"),
+        b"[[follow]]\npath = \"~/.gemini/antigravity-cli/brain\"\n",
+    );
+    for _ in 0..2 {
+        let run = sandbox.refresh();
+        assert_eq!(run.code, 1, "{:?}", run.stderr);
+        assert!(
+            run.stderr.contains(&format!(
+                "bilbo: follow {0}: several kinds claim files under {0}: markdown and session; choose one with --kind",
+                text(&sandbox.brain())
+            )),
+            "{:?}",
+            run.stderr
+        );
+    }
 }
