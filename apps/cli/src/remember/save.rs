@@ -69,6 +69,7 @@ impl Refusal {
             Remedy::ArrayItem(item) => ("add this table to its follow array:", item),
         };
         Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Error,
             text: sanitize(&format!(

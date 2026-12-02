@@ -123,6 +123,7 @@ pub fn run(
         Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
             if said == Notice::Waiting {
                 notice(&Message {
+                    person_only: false,
                     runs: Vec::new(),
                     mark: Mark::Info,
                     text: WAITING.to_owned(),

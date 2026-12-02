@@ -7,7 +7,7 @@ use bilbo_store::segments::{Closed, Held, Options, Store};
 
 use super::disk::Disk;
 use super::index::update;
-use super::messages::{moves, passed, refusals, withdrawals};
+use super::messages::{for_person, moves, passed, refusals, withdrawals};
 use super::view;
 use crate::console::closing::Closing;
 use crate::console::env::Env;
@@ -96,12 +96,12 @@ pub fn run(
     };
     let mut outputs = Vec::new();
     if let Err(error) = pass.keep_into(&mut store, &mut outputs) {
+        diagnostics.extend(for_person(refusals(&outputs)));
         let outcome = Outcome::stopped(
             diagnostics,
             &Failure::Refused(sanitize(&error.to_string())),
             "",
         );
-        let outcome = outcome.with_person_diagnostics(refusals(&outputs));
         let totals = view::Totals::of(&outputs);
         if totals.kept() + totals.updated == 0 {
             return Ok(outcome);
@@ -127,14 +127,12 @@ pub fn run(
         diagnostics.extend(withdrawals(&outputs));
         diagnostics.extend(passed(&outputs));
     }
-    let person = closing.person;
     diagnostics.extend(closing.messages);
     Ok(outcome(
         &outputs,
         diagnostics,
         pass.failed || closing.failed || closing.refused,
-    )
-    .with_person_diagnostics(person))
+    ))
 }
 
 pub fn finish(
@@ -236,7 +234,7 @@ pub fn close(
 }
 
 fn again_failed(error: &remember::Error, outputs: &[Output], closing: &mut Closing) {
-    closing.person.extend(refusals(outputs));
+    closing.messages.extend(for_person(refusals(outputs)));
     closing
         .messages
         .push(Message::error(sanitize(&error.to_string())));
@@ -318,56 +316,6 @@ mod tests {
 
     use super::{again_line, planned_messages};
     use crate::console::theme::Mark;
-
-    #[test]
-    fn a_pass_at_the_close_that_failed_keeps_what_it_refused_for_a_person() {
-        use bilbo_entries::remember::{Item, Outcome, Output};
-        use bilbo_store::entries::StoreError;
-
-        use crate::console::closing::Closing;
-        use crate::console::view::View;
-        let refused = Output {
-            target: PathBuf::from("/notes"),
-            kind: Some("markdown".to_owned()),
-            claimed: 1,
-            items: vec![Item {
-                path: PathBuf::from("/notes/big.md"),
-                outcome: Outcome::Refused("it is too large to keep".to_owned()),
-                moved: None,
-                carried: None,
-                withdrew: None,
-                forgotten: None,
-                held_by: None,
-                tagged: false,
-                recorded: false,
-            }],
-            records: 0,
-            raw_bytes: 0,
-            stored_bytes: 0,
-            tagged: 0,
-        };
-        let mut closing = Closing::default();
-        super::again_failed(
-            &bilbo_entries::remember::Error::Store(StoreError::Missing("the store".to_owned())),
-            std::slice::from_ref(&refused),
-            &mut closing,
-        );
-        assert!(closing.failed);
-        let person: Vec<String> = closing
-            .person
-            .iter()
-            .flat_map(|message| message.lines(&View::HUMAN))
-            .collect();
-        assert_eq!(person.len(), 1, "{person:?}");
-        assert!(person[0].contains("big.md"), "{person:?}");
-        let piped: Vec<String> = closing
-            .messages
-            .iter()
-            .flat_map(crate::console::message::Message::plain_lines)
-            .collect();
-        assert_eq!(piped.len(), 1, "{piped:?}");
-        assert!(!piped[0].contains("big.md"));
-    }
 
     #[test]
     fn the_line_of_a_pass_run_again_keeps_the_plain_counts() {

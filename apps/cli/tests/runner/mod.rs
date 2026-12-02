@@ -71,11 +71,19 @@ pub fn bilbo_with(var: Var, args: &[&str], tune: &bilbo_cli::Tune) -> Run {
     .map_err(Failure::from);
     let (code, stdout, lines) =
         match bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, tune) {
-            Ok(outcome) => (
-                outcome.exit_code(),
-                outcome.stdout(&View::PLAIN),
-                outcome.stderr_lines(&View::PLAIN),
-            ),
+            Ok(outcome) => {
+                let plan =
+                    bilbo_cli::console::streams::plan_outcome(&outcome, &View::PLAIN, &View::PLAIN);
+                let mut stdout = String::new();
+                let mut lines = Vec::new();
+                for emit in plan.writes {
+                    match emit {
+                        bilbo_cli::console::streams::Emit::Stdout(text) => stdout.push_str(&text),
+                        bilbo_cli::console::streams::Emit::Stderr(line) => lines.push(line),
+                    }
+                }
+                (outcome.exit_code(), stdout, lines)
+            }
             Err(failure) => (
                 failure.exit_code(),
                 String::new(),

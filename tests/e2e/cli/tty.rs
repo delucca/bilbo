@@ -1354,10 +1354,33 @@ fn nothing_is_kept(scratch: &super::scratch::Scratch) {
     );
 }
 
-fn read_back(scratch: &super::scratch::Scratch, word: &str) -> String {
+fn kept(scratch: &super::scratch::Scratch, word: &str, records: usize) -> (String, Vec<String>) {
     let found = scratch.run(&["recall", "--", word]);
     assert_eq!(found.code, 0, "{}", found.stderr);
-    found.stdout
+    let entry = super::recall::hit_refs(&found.stdout)
+        .first()
+        .and_then(|reference| reference.split('#').next())
+        .expect("a hit")
+        .to_owned();
+    let read = scratch.run(&["read", &entry]);
+    assert_eq!(read.code, 0, "{}", read.stderr);
+    assert!(
+        read.stdout
+            .lines()
+            .any(|line| line == format!("records: {records}")),
+        "{}",
+        read.stdout
+    );
+    let text = scratch.run(&["read", &format!("{entry}#r1-{records}")]);
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    let lines: Vec<&str> = text.stdout.lines().collect();
+    (
+        lines[0].to_owned(),
+        lines[1..lines.len() - 1]
+            .iter()
+            .map(|line| (*line).to_owned())
+            .collect(),
+    )
 }
 
 fn one_line(text: &str) -> String {
@@ -1438,7 +1461,9 @@ fn a_bare_remember_at_a_terminal_asks_on_the_rail() {
         "{}",
         talk.piped
     );
-    assert!(read_back(&scratch, "beet").contains("The beet seeds are in the drawer."));
+    let (header, body) = kept(&scratch, "beet", 3);
+    assert!(header.starts_with("#r1-3 "), "{header}");
+    assert_eq!(body, ["", "The beet seeds are in the drawer."]);
 }
 
 #[test]
@@ -1578,10 +1603,9 @@ fn a_typed_note_through_the_prompt_is_kept() {
         talk.terminal
     );
     assert!(talk.piped.starts_with("new 1, "), "{}", talk.piped);
-    let note = read_back(&scratch, "beet");
-    assert!(
-        note.contains("The beet seeds are in the drawer.\nA second line.\n"),
-        "{note}"
+    assert_eq!(
+        kept(&scratch, "beet", 1).1,
+        ["The beet seeds are in the drawer.", "A second line."]
     );
 }
 
@@ -1610,11 +1634,10 @@ fn letters_typed_with_the_accepting_enter_are_never_shown_and_the_note_is_what_f
         "{}",
         talk.terminal
     );
-    let note = read_back(&scratch, "seeds");
-    assert!(note.contains("seeds"), "{note:?}");
+    let note = kept(&scratch, "seeds", 1).1;
     assert!(
-        !note.contains("beet") || note.contains("beetseeds"),
-        "{note:?}"
+        note == ["seeds"] || note == ["beetseeds"],
+        "the note is what followed the line, or what the terminal had not yet handed over with it: {note:?}"
     );
 }
 
@@ -1625,7 +1648,7 @@ fn the_editor_gets_the_terminal_as_it_was_found() {
     let marker = scratch.dir.join("editor-saw");
     std::fs::write(
         &script,
-        "#!/bin/sh\nstate=$(stty -a < /dev/tty)\ncase \" $state \" in\n  *\" -icanon \"*|*\" -echo \"*) echo questions > \"$MARKER\" ;;\n  *) echo found > \"$MARKER\" ;;\nesac\nprintf 'The beet seeds were written in the editor.\\n' > \"$1\"\n",
+        "#!/bin/sh\nif stty -a > \"$MARKER\"; then echo ok > \"$MARKER.status\"; else echo failed > \"$MARKER.status\"; fi\nprintf 'The beet seeds were written in the editor.\\n' > \"$1\"\n",
     )
     .expect("a script");
     {
@@ -1652,12 +1675,34 @@ fn the_editor_gets_the_terminal_as_it_was_found() {
         talk.terminal
     );
     assert_eq!(
-        std::fs::read_to_string(&marker)
+        std::fs::read_to_string(format!("{}.status", marker.display()))
             .expect("the script ran")
             .trim(),
-        "found"
+        "ok",
+        "the probe read the terminal it inherited"
     );
-    assert!(read_back(&scratch, "beet").contains("The beet seeds were written in the editor."));
+    let seen = std::fs::read_to_string(&marker).expect("the attributes the editor saw");
+    let flags: Vec<&str> = seen.split_whitespace().collect();
+    assert!(
+        flags.contains(&"icanon") && flags.contains(&"echo"),
+        "lines edited and echo on: {seen}"
+    );
+    assert!(
+        !flags.contains(&"-icanon") && !flags.contains(&"-echo"),
+        "{seen}"
+    );
+    let before = talk
+        .before
+        .as_deref()
+        .expect("the attributes before the run");
+    assert!(
+        before.contains("ICANON") && before.contains("ECHO"),
+        "the pty was found in the same mode: {before}"
+    );
+    assert_eq!(
+        kept(&scratch, "beet", 1).1,
+        ["The beet seeds were written in the editor."]
+    );
 }
 
 #[test]

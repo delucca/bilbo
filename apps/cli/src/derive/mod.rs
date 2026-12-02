@@ -224,7 +224,6 @@ fn tags_rules<'a>(
 #[derive(Default)]
 struct Said {
     lines: Vec<Message>,
-    person: Vec<Message>,
     plain: String,
     committed: view::Committed,
     ran: Option<(Counts, u64)>,
@@ -353,12 +352,11 @@ pub fn off(why: &str) -> Outcome {
 fn stopped_outcome(said: Said, failure: &Failure) -> Outcome {
     let Said {
         lines,
-        person,
         plain,
         committed,
         ran,
     } = said;
-    let outcome = Outcome::stopped(lines, failure, plain).with_person_diagnostics(person);
+    let outcome = Outcome::stopped(lines, failure, plain);
     match ran {
         Some((totals, millis)) => outcome.with_human(move |out| {
             view::human(
@@ -375,6 +373,19 @@ fn stopped_outcome(said: Said, failure: &Failure) -> Outcome {
             outcome.with_human(move |out| view::committed_only(&committed, out))
         }
         None => outcome,
+    }
+}
+
+fn untrusted_outcome(said: &mut Said, why: Untrusted) -> Outcome {
+    said.lines.push(untrusted(why));
+    let committed = std::mem::take(&mut said.committed);
+    let outcome = Outcome::new("")
+        .with_diagnostics(std::mem::take(&mut said.lines))
+        .with_exit(Exit::Refused);
+    if committed.changed() {
+        outcome.with_human(move |out| view::committed_only(&committed, out))
+    } else {
+        outcome
     }
 }
 
@@ -402,7 +413,6 @@ fn ended_outcome(
                 out,
             )
         })
-        .with_person_diagnostics(std::mem::take(&mut said.person))
         .with_diagnostics(std::mem::take(&mut said.lines))
         .with_exit(exit)
 }
@@ -488,16 +498,7 @@ fn go(
         Exit::Success
     };
     if let Some(why) = looked.plan.untrusted {
-        said.lines.push(untrusted(why));
-        let committed = std::mem::take(&mut said.committed);
-        let outcome = Outcome::new("")
-            .with_diagnostics(std::mem::take(&mut said.lines))
-            .with_exit(Exit::Refused);
-        return Ok(if committed.changed() {
-            outcome.with_human(move |out| view::committed_only(&committed, out))
-        } else {
-            outcome
-        });
+        return Ok(untrusted_outcome(said, why));
     }
     for (text, id) in &looked.ids {
         let state = looked
@@ -726,7 +727,6 @@ fn replay(
             );
             if interrupted.written > 0 {
                 let closing = (hand.finish)(store, interrupted.written, &mut *env.notice);
-                said.person.extend(closing.person);
                 said.lines.extend(closing.messages);
             } else {
                 store.release();
@@ -737,7 +737,6 @@ fn replay(
     note_replay(said, &replayed);
     let closing = (hand.finish)(store, replayed.written(), &mut *env.notice);
     *failed |= closing.failed || closing.refused;
-    said.person.extend(closing.person);
     said.lines.extend(closing.messages);
     Ok(())
 }
@@ -1467,6 +1466,7 @@ fn ended_line(
     keys: Option<&(String, String)>,
 ) -> Option<Message> {
     let line = |text: String| Message {
+        person_only: false,
         runs: Vec::new(),
         mark: Mark::Error,
         text,
@@ -1902,7 +1902,6 @@ mod tests {
     ) -> Said {
         Said {
             lines,
-            person: Vec::new(),
             plain: String::new(),
             committed,
             ran,
@@ -1911,6 +1910,42 @@ mod tests {
 
     fn person(outcome: &crate::console::outcome::Outcome) -> String {
         outcome.stdout(&View::HUMAN)
+    }
+
+    #[test]
+    fn an_untrusted_scope_after_a_replay_keeps_what_the_replays_close_refused_for_a_person() {
+        use super::{Untrusted, untrusted_outcome};
+        use crate::console::streams::{Emit, plan_outcome};
+        let refused = Message::warning("refused /notes/big.md: it is too large").for_person();
+        let mut pending = said(
+            vec![Message::info("kept what an earlier run left"), refused],
+            committed(1, 0, 0),
+            None,
+        );
+        let outcome = untrusted_outcome(&mut pending, Untrusted::Behind);
+        let stderr = |view: &View| -> Vec<String> {
+            plan_outcome(&outcome, view, view)
+                .writes
+                .into_iter()
+                .filter_map(|emit| match emit {
+                    Emit::Stderr(line) => Some(line),
+                    Emit::Stdout(_) => None,
+                })
+                .collect()
+        };
+        let person = stderr(&View::HUMAN);
+        assert_eq!(person.len(), 4, "{person:?}");
+        assert!(person[1].contains("refused /notes/big.md"), "{person:?}");
+        assert!(
+            person[2].contains("the index is behind the store"),
+            "{person:?}"
+        );
+        let piped = stderr(&View::PLAIN);
+        assert_eq!(piped.len(), 2, "{piped:?}");
+        assert!(
+            piped.iter().all(|line| !line.contains("big.md")),
+            "{piped:?}"
+        );
     }
 
     #[test]

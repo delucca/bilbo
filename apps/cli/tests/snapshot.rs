@@ -193,6 +193,51 @@ fn ask_as_a_usage_error_in_both_views() {
     );
 }
 
+struct Watching {
+    inside: Memory,
+    asked: std::cell::RefCell<Vec<PathBuf>>,
+}
+
+impl Watching {
+    fn of(inside: Memory) -> Watching {
+        Watching {
+            inside,
+            asked: std::cell::RefCell::default(),
+        }
+    }
+
+    fn asked(&self) -> Vec<PathBuf> {
+        self.asked.borrow().clone()
+    }
+
+    fn note(&self, path: &std::path::Path) {
+        self.asked.borrow_mut().push(path.to_path_buf());
+    }
+}
+
+impl bilbo_entries::files::Files for Watching {
+    fn canonical(&self, path: &std::path::Path) -> std::io::Result<PathBuf> {
+        self.note(path);
+        self.inside.canonical(path)
+    }
+    fn node(&self, path: &std::path::Path) -> std::io::Result<bilbo_entries::files::Node> {
+        self.note(path);
+        self.inside.node(path)
+    }
+    fn list(&self, folder: &std::path::Path) -> std::io::Result<Vec<OsString>> {
+        self.note(folder);
+        self.inside.list(folder)
+    }
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        self.note(path);
+        self.inside.read(path)
+    }
+    fn stamp(&self, path: &std::path::Path) -> std::io::Result<bilbo_store::entries::Stamp> {
+        self.note(path);
+        self.inside.stamp(path)
+    }
+}
+
 fn prompt_screen(
     keys: &[bilbo_cli::console::keys::Key],
     view: &View,
@@ -2586,7 +2631,7 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
     let settings = defaults();
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
-    let files = Memory::new().folder("/");
+    let files = Watching::of(Memory::new().folder("/"));
     let follow = |path: &str, kind: Option<&str>| bilbo_entries::follows::Follow {
         path: PathBuf::from(path),
         kind: kind.map(str::to_owned),
@@ -2609,6 +2654,13 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/refresh-nothing.txt")
     );
     assert_eq!(quiet.exit_code(), 0);
+    for path in ["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"] {
+        assert!(
+            files.asked().contains(&PathBuf::from(path)),
+            "the planner asked the given files for {path}: {:?}",
+            files.asked()
+        );
+    }
     let odd = bilbo_cli::remember::follows::Pass::plan_in(
         &[
             follow("/bilbo-no-such-folder/notes", None),

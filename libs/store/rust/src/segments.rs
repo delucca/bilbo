@@ -65,7 +65,6 @@ pub enum Step {
     Releasing,
     /// Store lock and `store.writer` released; the again guard goes next.
     Released,
-    /// The question looked at `open.seg`; it lists the root next.
     Looked,
 }
 
@@ -713,7 +712,9 @@ fn list_sealed(root: &Path) -> Result<Vec<(String, u64)>, StoreError> {
 
 fn holding_in(layout: &Layout, hook: &mut Option<Hook>) -> Holding {
     let mut looks = vec![look_at(&open_seg(layout))];
-    let _ = hook_io(hook, Step::Looked);
+    if hook_io(hook, Step::Looked).is_err() {
+        return Holding::Unknown;
+    }
     match fs::read_dir(&layout.root) {
         Ok(list) => {
             for item in list {

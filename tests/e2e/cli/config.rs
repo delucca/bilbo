@@ -652,7 +652,7 @@ fn the_scratch_config_closes_both_providers() {
 }
 
 #[test]
-fn the_terminals_key_is_listed_after_the_paths_and_setups_is_gone() {
+fn the_terminals_keys_are_listed_after_the_paths() {
     let scratch = Scratch::new("terminal_escape");
     let listed = scratch.run(&["config"]);
     assert_eq!(listed.code, 0, "{}", listed.stderr);

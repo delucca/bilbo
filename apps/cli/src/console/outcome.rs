@@ -24,7 +24,6 @@ pub struct Outcome {
     every_terminal: bool,
     diagnostics: Vec<Message>,
     plain_diagnostics: Vec<Message>,
-    person_diagnostics: Vec<Message>,
     exit: Exit,
 }
 
@@ -36,7 +35,6 @@ impl Outcome {
             every_terminal: false,
             diagnostics: Vec::new(),
             plain_diagnostics: Vec::new(),
-            person_diagnostics: Vec::new(),
             exit: Exit::Success,
         }
     }
@@ -66,13 +64,6 @@ impl Outcome {
         self
     }
 
-    /// Lines only a person's terminal gets, before the others.
-    #[must_use]
-    pub fn with_person_diagnostics(mut self, diagnostics: Vec<Message>) -> Self {
-        self.person_diagnostics = diagnostics;
-        self
-    }
-
     #[must_use]
     pub fn with_exit(mut self, exit: Exit) -> Self {
         self.exit = exit;
@@ -87,14 +78,9 @@ impl Outcome {
     }
 
     pub fn stderr_lines(&self, view: &View) -> Vec<String> {
-        let person: &[Message] = if view.human {
-            &self.person_diagnostics
-        } else {
-            &[]
-        };
-        person
+        self.diagnostics
             .iter()
-            .chain(&self.diagnostics)
+            .filter(|message| view.human || !message.person_only)
             .flat_map(|message| message.lines(view))
             .collect()
     }
@@ -273,6 +259,30 @@ impl Failure {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_person_only_line_stands_where_it_was_said_and_a_pipe_leaves_it_out() {
+        use super::Outcome;
+        use crate::console::message::Message;
+        use crate::console::view::View;
+        let outcome = Outcome::new("").with_diagnostics(vec![
+            Message::warning("first"),
+            Message::warning("second").for_person(),
+            Message::warning("third"),
+        ]);
+        assert_eq!(
+            outcome.stderr_lines(&View::HUMAN),
+            [
+                "\x1b[33m▲\x1b[39m  first",
+                "\x1b[33m▲\x1b[39m  second",
+                "\x1b[33m▲\x1b[39m  third"
+            ]
+        );
+        assert_eq!(
+            outcome.stderr_lines(&View::PLAIN),
+            ["bilbo: first", "bilbo: third"]
+        );
+    }
+
     use bilbo_settings::error::{At, Error};
     use bilbo_store::entries::StoreError;
 
@@ -283,6 +293,7 @@ mod tests {
 
     fn warning(text: &str) -> Message {
         Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Warning,
             text: text.to_owned(),

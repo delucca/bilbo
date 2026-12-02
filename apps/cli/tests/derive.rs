@@ -1268,26 +1268,50 @@ fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() 
     let (human, plain, code) = running.join().expect("the run");
     let id = first.to_string();
     let masked = |text: &str| -> String {
+        let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).count();
+        let unit = |text: &str| {
+            text.chars()
+                .next()
+                .is_some_and(|c| matches!(c, 's' | 'm' | 'h'))
+        };
+        let span = |rest: &str| -> Option<usize> {
+            let mut at = digits(rest);
+            if at == 0 {
+                return None;
+            }
+            if rest[at..].starts_with('.') && digits(&rest[at + 1..]) > 0 {
+                at += 1 + digits(&rest[at + 1..]);
+            }
+            if !unit(&rest[at..]) {
+                return None;
+            }
+            at += 1;
+            if rest[at..].starts_with(' ') && digits(&rest[at + 1..]) > 0 {
+                let more = at + 1 + digits(&rest[at + 1..]);
+                if unit(&rest[more..]) {
+                    at = more + 1;
+                }
+            }
+            Some(at)
+        };
         let mut out = String::new();
         for line in text.replace(&id, "01JC5Q3V7XKM4P8R2T6W9YB0DE").lines() {
-            let line = if let Some(at) = line.find(" out in ") {
-                format!(
-                    "{} out in 2.0s{}",
-                    &line[..at],
-                    if line.ends_with("\x1b[22m") {
-                        "\x1b[22m"
-                    } else {
-                        ""
-                    }
-                )
-            } else if line.starts_with("tokens in ") {
-                format!(
-                    "{}seconds 2",
-                    &line[..line.rfind("seconds ").expect("seconds")]
-                )
-            } else {
-                line.to_owned()
-            };
+            let mut line = line.to_owned();
+            if let Some(at) = line.find(" out in ") {
+                let from = at + " out in ".len();
+                if let Some(length) = span(&line[from..]) {
+                    line.replace_range(from..from + length, "2.0s");
+                }
+            }
+            if line.starts_with("tokens in ")
+                && let Some(at) = line.rfind("seconds ")
+            {
+                let from = at + "seconds ".len();
+                let length = digits(&line[from..]);
+                if length > 0 {
+                    line.replace_range(from..from + length, "2");
+                }
+            }
             out.push_str(&line);
             out.push('\n');
         }

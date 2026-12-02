@@ -164,32 +164,53 @@ const BASELINES: &[Baseline] = &[
         family: Family::Message,
         width: 80,
         literal: true,
-        data: &["/home/me/.config/bilbo/config.toml"],
+        data: &[
+            "/home/me/.config/bilbo/config.toml",
+            "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on",
+        ],
     },
     Baseline {
         name: "remember-follow-refused",
         family: Family::Message,
         width: 80,
         literal: true,
-        data: &["/home/me/.config/bilbo/config.toml"],
+        data: &[
+            "/home/me/.config/bilbo/config.toml",
+            "/home/me/notes/garden",
+        ],
     },
     listed("remember-help", Family::Records),
     listed("remember-nothing-new", Family::Message),
     listed("remember-output", Family::Message),
-    listed("remember-prompt-done", Family::Rail),
-    listed("remember-prompt-path", Family::Rail),
-    listed("remember-prompt-refused", Family::Rail),
+    with_data("remember-prompt-done", Family::Rail, &["~/garden.md"]),
+    with_data("remember-prompt-path", Family::Rail, &["~/garden.md"]),
+    with_data("remember-prompt-refused", Family::Rail, &["~/x"]),
     listed("remember-prompt", Family::Rail),
     with_data(
         "remember-refused-held",
         Family::Message,
-        &["/notes/report shed.md", "file:/notes/old reports/shed.md"],
+        &[
+            "/notes/report shed.md",
+            "01040G2081040G2081040G2081",
+            "file:/notes/old reports/shed.md",
+        ],
     ),
     listed("remember-tagged-only", Family::Message),
     listed("setup-help", Family::Records),
     listed("setup-remove", Family::Records),
-    listed("setup-report", Family::Report),
-    listed("setup-walk", Family::Rail),
+    with_data("setup-report", Family::Report, &["~/notes"]),
+    with_data(
+        "setup-walk",
+        Family::Rail,
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Field Notes",
+            "~/.local/share/bilbo/notes",
+            "~/.config/bilbo/config.toml",
+        ],
+    ),
     listed("tag-changed", Family::Message),
     listed("tag-close-failed", Family::Message),
     with_data(
@@ -201,8 +222,12 @@ const BASELINES: &[Baseline] = &[
         ],
     ),
     listed("tag-help", Family::Records),
-    listed("tag-list-one", Family::Table),
-    listed("tag-list", Family::Table),
+    with_data("tag-list-one", Family::Table, &["tag:shed"]),
+    with_data(
+        "tag-list",
+        Family::Table,
+        &["tag:carpentry-docs", "tag:garden", "tag:rust"],
+    ),
     listed("tag-none", Family::Message),
     listed("tag-unchanged", Family::Message),
     listed("usage-remember-bare", Family::Message),
@@ -739,7 +764,10 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
             let mut end = at + 1;
             while end < lines.len() {
                 let plain = parse(lines[end]).plain;
-                if !(plain.starts_with(' ') || plain.is_empty()) {
+                let boundary = plain.chars().next().is_some_and(is_mark)
+                    || is_heading(&plain)
+                    || fact_key(&plain).is_some();
+                if boundary {
                     break;
                 }
                 end += 1;
@@ -803,51 +831,137 @@ fn frame_bar_colour(style: Style) -> bool {
     style.dim && style.colour == 0 || matches!(style.colour, 31 | 33 | 36)
 }
 
+fn leads_a_block(cell: &Cell) -> bool {
+    cell.ch == '◈' || (cell.ch == '▲' && cell.style.colour == 33)
+}
+
+fn is_key_line(plain: &str) -> bool {
+    plain.contains('↑') || plain.contains('←') || plain.contains("up/down")
+}
+
+fn corner_segments(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut from = 3;
+    while from <= chars.len() {
+        let mut to = from;
+        while to < chars.len()
+            && !(chars[to] == ' '
+                && chars.get(to + 1) == Some(&'·')
+                && chars.get(to + 2) == Some(&' '))
+        {
+            to += 1;
+        }
+        let end = chars[from..to]
+            .iter()
+            .position(|ch| *ch == ' ')
+            .map_or(to, |gap| from + gap);
+        found.push((from, end));
+        from = to + 3;
+    }
+    found
+}
+
 fn check_rail(lines: &[&str], out: &mut Vec<String>) {
-    for (number, raw) in lines.iter().enumerate() {
+    let parsed: Vec<Parsed> = lines.iter().map(|raw| parse(raw)).collect();
+    let mut lead: Option<(char, u8)> = None;
+    let mut choosing = false;
+    for (number, line) in parsed.iter().enumerate() {
         let at = number + 1;
-        let line = parse(raw);
         let mut faults = Vec::new();
         let whole_dim = all_dim(&line.cells);
-        if let Some(lead) = line.cells.first() {
-            if whole_dim && lead.style.dim {
-            } else if is_mark(lead.ch) || lead.ch == '◈' {
-                if !coloured_right(lead) {
-                    faults.push(format!("G4: the glyph `{}` has the wrong colour", lead.ch));
+        let chars: Vec<char> = line.plain.chars().collect();
+        let first = line.cells.first().copied();
+        if let Some(cell) = first
+            && leads_a_block(&cell)
+        {
+            lead = Some((cell.ch, cell.style.colour));
+            choosing = parsed[number..]
+                .iter()
+                .find(|later| later.plain.starts_with('└'))
+                .is_some_and(|corner| is_key_line(&corner.plain));
+        }
+        if let Some(lead_cell) = first {
+            if whole_dim && lead_cell.style.dim {
+            } else if is_mark(lead_cell.ch) || lead_cell.ch == '◈' {
+                if !coloured_right(&lead_cell) {
+                    faults.push(format!(
+                        "G4: the glyph `{}` has the wrong colour",
+                        lead_cell.ch
+                    ));
                 }
-            } else if matches!(lead.ch, '┌' | '│' | '└' | '├') && !frame_bar_colour(lead.style)
-            {
-                faults.push(format!(
-                    "G4: the frame's `{}` is in a colour the rail does not give it",
-                    lead.ch
-                ));
-            }
-            let on_a_row = matches!(lead.ch, '│' | '└')
-                && line.cells.get(1).is_some_and(|cell| cell.ch == ' ')
-                && line.cells.get(2).is_some_and(|cell| cell.ch == ' ');
-            if on_a_row && !whole_dim {
-                for (index, cell) in line.cells.iter().enumerate().skip(3) {
-                    let leads = index == 3 || line.plain.chars().nth(index - 2) == Some('/');
-                    if CONTROLS.contains(&cell.ch) && leads && !coloured_right(cell) {
-                        faults.push(format!(
-                            "G4: the control `{}` has the wrong colour",
-                            cell.ch
-                        ));
-                    }
+            } else if matches!(lead_cell.ch, '┌' | '│' | '└' | '├') {
+                let in_cyan = lead == Some(('◈', 36)) && matches!(lead_cell.ch, '│' | '└');
+                let right = if in_cyan {
+                    lead_cell.style.colour == 36
+                } else {
+                    frame_bar_colour(lead_cell.style)
+                };
+                if !right {
+                    faults.push(format!(
+                        "G4: the frame's `{}` is in a colour its block does not give it",
+                        lead_cell.ch
+                    ));
                 }
             }
         }
-        let corner = line.cells.first().is_some_and(|cell| cell.ch == '└');
+        let on_a_row = matches!(chars.first(), Some('│' | '└'))
+            && chars.get(1) == Some(&' ')
+            && chars.get(2) == Some(&' ');
+        if on_a_row && choosing && !whole_dim {
+            for (index, cell) in line.cells.iter().enumerate().skip(3) {
+                let leads = index == 3 || (index >= 2 && chars.get(index - 2) == Some(&'/'));
+                if CONTROLS.contains(&cell.ch) && leads && !coloured_right(cell) {
+                    faults.push(format!(
+                        "G4: the control `{}` has the wrong colour",
+                        cell.ch
+                    ));
+                }
+            }
+        }
+        let corner = chars.first() == Some(&'└');
+        let keyed = corner
+            && !whole_dim
+            && first.is_some_and(|cell| cell.style.colour == 36 || cell.style.colour == 33);
+        let refusal_text = keyed
+            && line.cells.len() > 3
+            && line.cells[3..]
+                .iter()
+                .filter(|cell| cell.ch != ' ')
+                .all(|cell| cell.style.colour == 33);
+        if keyed && !refusal_text {
+            for (from, to) in corner_segments(&chars) {
+                if from >= to {
+                    continue;
+                }
+                let word: String = chars[from..to].iter().collect();
+                let cyan = line.cells[from..to]
+                    .iter()
+                    .all(|cell| cell.style.colour == 36);
+                let is_key = KEY_WORDS.contains(&word.to_lowercase().as_str());
+                if is_key && !cyan {
+                    faults.push(format!("G5: the key `{word}` is not cyan"));
+                }
+                if !is_key
+                    && line.cells[from..to]
+                        .iter()
+                        .any(|cell| cell.style.colour == 36)
+                {
+                    faults.push(format!("G5: the cyan word `{word}` is no key"));
+                }
+            }
+        }
         for (from, to, style) in runs(&line.cells) {
             if style.colour == 35 {
                 faults.push("G5: magenta never appears".to_owned());
             }
             let single = to - from == 1;
-            let led_by_a_warning = line.cells[0].ch == '▲';
+            let row_yellow = first.is_some_and(|cell| cell.style.colour == 33);
+            let second_option =
+                choosing && on_a_row && chars.get(from.wrapping_sub(2)) == Some(&'/');
             let allowed = match style.colour {
                 31 => from == 0,
-                32 | 34 => single && (from == 0 || from == 3),
-                33 => (single && (from == 0 || from == 3)) || led_by_a_warning,
+                32 | 34 => single && (from == 0 || (from == 3 && choosing) || second_option),
+                33 => (single && (from == 0 || from == 3)) || row_yellow || line.cells[0].ch == '▲',
                 _ => true,
             };
             if !allowed {
@@ -860,19 +974,24 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
                 continue;
             }
             let text = text_of(&line.cells, from, to);
-            let frame = from == 0 && to == 1 && FRAME_LEADS.contains(&line.cells[0].ch);
+            let frame = from == 0 && single && FRAME_LEADS.contains(&line.cells[0].ch);
             let command = text.trim_start().starts_with("bilbo ");
             let plus = from == 3 && text == "+" && line.cells[0].ch == '│';
-            let key = corner
-                && from >= 3
-                && KEY_WORDS.contains(&text.to_lowercase().as_str())
-                && line.cells[from - 1].ch == ' ';
+            let key = keyed
+                && corner_segments(&chars)
+                    .iter()
+                    .any(|(a, b)| *a == from && *b == to)
+                && KEY_WORDS.contains(&text.to_lowercase().as_str());
             if !(frame || command || key || plus) {
                 faults.push(format!("G5: the cyan run `{text}` is no command or key"));
             }
         }
         if line.cells.len() > 80 {
             faults.push(format!("G7: a rail line of {} columns", line.cells.len()));
+        }
+        if corner {
+            lead = None;
+            choosing = false;
         }
         out.extend(
             line.faults
@@ -887,6 +1006,35 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
     }
 }
 
+fn origin_of(plain: &str) -> Option<usize> {
+    let chars: Vec<char> = plain.chars().collect();
+    let equals = plain.find(" = ")?;
+    let mut at = plain[..equals].chars().count() + 3;
+    let mut quoted = false;
+    let mut depth = 0usize;
+    while at < chars.len() {
+        let ch = chars[at];
+        if quoted {
+            if ch == '\\' {
+                at += 1;
+            } else if ch == '"' {
+                quoted = false;
+            }
+        } else if ch == '"' {
+            quoted = true;
+        } else if matches!(ch, '[' | '{') {
+            depth += 1;
+        } else if matches!(ch, ']' | '}') {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && ch == ' ' && chars.get(at + 1) == Some(&' ') {
+            let start = at + 2;
+            return (chars.get(start) == Some(&'(') && chars.last() == Some(&')')).then_some(start);
+        }
+        at += 1;
+    }
+    None
+}
+
 fn check_config(lines: &[&str], out: &mut Vec<String>) {
     for (number, raw) in lines.iter().enumerate() {
         let at = number + 1;
@@ -899,11 +1047,7 @@ fn check_config(lines: &[&str], out: &mut Vec<String>) {
         if line.plain.is_empty() {
             continue;
         }
-        let origin = line
-            .plain
-            .rfind("  (")
-            .filter(|_| line.plain.ends_with(')'))
-            .map(|byte| line.plain[..byte].chars().count() + 2);
+        let origin = origin_of(&line.plain);
         let Some(origin) = origin else {
             out.push(format!("line {at}: a row has no origin"));
             continue;
@@ -939,6 +1083,31 @@ fn check_report(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
         let line = parse(raw);
         let mut faults = Vec::new();
         let mask = data_mask(&line.plain, base.data);
+        if line.plain.starts_with(' ') {
+            let plain_cells = line.cells.iter().all(|cell| cell.style == Style::default());
+            let indent = leading_spaces(&line.plain);
+            match column {
+                Some(label_end) if indent == label_end + 2 && plain_cells => {}
+                Some(label_end) => faults.push(format!(
+                    "a continuation of a sentence starts at column {indent}, not at {} and plain",
+                    label_end + 2
+                )),
+                None => faults.push("a continuation with no row above it".to_owned()),
+            }
+            bilbo_commands(&line, &mask, &mut faults);
+            number_before_plural(&line.plain, &mask, &mut faults);
+            out.extend(
+                line.faults
+                    .iter()
+                    .map(|fault| format!("line {at}: {fault}")),
+            );
+            out.extend(
+                faults
+                    .into_iter()
+                    .map(|fault| format!("line {at}: {fault}")),
+            );
+            continue;
+        }
         let glyph = line.cells.first().copied();
         let Some(glyph) = glyph.filter(|cell| is_mark(cell.ch)) else {
             faults.push("a row of the report starts with no mark".to_owned());
@@ -985,7 +1154,7 @@ fn check_report(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
                     gap.iter()
                         .all(|cell| cell.ch == ' ' && cell.style == Style::default())
                 });
-                let sentence = rest.iter().skip(2).any(|cell| cell.ch != ' ');
+                let sentence = rest.get(2).is_some_and(|cell| cell.ch != ' ');
                 if !gap || !sentence || rest.iter().any(|cell| cell.style != Style::default()) {
                     faults.push(
                         "the sentence after the label is not plain, two spaces from it".to_owned(),
@@ -1572,7 +1741,7 @@ fn the_rails_keys_frame_and_controls_are_read_where_they_stand() {
     );
     assert!(check(&path, &rail).is_empty(), "{:?}", check(&path, &rail));
     let yes_no = format!(
-        "{CYAN}◈{OFF}  Search your own notes too?\n{CYAN}│{OFF}  {GREEN}◉{OFF} Yes / {DIM}○{PLAIN_OFF} No\n{CYAN}└{OFF}  {CYAN}enter{OFF} {DIM}continue{PLAIN_OFF}\n"
+        "{CYAN}◈{OFF}  Search your own notes too?\n{CYAN}│{OFF}  {GREEN}◉{OFF} Yes / {DIM}○{PLAIN_OFF} No\n{CYAN}└{OFF}  {CYAN}←→{OFF} {DIM}choose{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}enter{OFF} {DIM}continue{PLAIN_OFF}\n"
     );
     assert!(
         check(&yes_no, &rail).is_empty(),
@@ -1627,6 +1796,22 @@ fn a_usage_section_lifts_the_command_and_the_period_rules_only() {
     assert!(has(&found(&raw), "OS error"), "{:?}", found(&raw));
     let (text, usage_base) = real("usage-unknown-verb");
     assert!(check(&text, usage_base).is_empty());
+}
+
+#[test]
+fn a_messages_section_holds_until_a_fact_or_a_heading() {
+    let (text, mixed) = real("derive-dry-run-untrusted-off");
+    assert!(check(&text, mixed).is_empty(), "{:?}", check(&text, mixed));
+    let detail = "   \x1b[2mderive.enabled is false\x1b[22m";
+    assert!(text.contains(detail), "{text:?}");
+    let no_indent = text.replacen(detail, "\x1b[2mderive.enabled is false\x1b[22m", 1);
+    assert!(
+        check(&no_indent, mixed)
+            .iter()
+            .any(|fault| fault.contains("G3")),
+        "{:?}",
+        check(&no_indent, mixed)
+    );
 }
 
 #[test]
@@ -1715,24 +1900,14 @@ fn setups_report_locates_its_label_column() {
     );
 }
 
-#[test]
-fn the_report_of_a_failed_step_passes_its_bold_tally() {
+fn setups_report(steps: &[(&'static str, bilbo_setup::report::Status, &str)]) -> String {
     use bilbo_cli::setup::plan::Case;
     use bilbo_cli::setup::screen::{Place, Scheduler};
     use bilbo_cli::setup::view::{KeyLine, Person, sentences};
-    use bilbo_setup::report::{Report, Status};
+    use bilbo_setup::report::Report;
     let mut report = Report::default();
-    for (step, status, detail) in [
-        ("notes", Status::Installed, "made /home/me/notes"),
-        ("claude", Status::Installed, "bilbo@bilbo"),
-        (
-            "refresh-timer",
-            Status::Failed,
-            "launchctl bootstrap failed",
-        ),
-        ("derive-timer", Status::Installed, "every 30m"),
-    ] {
-        report.push(step, status, detail.to_owned());
+    for (step, status, detail) in steps {
+        report.push(step, *status, (*detail).to_owned());
     }
     let person = Person {
         notes: "~/notes".to_owned(),
@@ -1751,7 +1926,22 @@ fn the_report_of_a_failed_step_passes_its_bold_tally() {
         home: None,
         ..bilbo_cli::console::view::View::HUMAN
     };
-    let text = format!("{}\n", sentences(&report, &person, &painted).join("\n"));
+    format!("{}\n", sentences(&report, &person, &painted).join("\n"))
+}
+
+#[test]
+fn the_report_of_a_failed_step_passes_its_bold_tally() {
+    use bilbo_setup::report::Status;
+    let text = setups_report(&[
+        ("notes", Status::Installed, "made /home/me/notes"),
+        ("claude", Status::Installed, "bilbo@bilbo"),
+        (
+            "refresh-timer",
+            Status::Failed,
+            "launchctl bootstrap failed",
+        ),
+        ("derive-timer", Status::Installed, "every 30m"),
+    ]);
     assert!(text.contains("\x1b[1m"), "the tally is bold: {text:?}");
     assert!(
         text.contains("steps failed") || text.contains("step failed"),
@@ -1761,6 +1951,79 @@ fn the_report_of_a_failed_step_passes_its_bold_tally() {
     assert!(faults.is_empty(), "{faults:?}");
     let plain_label = text.replacen("\x1b[31m", "", 1);
     assert!(!check(&plain_label, &base(Family::Report)).is_empty());
+}
+
+#[test]
+fn a_wrapped_sentence_of_the_report_continues_at_the_sentence_column() {
+    use bilbo_setup::report::Status;
+    let long = "launchctl bootstrap failed after it waited for the agent to load and the agent never answered in time";
+    let text = setups_report(&[
+        ("notes", Status::Installed, "made /home/me/notes"),
+        ("refresh-timer", Status::Failed, long),
+    ]);
+    let lines: Vec<&str> = text.lines().collect();
+    let wrapped = lines
+        .iter()
+        .position(|line| line.starts_with(&" ".repeat(23)))
+        .expect("a continuation");
+    let report = base(Family::Report);
+    assert!(
+        check(&text, &report).is_empty(),
+        "{:?}",
+        check(&text, &report)
+    );
+    let mut shifted: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    shifted[wrapped].insert(0, ' ');
+    let shifted = format!("{}\n", shifted.join("\n"));
+    assert!(
+        !check(&shifted, &report).is_empty(),
+        "a continuation one column off"
+    );
+    let mut early: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    early[wrapped] = early[wrapped].trim_start().to_owned();
+    let early = format!("{}\n", early.join("\n"));
+    assert!(
+        !check(&early, &report).is_empty(),
+        "a continuation with no indent"
+    );
+    let first = lines
+        .iter()
+        .position(|line| line.contains("Created"))
+        .expect("a row");
+    let mut extra: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    extra[first] = extra[first].replacen("  Created", "   Created", 1);
+    let extra = format!("{}\n", extra.join("\n"));
+    assert!(
+        !check(&extra, &report).is_empty(),
+        "an extra space before the sentence"
+    );
+}
+
+#[test]
+fn the_origin_is_found_after_the_whole_rendered_value() {
+    let (text, config) = real("config-output");
+    let default = "\x1b[2m(default)\x1b[22m";
+    let whole = text.replacen(default, "\x1b[2m(/tmp/a  (old)/config.toml:5)\x1b[22m", 1);
+    assert!(
+        check(&whole, config).is_empty(),
+        "{:?}",
+        check(&whole, config)
+    );
+    let cut = text.replacen(default, "\x1b[2m(/tmp/a\x1b[22m  (old)/config.toml:5)", 1);
+    assert!(
+        !check(&cut, config).is_empty(),
+        "the origin split inside a file name"
+    );
+    let quoted = text.replacen(
+        "\"/home/u/.local/share/bilbo/store\"  \x1b[2m(default)\x1b[22m",
+        "\"/a  (b)\"  \x1b[2m(default)\x1b[22m",
+        1,
+    );
+    assert!(
+        check(&quoted, config).is_empty(),
+        "{:?}",
+        check(&quoted, config)
+    );
 }
 
 #[test]
@@ -2003,4 +2266,116 @@ fn the_prompts_baselines_are_a_rail_with_their_keys_in_cyan() {
     let (text, rail) = real("remember-prompt-refused");
     let green = text.replacen("\x1b[33m▲\x1b[39m", "\x1b[32m▲\x1b[39m", 1);
     assert!(!check(&green, rail).is_empty(), "a green warning lead");
+}
+
+#[test]
+fn a_rows_kind_is_told_by_its_question_before_the_colour_rules_apply() {
+    let rail = base(Family::Rail);
+    let keys_choose = format!(
+        "{CYAN}←→{OFF} {DIM}choose{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}enter{OFF} {DIM}continue{PLAIN_OFF}"
+    );
+    let second = format!(
+        "{CYAN}◈{OFF}  Search your own notes too?\n{CYAN}│{OFF}  {DIM}○{PLAIN_OFF} Yes / {GREEN}◉{OFF} No\n{CYAN}└{OFF}  {keys_choose}\n"
+    );
+    assert!(
+        check(&second, &rail).is_empty(),
+        "{:?}",
+        check(&second, &rail)
+    );
+    let blue = second.replace(&format!("{GREEN}◉{OFF}"), &format!("{BLUE}◉{OFF}"));
+    assert!(!check(&blue, &rail).is_empty(), "a blue second option");
+    let path = format!(
+        "{CYAN}◈{OFF}  Which file or folder?\n{CYAN}│{OFF}  ◉ notes.md\n{CYAN}└{OFF}  {CYAN}Enter{OFF} {DIM}keep{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}Esc{OFF} {DIM}clear{PLAIN_OFF}\n"
+    );
+    assert!(check(&path, &rail).is_empty(), "{:?}", check(&path, &rail));
+    let refused = format!(
+        "{YELLOW}▲{OFF}  The key contains a space.\n{YELLOW}│{OFF}  ***\n{YELLOW}└{OFF}  {YELLOW}The key contains a space. Use Backspace to correct it.{OFF}\n"
+    );
+    assert!(
+        check(&refused, &rail).is_empty(),
+        "{:?}",
+        check(&refused, &rail)
+    );
+    let green_text = refused.replace(&format!("{YELLOW}The key"), &format!("{GREEN}The key"));
+    assert!(
+        !check(&green_text, &rail).is_empty(),
+        "a green sentence on the corner"
+    );
+}
+
+#[test]
+fn a_block_gives_its_bars_their_colour_and_each_key_its_style() {
+    let (text, rail) = real("remember-prompt");
+    assert!(check(&text, rail).is_empty());
+    for (wrong, why) in [
+        (
+            text.replacen("\x1b[36m│\x1b[39m", "\x1b[33m│\x1b[39m", 1),
+            "a yellow bar inside the open choice block",
+        ),
+        (
+            text.replacen("\x1b[36m│\x1b[39m", "\x1b[31m│\x1b[39m", 1),
+            "a red bar inside the open choice block",
+        ),
+        (
+            text.replacen("\x1b[36mEnter\x1b[39m", "Enter", 1),
+            "an unpainted key",
+        ),
+        (
+            text.replacen("\x1b[36mEsc\x1b[39m", "\x1b[2mEsc\x1b[22m", 1),
+            "a dim key",
+        ),
+    ] {
+        assert_ne!(wrong, text, "{why}");
+        assert!(!check(&wrong, rail).is_empty(), "{why}");
+    }
+}
+
+fn outside_looking(token: &str) -> bool {
+    [
+        "/",
+        "~/",
+        "file:",
+        "tag:",
+        "note:",
+        "summary:",
+        "forgotten:",
+        "http://",
+        "https://",
+    ]
+    .iter()
+    .any(|lead| token.starts_with(lead))
+        && token.len() > 2
+}
+
+#[test]
+fn every_outside_looking_text_of_a_baseline_is_named_as_its_data() {
+    let mut unnamed = Vec::new();
+    for base in BASELINES {
+        if matches!(base.family, Family::Records | Family::Config) {
+            continue;
+        }
+        let text = fs::read_to_string(folder().join(format!("{}.human.ansi", base.name)))
+            .expect("a baseline");
+        for line in text.lines() {
+            let plain = parse(line).plain;
+            let data = data_mask(&plain, base.data);
+            let mut at = 0;
+            for token in plain.split(' ') {
+                let width = token.chars().count();
+                let covered =
+                    (at..at + width).all(|index| data.get(index).copied().unwrap_or(false));
+                let bare = token.trim_matches(|c: char| {
+                    matches!(c, '\'' | '"' | '(' | ')' | ',' | '.' | ':' | ';')
+                });
+                if outside_looking(bare)
+                    && !covered
+                    && !base.data.iter().any(|named| named.contains(bare))
+                {
+                    unnamed.push(format!("{}: `{bare}`", base.name));
+                }
+                at += width + 1;
+            }
+        }
+    }
+    assert!(unnamed.is_empty(), "{}", unnamed.join("\n"));
 }

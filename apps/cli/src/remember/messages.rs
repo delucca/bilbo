@@ -7,6 +7,10 @@ use crate::console::message::{
 use crate::console::text::count;
 use crate::console::theme::Mark;
 
+pub fn for_person(messages: Vec<Message>) -> Vec<Message> {
+    messages.into_iter().map(Message::for_person).collect()
+}
+
 pub fn refusals(outputs: &[Output]) -> Vec<Message> {
     outputs
         .iter()

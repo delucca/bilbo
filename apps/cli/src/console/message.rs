@@ -48,11 +48,19 @@ pub struct Message {
     pub text: String,
     pub details: Vec<Detail>,
     pub runs: Vec<Run>,
+    pub person_only: bool,
 }
 
 impl Message {
+    #[must_use]
+    pub fn for_person(mut self) -> Self {
+        self.person_only = true;
+        self
+    }
+
     pub fn error(text: impl Into<String>) -> Self {
         Self {
+            person_only: false,
             mark: Mark::Error,
             text: text.into(),
             details: Vec::new(),
@@ -82,6 +90,7 @@ impl Message {
 
     fn marked(mark: Mark, text: &str) -> Self {
         Self {
+            person_only: false,
             mark,
             text: sanitize(text),
             details: Vec::new(),
@@ -132,6 +141,7 @@ impl Message {
             }
         }
         Self {
+            person_only: false,
             mark,
             text,
             details: Vec::new(),
@@ -197,6 +207,7 @@ impl Message {
                 }
                 Detail::Marked { text, runs } => {
                     let said = Message {
+                        person_only: false,
                         mark: self.mark,
                         text: text.clone(),
                         details: Vec::new(),
@@ -581,6 +592,7 @@ pub fn unsearched(stand: Stand, cache: &Cache) -> Option<Message> {
 
 fn plain(mark: Mark, text: &str) -> Message {
     Message {
+        person_only: false,
         runs: Vec::new(),
         mark,
         text: sanitize(text),
@@ -633,6 +645,7 @@ mod tests {
 
     fn message(mark: Mark) -> Message {
         Message {
+            person_only: false,
             runs: Vec::new(),
             mark,
             text: "it failed".to_owned(),
@@ -730,6 +743,7 @@ mod tests {
     #[test]
     fn every_line_of_a_long_text_is_prefixed_or_indented() {
         let message = Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Error,
             text: "it failed\n\nbecause".to_owned(),
@@ -758,6 +772,7 @@ mod tests {
     #[test]
     fn a_carriage_return_before_a_newline_is_escaped_not_dropped() {
         let message = Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Error,
             text: "a\r\nb".to_owned(),
@@ -780,6 +795,7 @@ mod tests {
     #[test]
     fn control_characters_in_outside_text_are_escaped() {
         let message = Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Error,
             text: "cannot read \u{1b}[2J".to_owned(),

@@ -314,8 +314,8 @@
                 && !(lib.hasInfix "BILBO_SETUP_AGY_ENABLED=" (line named));
             }
             {
-              name = "nineteen BILBO_SETUP_ variables, each unset";
-              ok = lib.length setupVariables == 19 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
+              name = "eighteen BILBO_SETUP_ variables, each unset";
+              ok = lib.length setupVariables == 18 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
             }
             {
               name = "each -u comes before the first assignment of any name";

@@ -171,12 +171,10 @@ pub fn run(
 pub fn change_outcome(output: tag::Output, closed: crate::console::closing::Closing) -> Outcome {
     let trouble = closed.failed || closed.refused;
     let mut diagnostics = new_tags(&output.new);
-    let person = closed.person;
     diagnostics.extend(closed.messages);
     let plain = view::changed(&output);
     Outcome::new(plain)
         .with_human(move |view| view::human(&output, trouble, view))
-        .with_person_diagnostics(person)
         .with_diagnostics(diagnostics)
         .with_exit(if trouble {
             Exit::Refused

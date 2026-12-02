@@ -926,6 +926,127 @@ fn a_note_moved_out_of_a_folder_that_became_a_file_moves_its_entry() {
 }
 
 #[test]
+fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_only() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use bilbo_cli::console::streams::{Emit, plan_outcome};
+    use bilbo_cli::console::view::View;
+    use bilbo_store::segments::Step;
+
+    let sandbox = Sandbox::new("close_pass_refusals");
+    write(
+        &sandbox.dir.join("config/config.toml"),
+        format!(
+            "[[follow]]\npath = \"{}\"\nkind = \"markdown\"\n",
+            text(&sandbox.notes())
+        )
+        .as_bytes(),
+    );
+    let first = sandbox.write("a-first.md", [b'o', b'k', 0xff, b'\n']);
+    sandbox.write("b-fine.md", "fine\n");
+    let vars = sandbox.vars();
+    let settings = bilbo_cli::console::settings::load(
+        &|name| vars.get(name).cloned(),
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .expect("settings");
+    let readers = bilbo_cli::readers(&settings).expect("the readers");
+    let rendering = bilbo_cli::rendering(&settings).expect("the rendering");
+    let disk = |cache: &Path| bilbo_cli::index(cache, &settings.search);
+    let no_tokenizer = || {
+        Err(bilbo_cli::console::outcome::Failure::Refused(
+            "no tokenizer".to_owned(),
+        ))
+    };
+    let indexing = bilbo_cli::indexing(&settings, &readers, &rendering, &no_tokenizer, &disk);
+    let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
+    let armed = Arc::new(AtomicBool::new(false));
+    let hooked = Arc::clone(&armed);
+    let options = Options {
+        hook: Some(Box::new(move |step| {
+            if step == Step::FrameWritten && hooked.load(Ordering::SeqCst) {
+                Err(io::Error::other("a frame that cannot be written"))
+            } else {
+                Ok(())
+            }
+        })),
+        ..settings.store.options()
+    };
+    let mut store = Store::open(&settings.layout(), options, &mut |_| {}).expect("open the store");
+
+    let pass = bilbo_cli::remember::follows::Pass::plan(&settings.follow.value, &kinds);
+    let mut outputs = Vec::new();
+    pass.keep_into(&mut store, &mut outputs)
+        .expect("the first pass");
+    let second = sandbox.write("c-second.md", [b'n', 0xff, b'\n']);
+    sandbox.write("d-new.md", "a new file\n");
+    armed.store(true, Ordering::SeqCst);
+    fs::write(settings.layout().state.join("store.again"), b"1").expect("the flag");
+    let closing = bilbo_cli::remember::follows::finish(
+        store,
+        &settings.follow.value,
+        &kinds,
+        &indexing,
+        &mut |_: &bilbo_cli::console::message::Message| {},
+        0,
+    );
+    assert!(closing.failed);
+
+    let mut diagnostics = bilbo_cli::remember::messages::refusals(&outputs);
+    diagnostics.extend(closing.messages);
+    let outcome = bilbo_cli::remember::follows::outcome(&outputs, diagnostics, true);
+    let stderr = |view: &View| -> Vec<String> {
+        plan_outcome(&outcome, view, view)
+            .writes
+            .into_iter()
+            .filter_map(|emit| match emit {
+                Emit::Stderr(line) => Some(line),
+                Emit::Stdout(_) => None,
+            })
+            .collect()
+    };
+    let named = |line: &String, path: &Path| line.contains(text(path));
+    let piped = stderr(&View::PLAIN);
+    assert_eq!(
+        piped.iter().filter(|line| named(line, &first)).count(),
+        1,
+        "{piped:?}"
+    );
+    assert!(piped.iter().all(|line| !named(line, &second)), "{piped:?}");
+    assert!(
+        piped
+            .last()
+            .is_some_and(|line| line.contains("a frame that cannot be written")),
+        "{piped:?}"
+    );
+    let person = stderr(&View::HUMAN);
+    let at = |path: &Path| -> Vec<usize> {
+        (0..person.len())
+            .filter(|at| named(&person[*at], path))
+            .collect()
+    };
+    let (of_first, of_second) = (at(&first), at(&second));
+    assert_eq!(of_first.len(), 2, "{person:?}");
+    assert_eq!(of_second.len(), 1, "{person:?}");
+    assert!(of_first[1] < of_second[0], "in the order said: {person:?}");
+    assert!(
+        person
+            .last()
+            .is_some_and(|line| line.contains("a frame that cannot be written")),
+        "the failure comes last: {person:?}"
+    );
+    assert!(of_second[0] < person.len() - 1, "{person:?}");
+    let writes = plan_outcome(&outcome, &View::HUMAN, &View::HUMAN).writes;
+    assert!(
+        matches!(writes[0], Emit::Stdout(_)),
+        "a person's summary first"
+    );
+}
+
+#[test]
 fn a_file_that_is_not_utf8_is_refused_and_the_run_goes_on() {
     let sandbox = Sandbox::new("not_utf8");
     sandbox.write("a.md", "fine\n");

@@ -262,6 +262,41 @@ mod tests {
     }
 
     #[test]
+    fn a_close_pass_refusal_stands_before_the_failure_in_both_branches_for_a_person_only() {
+        use crate::console::message::Message;
+        let closing = || Closing {
+            messages: vec![
+                Message::warning("refused /notes/big.md: it is too large").for_person(),
+                Message::error("cannot write /s/open.seg: it failed"),
+            ],
+            failed: true,
+            ..Closing::default()
+        };
+        let kept = WrittenAnswer::Kept {
+            id: id(),
+            records: 1,
+            raw_bytes: 1,
+            stored_bytes: 1,
+            tagged: false,
+        };
+        let refused = WrittenAnswer::Refused("its text is a placeholder".to_owned());
+        for (answer, head) in [(kept, "kept the note as"), (refused, "refused the note")] {
+            let outcome = answered(answer, &[], closing(), None).expect("an outcome");
+            let person = outcome.stderr_lines(&View::HUMAN);
+            assert_eq!(person.len(), 3, "{person:?}");
+            assert!(person[0].contains(head), "{person:?}");
+            assert!(person[1].contains("refused /notes/big.md"), "{person:?}");
+            assert!(person[2].contains("cannot write"), "{person:?}");
+            let piped = outcome.stderr_lines(&View::PLAIN);
+            assert_eq!(piped.len(), 2, "{piped:?}");
+            assert!(
+                piped.iter().all(|line| !line.contains("big.md")),
+                "{piped:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_kept_note_says_its_id_and_counts_one_new_entry() {
         let kept = WrittenAnswer::Kept {
             id: id(),

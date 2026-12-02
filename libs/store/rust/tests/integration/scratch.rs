@@ -199,12 +199,14 @@ pub fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     into
 }
 
-pub fn snapshot_of(layout: &Layout) -> Vec<BTreeMap<PathBuf, Option<Vec<u8>>>> {
-    vec![
-        snapshot(&layout.root),
-        snapshot(&layout.state),
-        snapshot(&layout.cache),
-    ]
+type Listing = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+pub fn snapshot_of(layout: &Layout) -> (Vec<(bool, Listing)>, bool) {
+    let folders = [&layout.root, &layout.state, &layout.cache]
+        .iter()
+        .map(|folder| (folder.exists(), snapshot(folder)))
+        .collect();
+    (folders, open_seg(layout).exists())
 }
 
 /// Runs `statement` against the catalog file, as a person with a database tool could.

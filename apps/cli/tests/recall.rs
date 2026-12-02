@@ -3345,6 +3345,7 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
     let warned = a_log_that_cannot_be_written(&sandbox);
     let run = sandbox.run(&["recall", "carrots"]);
     assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "", "no hit is printed");
     assert_eq!(
         run.stderr,
         [
@@ -3361,6 +3362,7 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
         &[("BILBO_SEARCH_CHUNK_TOKENS", "300")],
     );
     assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "", "no hit is printed");
     assert_eq!(
         run.stderr,
         [
@@ -3375,6 +3377,7 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
     let warned = a_log_that_cannot_be_written(&sandbox);
     let run = sandbox.run(&["recall", "carrots"]);
     assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "", "no hit is printed");
     assert_eq!(
         run.stderr,
         [
@@ -3393,6 +3396,7 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
     let warned = a_log_that_cannot_be_written(&sandbox);
     let run = sandbox.run(&["recall", "carrots"]);
     assert_eq!(run.code, 1);
+    assert_eq!(run.stdout, "", "no hit is printed");
     assert_eq!(
         run.stderr,
         [
@@ -3414,11 +3418,13 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
     .expect("an outcome");
     assert_eq!(outcome.exit_code(), 1);
     assert_eq!(
-        outcome.stderr_lines(&View::PLAIN),
+        bilbo_cli::console::streams::plan_outcome(&outcome, &View::PLAIN, &View::PLAIN).writes,
         [
-            "bilbo: cannot read the index /c/index: its content could not be read; bilbo reindex makes the index again".to_owned(),
-            warned
+            bilbo_cli::console::streams::Emit::Stderr(
+                "bilbo: cannot read the index /c/index: its content could not be read; bilbo reindex makes the index again".to_owned()
+            ),
+            bilbo_cli::console::streams::Emit::Stderr(warned)
         ],
-        "a search that failed"
+        "a search that failed: all of standard error in order, and nothing on standard output"
     );
 }

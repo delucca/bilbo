@@ -152,12 +152,10 @@ pub fn outcome(output: forget::Output, closed: Closing, reads: &dyn Fn(&str) -> 
     } else {
         view::lines(&output, reads)
     };
-    let person = closed.person;
     diagnostics.extend(closed.messages);
     let counts = view::counts(&output);
     Outcome::new(counts)
         .with_human(move |view| view::human(&output, trouble, view))
-        .with_person_diagnostics(person)
         .with_diagnostics(diagnostics)
         .with_exit(if trouble {
             Exit::Refused

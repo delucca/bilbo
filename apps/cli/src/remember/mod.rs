@@ -31,7 +31,7 @@ use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{EDITOR, Settings};
 use crate::console::theme::Mark;
 use disk::Disk;
-use messages::{again, moves, passed, refusals, tagged, withdrawals};
+use messages::{again, for_person, moves, passed, refusals, tagged, withdrawals};
 
 const SUMMARY: &str = "Keep files or a note as entries; a later run keeps what changed";
 const ABOUT: &str =
@@ -382,8 +382,11 @@ fn keep_files(
 }
 
 fn stopped(output: Output, failure: &Failure) -> Outcome {
-    let outcome = Outcome::stopped(Vec::new(), failure, "")
-        .with_person_diagnostics(refusals(std::slice::from_ref(&output)));
+    let outcome = Outcome::stopped(
+        for_person(refusals(std::slice::from_ref(&output))),
+        failure,
+        "",
+    );
     let totals = view::Totals::of(std::slice::from_ref(&output));
     if totals.kept() + totals.updated == 0 {
         return outcome;
@@ -412,7 +415,6 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
         }));
     }
     let closing_bad = closing.failed || closing.refused;
-    let person = closing.person;
     diagnostics.extend(closing.messages);
     let refused = output.tally().refused > 0 || closing.refused;
     let exit = if config {
@@ -427,7 +429,6 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
         trouble: view::troubled(&diagnostics, closing_bad || config),
     };
     Outcome::new(view::plain(&output))
-        .with_person_diagnostics(person)
         .with_human(move |view| view::human(&output, &run, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)

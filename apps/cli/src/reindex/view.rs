@@ -23,6 +23,7 @@ pub fn plain(output: &Output, milliseconds: u128) -> String {
 
 pub fn left_out(output: &Output) -> Vec<Message> {
     let kinds = output.unread.iter().map(|(kind, entries)| Message {
+        person_only: false,
         runs: Vec::new(),
         mark: Mark::Info,
         text: sanitize(&format!(
@@ -32,6 +33,7 @@ pub fn left_out(output: &Output) -> Vec<Message> {
         details: Vec::new(),
     });
     let failed = output.failed.iter().map(|(id, why)| Message {
+        person_only: false,
         runs: Vec::new(),
         mark: Mark::Warning,
         text: sanitize(&format!("left out {id}: {why}")),

@@ -120,7 +120,10 @@ pub fn step(mut s: State, key: Key, var: &dyn Fn(&str) -> Option<OsString>) -> S
                 s.text.pop();
                 s.refused = None;
             }
-            Key::Other => s.unknown = true,
+            Key::Other | Key::Tab | Key::Up | Key::Down | Key::Left | Key::Right => {
+                s.unknown = true;
+                s.refused = None;
+            }
             Key::Enter if s.unknown => {}
             Key::Enter if s.text.is_empty() => s.end = Some(End::Nothing),
             Key::Enter => match typed(&s.text, var) {
@@ -220,7 +223,11 @@ pub fn render(s: &State, view: &View) -> Frame {
                     asking.lead(view),
                     paint(view, Style::Mark(Mark::Warning), REFUSED)
                 ));
-                let reason = s.refused.as_deref().unwrap_or(UNKNOWN_KEY);
+                let reason = if s.unknown {
+                    UNKNOWN_KEY
+                } else {
+                    s.refused.as_deref().unwrap_or(UNKNOWN_KEY)
+                };
                 lines.push(format!(
                     "{bar}  {}",
                     paint(
@@ -283,6 +290,10 @@ fn turn(
     let mut state = start();
     loop {
         if let Err(error) = session.draw(&render(&state, view)) {
+            if matches!(session.next(), Ok(Input::End)) {
+                state.end = Some(End::Nothing);
+                return (state, Ok(true));
+            }
             return (state, Err(error));
         }
         if state.end.is_some() {
@@ -312,15 +323,19 @@ fn converse(
     let (state, looped) = turn(&mut *session, &view, var);
     let closed = session.close();
     if matches!(looped, Ok(true)) {
-        if let Some(end) = &state.end {
+        if closed.is_ok()
+            && let Some(end) = &state.end
+        {
             let _ = terminal.print(&end_line(&view, end, &state.text));
         }
         return Ok(state);
     }
-    looped.map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
     closed.map_err(|error| Failure::Refused(sanitize(&terminal::not_back(&error))))?;
+    looped.map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
     if let Some(end) = &state.end {
-        let _ = terminal.print(&end_line(&view, end, &state.text));
+        terminal
+            .print(&end_line(&view, end, &state.text))
+            .map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
     }
     Ok(state)
 }
@@ -672,17 +687,24 @@ mod tests {
 
     type Log = Arc<Mutex<Vec<String>>>;
 
+    #[derive(Clone, Copy, Default)]
+    struct Faults {
+        close: bool,
+        print: bool,
+        draw_from: Option<usize>,
+    }
+
     struct Floor {
         keys: Arc<Mutex<VecDeque<Input>>>,
         log: Log,
-        close_fails: bool,
+        faults: Faults,
         frames: Arc<Mutex<Vec<Frame>>>,
     }
 
     struct Seat {
         keys: Arc<Mutex<VecDeque<Input>>>,
         log: Log,
-        close_fails: bool,
+        faults: Faults,
         frames: Arc<Mutex<Vec<Frame>>>,
     }
 
@@ -698,7 +720,15 @@ mod tests {
         }
         fn draw(&mut self, frame: &Frame) -> io::Result<()> {
             self.log.lock().expect("held").push("draw".to_owned());
-            self.frames.lock().expect("held").push(frame.clone());
+            let mut frames = self.frames.lock().expect("held");
+            if self
+                .faults
+                .draw_from
+                .is_some_and(|from| frames.len() + 1 >= from)
+            {
+                return Err(io::Error::other("a terminal that is gone"));
+            }
+            frames.push(frame.clone());
             Ok(())
         }
         fn waker(&self) -> Waker {
@@ -706,7 +736,7 @@ mod tests {
         }
         fn close(&mut self) -> io::Result<()> {
             self.log.lock().expect("held").push("close".to_owned());
-            if self.close_fails {
+            if self.faults.close {
                 Err(io::Error::other("a mode that stays"))
             } else {
                 Ok(())
@@ -728,11 +758,18 @@ mod tests {
             Ok(Box::new(Seat {
                 keys: Arc::clone(&self.keys),
                 log: Arc::clone(&self.log),
-                close_fails: self.close_fails,
+                faults: self.faults,
                 frames: Arc::clone(&self.frames),
             }))
         }
         fn print(&self, lines: &[String]) -> io::Result<()> {
+            if self.faults.print {
+                self.log
+                    .lock()
+                    .expect("held")
+                    .push("print failed".to_owned());
+                return Err(io::Error::other("a print that fails"));
+            }
             let plain: Vec<String> = lines
                 .iter()
                 .map(|line| crate::console::frame::plain(line))
@@ -788,12 +825,20 @@ mod tests {
     }
 
     fn walk(keys: Vec<Input>, close_fails: bool, home: Option<&'static str>) -> Run {
+        let faults = Faults {
+            close: close_fails,
+            ..Faults::default()
+        };
+        walk_with(keys, faults, home)
+    }
+
+    fn walk_with(keys: Vec<Input>, faults: Faults, home: Option<&'static str>) -> Run {
         let log: Log = Log::default();
         let frames = Arc::new(Mutex::new(Vec::new()));
         let floor = Floor {
             keys: Arc::new(Mutex::new(keys.into())),
             log: Arc::clone(&log),
-            close_fails,
+            faults,
             frames: Arc::clone(&frames),
         };
         let home = home.map(OsString::from);
@@ -894,6 +939,187 @@ mod tests {
                 .count(),
             0
         );
+    }
+
+    #[test]
+    fn a_print_that_fails_ends_the_run_before_any_way_is_taken_except_at_the_end_of_input() {
+        let faults = Faults {
+            print: true,
+            ..Faults::default()
+        };
+        for enter in [vec![Key::Enter], vec![Key::Down, Key::Enter]] {
+            let run = walk_with(keys(&enter), faults, None);
+            assert!(matches!(run.result, Err(Failure::Refused(_))), "{enter:?}");
+            assert!(
+                run.log.iter().all(|call| !call.starts_with("way")),
+                "{:?}",
+                run.log
+            );
+        }
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let file = walk_with(
+            keys(&[&at_the_path[..], &typed("/x"), &[Key::Enter]].concat()),
+            faults,
+            None,
+        );
+        assert!(file.result.is_err());
+        assert!(file.log.iter().all(|call| !call.starts_with("way")));
+        let hung_up = walk_with(Vec::new(), faults, None);
+        assert!(hung_up.result.is_ok());
+    }
+
+    #[test]
+    fn after_the_end_of_input_with_a_close_that_failed_no_end_line_is_tried_and_every_other_exit_says_stty()
+     {
+        let both = Faults {
+            close: true,
+            ..Faults::default()
+        };
+        let hung_up = walk_with(Vec::new(), both, None);
+        assert!(hung_up.result.is_ok());
+        assert!(
+            hung_up.log.iter().all(|call| !call.starts_with("print")),
+            "{:?}",
+            hung_up.log
+        );
+        let broken = Faults {
+            close: true,
+            draw_from: Some(2),
+            ..Faults::default()
+        };
+        for keys in [keys(&[Key::Down, Key::Down]), keys(&[Key::Down, Key::Esc])] {
+            let run = walk_with(keys, broken, None);
+            match run.result {
+                Err(Failure::Refused(said)) => assert!(said.ends_with("run stty sane"), "{said}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_hang_up_after_half_a_key_cancels_without_drawing_again() {
+        let faults = Faults {
+            draw_from: Some(5),
+            ..Faults::default()
+        };
+        let at_the_path = keys(&[Key::Down, Key::Down, Key::Enter]);
+        let mut half = at_the_path;
+        half.push(Input::Key(Key::Other));
+        half.push(Input::End);
+        let run = walk_with(half, faults, None);
+        assert!(run.result.is_ok(), "{:?}", run.result.err());
+        assert!(run.log.iter().all(|call| !call.starts_with("way")));
+        let early = Faults {
+            draw_from: Some(2),
+            ..Faults::default()
+        };
+        let broken = walk_with(keys(&[Key::Down, Key::Down]), early, None);
+        assert!(
+            broken.result.is_err(),
+            "a draw that fails with no hang-up behind it is still an error"
+        );
+    }
+
+    #[test]
+    fn a_long_path_reaches_the_way_whole_and_is_shown_escaped_in_the_fold_and_the_end_line() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        for long in [
+            format!("/home/me/\u{202e}{}", "a".repeat(200)),
+            format!("/home/me/{}\u{202e}x", "a".repeat(200)),
+        ] {
+            let run = walk(
+                keys(&[&at_the_path[..], &typed(&long), &[Key::Enter]].concat()),
+                false,
+                Some("/home/me"),
+            );
+            assert!(run.result.is_ok());
+            let ways: Vec<&String> = run.log.iter().filter(|c| c.starts_with("way")).collect();
+            assert_eq!(ways, [&format!("way file {long}")]);
+            let last = run.frames.last().expect("a last frame");
+            let folded: Vec<String> = last
+                .history
+                .iter()
+                .flatten()
+                .map(|row| crate::console::frame::plain(row))
+                .collect();
+            let printed = run
+                .log
+                .iter()
+                .find(|call| call.starts_with("print"))
+                .expect("the end line");
+            let escaped = "\\u{202e}";
+            let start_case = long.contains("\u{202e}a");
+            if start_case {
+                assert!(folded.iter().any(|row| row.contains(escaped)), "{folded:?}");
+            } else {
+                assert!(printed.contains(escaped), "{printed}");
+            }
+            assert!(folded.iter().all(|row| !row.contains('\u{202e}')));
+            assert!(!printed.contains('\u{202e}'));
+        }
+    }
+
+    #[test]
+    fn a_key_the_line_does_not_take_holds_enter_until_the_line_is_cleared() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        for key in [
+            Key::Tab,
+            Key::Up,
+            Key::Down,
+            Key::Left,
+            Key::Right,
+            Key::Other,
+        ] {
+            let pasted = [
+                &at_the_path[..],
+                &typed("a"),
+                &[key],
+                &typed("b"),
+                &[Key::Enter],
+            ]
+            .concat();
+            let held = pressed(&pasted, Some("/home/me"));
+            assert_eq!(held.end, None, "{key:?}");
+            assert_eq!(held.text, "ab");
+            let cleared = [&pasted[..], &[Key::Esc], &typed("ab"), &[Key::Enter]].concat();
+            assert_eq!(
+                pressed(&cleared, Some("/home/me")).end,
+                Some(End::File(PathBuf::from("ab"))),
+                "{key:?}"
+            );
+        }
+        let kept = [&at_the_path[..], &[Key::CtrlD], &typed("a"), &[Key::Enter]].concat();
+        assert_eq!(
+            pressed(&kept, Some("/home/me")).end,
+            Some(End::File(PathBuf::from("a"))),
+            "Ctrl-D does nothing, as it does elsewhere"
+        );
+    }
+
+    #[test]
+    fn while_a_key_is_refused_the_screen_gives_its_reason_not_an_earlier_folders() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let all = [&at_the_path[..], &typed("~/x"), &[Key::Enter, Key::Tab]].concat();
+        let home = var(None);
+        let s = all.iter().fold(start(), |s, key| step(s, *key, &home));
+        assert!(s.unknown);
+        assert_eq!(
+            s.refused, None,
+            "a key the line does not take clears the folder's reason"
+        );
+        let both = State {
+            refused: Some("'~/x' needs HOME, which is not set".to_owned()),
+            ..s.clone()
+        };
+        for held in [&s, &both] {
+            let shown = rows(&render(held, &unpainted()));
+            assert_eq!(
+                shown[1], "│  it holds a key or a byte that is no text; Esc clears it",
+                "{shown:?}"
+            );
+        }
+        assert_eq!(step(s, Key::Enter, &home).end, None);
+        assert_eq!(step(both, Key::Enter, &home).end, None);
     }
 
     #[test]

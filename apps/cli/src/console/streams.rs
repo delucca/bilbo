@@ -113,6 +113,7 @@ mod tests {
 
     fn outcome() -> Outcome {
         Outcome::new("hits\n").with_diagnostics(vec![Message {
+            person_only: false,
             runs: Vec::new(),
             mark: Mark::Warning,
             text: "searched here".to_owned(),

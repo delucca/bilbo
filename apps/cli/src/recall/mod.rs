@@ -241,6 +241,7 @@ fn page_number(text: &str) -> Result<u64, String> {
 
 fn say(mark: Mark, text: String) -> Message {
     Message {
+        person_only: false,
         runs: Vec::new(),
         mark,
         text,
