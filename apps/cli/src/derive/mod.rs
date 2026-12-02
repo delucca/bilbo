@@ -224,6 +224,7 @@ fn tags_rules<'a>(
 #[derive(Default)]
 struct Said {
     lines: Vec<Message>,
+    person: Vec<Message>,
     plain: String,
     committed: view::Committed,
     ran: Option<(Counts, u64)>,
@@ -352,11 +353,12 @@ pub fn off(why: &str) -> Outcome {
 fn stopped_outcome(said: Said, failure: &Failure) -> Outcome {
     let Said {
         lines,
+        person,
         plain,
         committed,
         ran,
     } = said;
-    let outcome = Outcome::stopped(lines, failure, plain);
+    let outcome = Outcome::stopped(lines, failure, plain).with_person_diagnostics(person);
     match ran {
         Some((totals, millis)) => outcome.with_human(move |out| {
             view::human(
@@ -400,6 +402,7 @@ fn ended_outcome(
                 out,
             )
         })
+        .with_person_diagnostics(std::mem::take(&mut said.person))
         .with_diagnostics(std::mem::take(&mut said.lines))
         .with_exit(exit)
 }
@@ -723,6 +726,7 @@ fn replay(
             );
             if interrupted.written > 0 {
                 let closing = (hand.finish)(store, interrupted.written, &mut *env.notice);
+                said.person.extend(closing.person);
                 said.lines.extend(closing.messages);
             } else {
                 store.release();
@@ -733,6 +737,7 @@ fn replay(
     note_replay(said, &replayed);
     let closing = (hand.finish)(store, replayed.written(), &mut *env.notice);
     *failed |= closing.failed || closing.refused;
+    said.person.extend(closing.person);
     said.lines.extend(closing.messages);
     Ok(())
 }
@@ -1897,6 +1902,7 @@ mod tests {
     ) -> Said {
         Said {
             lines,
+            person: Vec::new(),
             plain: String::new(),
             committed,
             ran,

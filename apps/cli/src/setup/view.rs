@@ -185,7 +185,6 @@ fn glyph(view: &View, tone: Tone) -> &'static str {
     }
 }
 
-/// The words dim, the command after `run` cyan.
 fn advice(view: &View, text: &str) -> String {
     match text.split_once("run ") {
         Some((words, command)) => format!(

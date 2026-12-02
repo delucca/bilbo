@@ -1230,32 +1230,65 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
 }
 
 #[test]
-fn a_run_kept_for_notes_the_store_has_other_notes_for_is_dropped_at_replay_and_said() {
+fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() {
     use bilbo_cli::console::view::View;
+    let _together = together();
     let sandbox = Sandbox::filled("derive-dropped-at-replay", false);
-    let provider = Provider::start(Vec::new());
-    sandbox.configure(&config(&provider.url(), "").replace("\"0s\"", "\"24h\""));
     let first = sandbox.session(FIRST);
+    let (held, release) = Reply::held(&message(
+        "r1-3\nThe user asked about the fence.\n\nr4-5\nThey wanted posts.\n\nr6-7\nThe plan was agreed.",
+    ));
+    let provider = Provider::start(vec![held]);
+    sandbox.configure(&only(first, &provider.url()));
     let layout = stores::layout(&sandbox.vars());
+    let vars = sandbox.vars();
+    let running = std::thread::spawn(move || {
+        held_by_the_test();
+        let outcome = outcome_of(vars, &["derive"], Box::new(|_| {})).expect("an outcome");
+        (
+            bilbo_cli::console::streams::written(&outcome, &View::HUMAN),
+            bilbo_cli::console::streams::written(&outcome, &View::PLAIN),
+            outcome.exit_code(),
+        )
+    });
+    waiting_for(&provider, 1);
     notes::noted(&layout, first, &[b"{\"text\":\"other notes\"}\n".to_vec()]);
-    sandbox.remember(&["sessions", "notes"]);
-    spooled(&sandbox, &kept_block_of(&sandbox, first, 3));
-    let outcome = outcome_of(sandbox.vars(), &["derive"], Box::new(|_| {})).expect("an outcome");
-    let said = |view: &View| {
-        bilbo_cli::console::streams::written(&outcome, view)
-            .replace(&first.to_string(), "01JC5Q3V7XKM4P8R2T6W9YB0DE")
+    release.release();
+    let (human, plain, code) = running.join().expect("the run");
+    let id = first.to_string();
+    let masked = |text: &str| -> String {
+        let mut out = String::new();
+        for line in text.replace(&id, "01JC5Q3V7XKM4P8R2T6W9YB0DE").lines() {
+            let line = if let Some(at) = line.find(" out in ") {
+                format!(
+                    "{} out in 2.0s{}",
+                    &line[..at],
+                    if line.ends_with("\x1b[22m") {
+                        "\x1b[22m"
+                    } else {
+                        ""
+                    }
+                )
+            } else if line.starts_with("tokens in ") {
+                format!(
+                    "{}seconds 2",
+                    &line[..line.rfind("seconds ").expect("seconds")]
+                )
+            } else {
+                line.to_owned()
+            };
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
     };
     assert_eq!(
-        said(&View::HUMAN),
+        masked(&human),
         include_str!("snapshots/derive-dropped.human.ansi")
     );
-    assert_eq!(
-        said(&View::PLAIN),
-        include_str!("snapshots/derive-dropped.txt")
-    );
-    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(masked(&plain), include_str!("snapshots/derive-dropped.txt"));
+    assert_eq!(code, 0);
     assert!(spool_names(&sandbox).is_empty());
-    assert!(requests(&provider).is_empty());
 }
 
 struct Poisoned(Box<dyn bilbo_entries::reader::Reader>);

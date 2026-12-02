@@ -2526,49 +2526,46 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
     let settings = defaults();
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
-    let scratch = std::env::temp_dir().join(format!("bilbo-refresh-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).expect("a scratch folder");
-    let named = scratch.to_str().expect("UTF-8").to_owned();
-    let shown = |text: String| text.replace(&named, "/scratch");
-    let both =
-        |outcome: &bilbo_cli::console::outcome::Outcome| shown(streams(outcome, &View::HUMAN));
-    let plain =
-        |outcome: &bilbo_cli::console::outcome::Outcome| shown(streams(outcome, &View::PLAIN));
-    let follow = |path: PathBuf, kind: Option<&str>| bilbo_entries::follows::Follow {
-        path,
+    let files = Memory::new().folder("/");
+    let follow = |path: &str, kind: Option<&str>| bilbo_entries::follows::Follow {
+        path: PathBuf::from(path),
         kind: kind.map(str::to_owned),
     };
-    let gone = bilbo_cli::remember::follows::Pass::plan(
+    let gone = bilbo_cli::remember::follows::Pass::plan_in(
         &[
-            follow(scratch.join("notes"), None),
-            follow(scratch.join("vault"), None),
+            follow("/bilbo-no-such-folder/notes", None),
+            follow("/bilbo-no-such-folder/vault", None),
         ],
         &kinds,
+        &files,
     );
     let quiet = bilbo_cli::remember::follows::outcome(&[], gone.messages.clone(), gone.failed);
     assert_eq!(
-        both(&quiet),
+        streams(&quiet, &View::HUMAN),
         include_str!("snapshots/refresh-nothing.human.ansi")
     );
-    assert_eq!(plain(&quiet), include_str!("snapshots/refresh-nothing.txt"));
+    assert_eq!(
+        streams(&quiet, &View::PLAIN),
+        include_str!("snapshots/refresh-nothing.txt")
+    );
     assert_eq!(quiet.exit_code(), 0);
-    let odd = bilbo_cli::remember::follows::Pass::plan(
+    let odd = bilbo_cli::remember::follows::Pass::plan_in(
         &[
-            follow(scratch.join("notes"), None),
-            follow(scratch.clone(), Some("pdf")),
+            follow("/bilbo-no-such-folder/notes", None),
+            follow("/", Some("pdf")),
         ],
         &kinds,
+        &files,
     );
     let troubled = bilbo_cli::remember::follows::outcome(&[], odd.messages.clone(), odd.failed);
     assert_eq!(
-        both(&troubled),
+        streams(&troubled, &View::HUMAN),
         include_str!("snapshots/refresh-trouble.human.ansi")
     );
     assert_eq!(
-        plain(&troubled),
+        streams(&troubled, &View::PLAIN),
         include_str!("snapshots/refresh-trouble.txt")
     );
-    std::fs::remove_dir_all(&scratch).ok();
     assert_eq!(troubled.exit_code(), 1);
     assert_eq!(troubled.stdout(&View::PLAIN), quiet.stdout(&View::PLAIN));
     assert_eq!(

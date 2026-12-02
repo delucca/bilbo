@@ -16,4 +16,6 @@ pub struct Closing {
     pub refused: bool,
     /// The entries the passes run again at the close kept.
     pub kept: u64,
+    /// Lines only a person's terminal gets: what a pass run at the close refused before it failed.
+    pub person: Vec<Message>,
 }

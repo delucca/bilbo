@@ -413,6 +413,7 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
         }));
     }
     let closing_bad = closing.failed || closing.refused;
+    let person = closing.person;
     diagnostics.extend(closing.messages);
     let refused = output.tally().refused > 0 || closing.refused;
     let exit = if config {
@@ -427,6 +428,7 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
         trouble: view::troubled(&diagnostics, closing_bad || config),
     };
     Outcome::new(view::plain(&output))
+        .with_person_diagnostics(person)
         .with_human(move |view| view::human(&output, &run, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)

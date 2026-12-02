@@ -65,6 +65,8 @@ pub enum Step {
     Releasing,
     /// Store lock and `store.writer` released; the again guard goes next.
     Released,
+    /// The question looked at `open.seg`; it lists the root next.
+    Looked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -709,12 +711,9 @@ fn list_sealed(root: &Path) -> Result<Vec<(String, u64)>, StoreError> {
     Ok(sealed)
 }
 
-/// `open.seg` is looked at first and the root listed after, so a writer's seal (a rename into
-/// the root, then a cut of `open.seg`) cannot hide an entry from a reader that holds no lock.
-/// `between` runs after the first look.
-pub fn holding_at(layout: &Layout, between: &mut dyn FnMut()) -> Holding {
+fn holding_in(layout: &Layout, hook: &mut Option<Hook>) -> Holding {
     let mut looks = vec![look_at(&open_seg(layout))];
-    between();
+    let _ = hook_io(hook, Step::Looked);
     match fs::read_dir(&layout.root) {
         Ok(list) => {
             for item in list {
@@ -1308,9 +1307,11 @@ impl Store {
     }
 
     /// Whether the store holds an entry, from the length and the header of each segment file
-    /// alone. Opens nothing for writing, takes no lock and makes nothing.
-    pub fn holding(&self) -> Holding {
-        holding_at(&self.layout, &mut || {})
+    /// alone. Opens nothing for writing, takes no lock and makes nothing. `open.seg` is looked
+    /// at first and the root listed after: a writer's seal renames into the root and only then
+    /// cuts `open.seg`, so a reader that holds no lock cannot miss an entry between the two.
+    pub fn holding(&mut self) -> Holding {
+        holding_in(&self.layout, &mut self.options.hook)
     }
 
     /// The cache folder as this store validated it: what is rebuilt from the store lives there.

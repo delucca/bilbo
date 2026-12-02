@@ -3296,73 +3296,129 @@ fn the_suites_reader_takes_only_the_trailer_a_run_expects() {
     assert!(std::panic::catch_unwind(|| cost(&extra, None)).is_err());
 }
 
-type Standing = (
-    &'static str,
-    fn(&Sandbox),
-    &'static [(&'static str, &'static str)],
-    &'static str,
-);
+struct Failing(Box<dyn Lookup>);
+
+impl Lookup for Failing {
+    fn position(&self) -> Result<Option<Position>, IndexError> {
+        self.0.position()
+    }
+    fn totals(&self) -> Result<Totals, IndexError> {
+        self.0.totals()
+    }
+    fn postings(&self, _: &str) -> Result<Vec<Posting>, IndexError> {
+        Err(IndexError::Failed {
+            action: "read",
+            path: PathBuf::from("/c/index"),
+            error: "its content could not be read".to_owned(),
+        })
+    }
+    fn near(&self, term: &str, edits: Edits) -> Result<Vec<Near>, IndexError> {
+        self.0.near(term, edits)
+    }
+    fn pairs(&self, first: &str, second: &str) -> Result<Vec<Posting>, IndexError> {
+        self.0.pairs(first, second)
+    }
+    fn holding(&self, filter: &Filter<'_>) -> Result<Vec<u32>, IndexError> {
+        self.0.holding(filter)
+    }
+    fn length(&self, kind: &str) -> Result<u64, IndexError> {
+        self.0.length(kind)
+    }
+    fn found(&self, docs: &[u32]) -> Result<Vec<Found>, IndexError> {
+        self.0.found(docs)
+    }
+}
+
+fn a_log_that_cannot_be_written(sandbox: &Sandbox) -> String {
+    fs::remove_file(sandbox.log()).ok();
+    symlink(sandbox.dir.join("absent.log"), sandbox.log()).expect("a dangling link");
+    format!(
+        "bilbo: the query was not logged: {} is not a private file of this user in a folder of this user",
+        sandbox.log().display()
+    )
+}
 
 #[test]
 fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
-    let cases: [Standing; 4] = [
-        (
-            "recall_no_index_log",
-            |sandbox| {
-                fs::remove_dir_all(sandbox.cache()).expect("remove the cache");
-            },
-            &[],
-            "carrots",
-        ),
-        (
-            "recall_other_settings_log",
-            |_| {},
-            &[("BILBO_SEARCH_CHUNK_TOKENS", "300")],
-            "carrots",
-        ),
-        (
-            "recall_no_catalog_log",
-            |sandbox| {
-                fs::remove_file(sandbox.cache().join("catalog.sqlite"))
-                    .expect("remove the catalog");
-            },
-            &[],
-            "carrots",
-        ),
-        ("recall_empty_search_log", |_| {}, &[], "zzzzqqqq"),
-    ];
-    for (test, damage, extra, query) in cases {
-        let sandbox = Sandbox::filled(test);
-        damage(&sandbox);
-        let good = sandbox.run_with(&["recall", query], extra);
-        assert_eq!(good.code, 1, "{test}: {:?}", good.stderr);
-        assert!(warning(&good).is_none(), "{test}: {:?}", good.stderr);
-        fs::remove_file(sandbox.log()).ok();
-        symlink(sandbox.dir.join("absent.log"), sandbox.log()).expect("a dangling link");
-        let bad = sandbox.run_with(&["recall", query], extra);
-        assert_eq!((bad.code, &bad.stdout), (good.code, &good.stdout), "{test}");
-        let said = warning(&bad).unwrap_or_else(|| panic!("{test}: no warning {:?}", bad.stderr));
-        let mut expected = good.stderr.clone();
-        expected.insert(expected.len() - 1, said.clone());
-        assert_eq!(bad.stderr, expected, "{test}");
-    }
-    let failed = bilbo_cli::recall::outcome(
-        bilbo_search::recall::Finished {
-            result: Err(bilbo_search::recall::Error::Index(
-                bilbo_search::index::IndexError::Foreign(PathBuf::from("/c/index")),
-            )),
-            unlogged: Some("the log is a folder".to_owned()),
-        },
-        &bilbo_store::segments::Cache::Absent,
-        &bilbo_cli::recall::view::Asked::default(),
-    )
-    .expect("an outcome");
-    assert_eq!(failed.exit_code(), 1);
+    let sandbox = Sandbox::filled("recall_log_no_index");
+    fs::remove_dir_all(sandbox.cache()).expect("remove the cache");
+    let warned = a_log_that_cannot_be_written(&sandbox);
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!(run.code, 1);
     assert_eq!(
-        failed.stderr_lines(&View::PLAIN),
+        run.stderr,
         [
-            "bilbo: /c/index holds files that are not bilbo's index; bilbo will not touch it",
-            "bilbo: the query was not logged: the log is a folder"
-        ]
+            warned.as_str(),
+            "bilbo: the store has no search index bilbo can use; bilbo reindex makes it"
+        ],
+        "no index"
+    );
+
+    let sandbox = Sandbox::filled("recall_log_other_settings");
+    let warned = a_log_that_cannot_be_written(&sandbox);
+    let run = sandbox.run_with(
+        &["recall", "carrots"],
+        &[("BILBO_SEARCH_CHUNK_TOKENS", "300")],
+    );
+    assert_eq!(run.code, 1);
+    assert_eq!(
+        run.stderr,
+        [
+            warned.as_str(),
+            "bilbo: the search index was made with other settings or by another bilbo; bilbo reindex makes it again"
+        ],
+        "an index of other settings"
+    );
+
+    let sandbox = Sandbox::filled("recall_log_no_catalog");
+    fs::remove_file(sandbox.cache().join("catalog.sqlite")).expect("remove the catalog");
+    let warned = a_log_that_cannot_be_written(&sandbox);
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(
+        run.stderr,
+        [
+            warned,
+            format!(
+                "bilbo: the cache folder {} holds no catalog of this store, so its search index cannot be trusted; bilbo refresh makes both again",
+                sandbox.cache().canonicalize().expect("canonical").display()
+            )
+        ],
+        "a cache with no catalog"
+    );
+
+    let sandbox = Sandbox::new("recall_log_empty_index");
+    assert_eq!(sandbox.run(&["refresh"]).code, 0);
+    assert_eq!(sandbox.run(&["reindex"]).code, 0);
+    let warned = a_log_that_cannot_be_written(&sandbox);
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(
+        run.stderr,
+        [
+            "bilbo: searched 0 entries".to_owned(),
+            warned,
+            "bilbo: nothing matched".to_owned()
+        ],
+        "a search that ran on an empty index"
+    );
+
+    let sandbox = Sandbox::filled("recall_log_failed_search");
+    let warned = a_log_that_cannot_be_written(&sandbox);
+    let outcome = run_with_reading(&sandbox, &runner::shared_tokenizer, &|path| {
+        Box::new(Failing(bilbo_cli::lookup(
+            path,
+            &bilbo_search::keys::defaults(),
+        )))
+    })
+    .expect("an outcome");
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        outcome.stderr_lines(&View::PLAIN),
+        [
+            "bilbo: cannot read the index /c/index: its content could not be read; bilbo reindex makes the index again".to_owned(),
+            warned
+        ],
+        "a search that failed"
     );
 }

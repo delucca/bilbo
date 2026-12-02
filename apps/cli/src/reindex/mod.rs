@@ -57,7 +57,7 @@ pub fn run(
         ..settings.store.options()
     };
     let notice = &mut env.notice;
-    let store = Store::open(&layout, options, &mut |heard| {
+    let mut store = Store::open(&layout, options, &mut |heard| {
         if !matches!(heard, Notice::RebuiltCatalog { .. }) {
             notice(&notice_message(&heard));
         }
@@ -101,8 +101,10 @@ pub fn outcome(output: Output, closing: Closing, milliseconds: u128, holding: Ho
     let trouble = closing.failed || closing.refused;
     let empty = holding == Holding::Nothing && output.entries == 0 && closing.kept == 0;
     let mut diagnostics = view::left_out(&output);
+    let person = closing.person;
     diagnostics.extend(closing.messages);
     Outcome::new(view::plain(&output, milliseconds))
+        .with_person_diagnostics(person)
         .with_human(move |view| view::human_with(&output, milliseconds, trouble, empty, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)

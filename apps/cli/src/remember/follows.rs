@@ -36,7 +36,15 @@ pub struct Pass<'k> {
 
 impl<'k> Pass<'k> {
     pub fn plan(follows: &[Follow], kinds: &'k [Box<dyn Kind>]) -> Pass<'k> {
-        let planned = follows::plan(follows, kinds, &Disk);
+        Pass::plan_in(follows, kinds, &Disk)
+    }
+
+    pub fn plan_in(
+        follows: &[Follow],
+        kinds: &'k [Box<dyn Kind>],
+        files: &dyn bilbo_entries::files::Files,
+    ) -> Pass<'k> {
+        let planned = follows::plan(follows, kinds, files);
         Pass {
             messages: planned_messages(&planned),
             failed: planned
@@ -119,12 +127,14 @@ pub fn run(
         diagnostics.extend(withdrawals(&outputs));
         diagnostics.extend(passed(&outputs));
     }
+    let person = closing.person;
     diagnostics.extend(closing.messages);
     Ok(outcome(
         &outputs,
         diagnostics,
         pass.failed || closing.failed || closing.refused,
-    ))
+    )
+    .with_person_diagnostics(person))
 }
 
 pub fn finish(
@@ -184,8 +194,9 @@ pub fn close(
                 let mut pass = Pass::plan(follows, kinds);
                 closing.messages.append(&mut pass.messages);
                 closing.refused |= pass.failed;
-                match pass.keep(&mut store) {
-                    Ok(outputs) => {
+                let mut outputs = Vec::new();
+                match pass.keep_into(&mut store, &mut outputs) {
+                    Ok(()) => {
                         let totals = view::Totals::of(&outputs);
                         closing.refused |= totals.tally.refused > 0;
                         closing.messages.extend(refusals(&outputs));
@@ -204,12 +215,7 @@ pub fn close(
                             progress.fatal = updated.fatal;
                         }
                     }
-                    Err(error) => {
-                        closing
-                            .messages
-                            .push(Message::error(sanitize(&error.to_string())));
-                        closing.failed = true;
-                    }
+                    Err(error) => again_failed(&error, &outputs, &mut closing),
                 }
             }
             Err(error) => {
@@ -227,6 +233,14 @@ pub fn close(
         }
     }
     closing
+}
+
+fn again_failed(error: &remember::Error, outputs: &[Output], closing: &mut Closing) {
+    closing.person.extend(refusals(outputs));
+    closing
+        .messages
+        .push(Message::error(sanitize(&error.to_string())));
+    closing.failed = true;
 }
 
 fn again_line(totals: &view::Totals) -> Message {
@@ -304,6 +318,56 @@ mod tests {
 
     use super::{again_line, planned_messages};
     use crate::console::theme::Mark;
+
+    #[test]
+    fn a_pass_at_the_close_that_failed_keeps_what_it_refused_for_a_person() {
+        use bilbo_entries::remember::{Item, Outcome, Output};
+        use bilbo_store::entries::StoreError;
+
+        use crate::console::closing::Closing;
+        use crate::console::view::View;
+        let refused = Output {
+            target: PathBuf::from("/notes"),
+            kind: Some("markdown".to_owned()),
+            claimed: 1,
+            items: vec![Item {
+                path: PathBuf::from("/notes/big.md"),
+                outcome: Outcome::Refused("it is too large to keep".to_owned()),
+                moved: None,
+                carried: None,
+                withdrew: None,
+                forgotten: None,
+                held_by: None,
+                tagged: false,
+                recorded: false,
+            }],
+            records: 0,
+            raw_bytes: 0,
+            stored_bytes: 0,
+            tagged: 0,
+        };
+        let mut closing = Closing::default();
+        super::again_failed(
+            &bilbo_entries::remember::Error::Store(StoreError::Missing("the store".to_owned())),
+            std::slice::from_ref(&refused),
+            &mut closing,
+        );
+        assert!(closing.failed);
+        let person: Vec<String> = closing
+            .person
+            .iter()
+            .flat_map(|message| message.lines(&View::HUMAN))
+            .collect();
+        assert_eq!(person.len(), 1, "{person:?}");
+        assert!(person[0].contains("big.md"), "{person:?}");
+        let piped: Vec<String> = closing
+            .messages
+            .iter()
+            .flat_map(crate::console::message::Message::plain_lines)
+            .collect();
+        assert_eq!(piped.len(), 1, "{piped:?}");
+        assert!(!piped[0].contains("big.md"));
+    }
 
     #[test]
     fn the_line_of_a_pass_run_again_keeps_the_plain_counts() {

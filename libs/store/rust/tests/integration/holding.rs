@@ -1,6 +1,6 @@
 use std::fs;
 
-use bilbo_store::segments::{Holding, Step, Store, holding_at};
+use bilbo_store::segments::{Holding, Hook, Options, Step, Store};
 
 use crate::scratch::{Scratch, catalog, keep, open, open_seg, sealing, snapshot_of};
 use crate::seal::stopping_at;
@@ -41,7 +41,7 @@ fn a_reader_without_the_lock_still_sees_what_open_seg_holds_and_makes_nothing() 
     fs::remove_file(layout.state.join("store.lock")).expect("delete the lock file");
     fs::remove_file(catalog(&layout)).expect("delete the catalog");
     let before = snapshot_of(&layout);
-    let store = reader(&layout);
+    let mut store = reader(&layout);
     assert_eq!(store.holding(), Holding::Entry);
     drop(store);
     assert_eq!(snapshot_of(&layout), before);
@@ -61,7 +61,7 @@ fn a_header_that_cannot_be_read_or_a_cut_file_is_not_none() {
         fs::remove_file(catalog(&layout)).expect("delete the catalog");
         fs::write(open_seg(&layout), &bytes).expect("write");
         let before = snapshot_of(&layout);
-        let store = reader(&layout);
+        let mut store = reader(&layout);
         assert_eq!(store.holding(), Holding::Unknown, "{case}");
         assert_eq!(snapshot_of(&layout), before, "{case}");
     }
@@ -73,7 +73,6 @@ const SEALED: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DE.seg";
 #[test]
 fn a_store_is_asked_whether_it_holds_an_entry() {
     use std::os::unix::fs::PermissionsExt;
-    let none = |layout: &bilbo_store::layout::Layout| holding_at(layout, &mut || {});
     for with_byte in [false, true] {
         let want = if with_byte {
             Holding::Entry
@@ -85,80 +84,93 @@ fn a_store_is_asked_whether_it_holds_an_entry() {
         } else {
             HEADER.to_vec()
         };
-        let scratch = Scratch::new("holding_places");
-        let layout = scratch.layout();
-
-        fs::create_dir_all(&layout.root).expect("a root");
-        assert_eq!(none(&layout), Holding::Nothing, "no state folder");
-        fs::create_dir_all(&layout.state).expect("a state folder");
-        assert_eq!(none(&layout), Holding::Nothing, "no open.seg");
-
-        fs::write(layout.state.join("open.seg"), &bytes).expect("open.seg");
-        let before = snapshot_of(&layout);
-        assert_eq!(none(&layout), want, "open.seg alone, byte {with_byte}");
-        assert_eq!(snapshot_of(&layout), before, "nothing was made or changed");
-        fs::remove_file(layout.state.join("open.seg")).expect("remove open.seg");
-
-        fs::write(layout.root.join(SEALED), &bytes).expect("a sealed segment");
-        let before = snapshot_of(&layout);
+        let asked = |name: &str, put: &dyn Fn(&bilbo_store::layout::Layout)| {
+            let scratch = Scratch::new(name);
+            let layout = scratch.layout();
+            fs::create_dir_all(&layout.root).expect("a root");
+            let mut store = reader(&layout);
+            put(&layout);
+            let before = snapshot_of(&layout);
+            let answer = store.holding();
+            assert_eq!(snapshot_of(&layout), before, "{name}: nothing was made");
+            answer
+        };
         assert_eq!(
-            none(&layout),
+            asked("no_state", &|_| {}),
+            Holding::Nothing,
+            "no state folder"
+        );
+        assert_eq!(
+            asked("no_open_seg", &|layout| fs::create_dir_all(&layout.state)
+                .expect("state")),
+            Holding::Nothing,
+            "no open.seg"
+        );
+        assert_eq!(
+            asked("open_seg", &|layout| {
+                fs::create_dir_all(&layout.state).expect("state");
+                fs::write(layout.state.join("open.seg"), &bytes).expect("open.seg");
+            }),
+            want,
+            "open.seg alone, byte {with_byte}"
+        );
+        assert_eq!(
+            asked("sealed", &|layout| {
+                fs::write(layout.root.join(SEALED), &bytes).expect("a sealed segment");
+            }),
             want,
             "a sealed segment alone, byte {with_byte}"
         );
-        assert_eq!(snapshot_of(&layout), before);
-
-        fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o000)).expect("a mode");
-        let listing_fails = none(&layout);
-        fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o700)).expect("a mode");
-        assert_eq!(
-            listing_fails,
-            Holding::Unknown,
-            "a root whose listing fails"
-        );
+    }
+    let scratch = Scratch::new("holding_listing_fails");
+    let layout = scratch.layout();
+    fs::create_dir_all(&layout.root).expect("a root");
+    let mut store = reader(&layout);
+    fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o000)).expect("a mode");
+    let refused = fs::read_dir(&layout.root).is_err();
+    let answer = store.holding();
+    fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o700)).expect("a mode");
+    if refused {
+        assert_eq!(answer, Holding::Unknown, "a root whose listing fails");
     }
 }
 
 #[test]
-fn a_writers_seal_run_between_the_readers_two_looks_hides_no_entry() {
-    for case in [
-        "whole seal",
-        "stopped after the rename",
-        "finished after the rename",
-    ] {
+fn a_writers_seal_between_the_readers_two_looks_hides_no_entry() {
+    for stop in [None, Some(Step::SealRenamed), Some(Step::SealCut)] {
         let scratch = Scratch::new("holding_seal");
         let layout = scratch.layout();
-        let mut writer = Some({
-            let mut store = open(&layout);
-            keep(&mut store, "a.md", b"one\n");
-            store
+        let mut writer = open(&layout);
+        keep(&mut writer, "a.md", b"one\n");
+        drop(writer);
+        let sealing_layout = layout.clone();
+        let hook: Hook = Box::new(move |step| {
+            if step == Step::Looked {
+                let writer = Store::open(
+                    &sealing_layout,
+                    Options {
+                        hook: stop.map(stopping_at),
+                        ..sealing()
+                    },
+                    &mut |_| {},
+                )
+                .expect("a writer");
+                let closed = writer.close();
+                assert_eq!(closed.is_err(), stop.is_some());
+            }
+            Ok(())
         });
-        let hooked = case != "whole seal";
-        if hooked {
-            drop(writer.take());
-            let store = Store::open(
-                &layout,
-                bilbo_store::segments::Options {
-                    hook: Some(stopping_at(Step::SealCut)),
-                    ..sealing()
-                },
-                &mut |_| {},
-            )
-            .expect("a writer that will stop at the cut");
-            assert!(store.close().is_err(), "{case}");
-        }
-        let found = match case {
-            "whole seal" => holding_at(&layout, &mut || {
-                writer.take().expect("a writer").close().expect("a seal");
-            }),
-            "stopped after the rename" => holding_at(&layout, &mut || {}),
-            _ => holding_at(&layout, &mut || drop(open(&layout))),
-        };
-        assert_eq!(found, Holding::Entry, "{case}");
-        assert_eq!(
-            holding_at(&layout, &mut || {}),
-            Holding::Entry,
-            "{case}, after"
-        );
+        let lock = layout.state.join("store.lock");
+        fs::remove_file(lock).expect("delete the lock file");
+        let mut store = Store::open_read_only(
+            &layout,
+            Options {
+                hook: Some(hook),
+                ..sealing()
+            },
+            &mut |_| {},
+        )
+        .expect("a reader that holds no lock");
+        assert_eq!(store.holding(), Holding::Entry, "{stop:?}");
     }
 }

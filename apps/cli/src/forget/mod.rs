@@ -116,7 +116,7 @@ pub fn run(
         ..settings.store.options()
     };
     let notice = &mut env.notice;
-    let probe =
+    let mut probe =
         Store::open_read_only(&layout, waiting, &mut |said| notice(&notice_message(&said)))?;
     if let Err(error) = forget::resolve(&request, &probe) {
         let error = ForgetError::from(error);
@@ -152,10 +152,12 @@ pub fn outcome(output: forget::Output, closed: Closing, reads: &dyn Fn(&str) -> 
     } else {
         view::lines(&output, reads)
     };
+    let person = closed.person;
     diagnostics.extend(closed.messages);
     let counts = view::counts(&output);
     Outcome::new(counts)
         .with_human(move |view| view::human(&output, trouble, view))
+        .with_person_diagnostics(person)
         .with_diagnostics(diagnostics)
         .with_exit(if trouble {
             Exit::Refused

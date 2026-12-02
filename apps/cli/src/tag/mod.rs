@@ -117,7 +117,7 @@ pub fn run(
     let misuse = |misuse: Misuse| usage_misuse(root, &misuse, Some("tag"));
     match form(args, settings.read_matches_listed.value).map_err(misuse)? {
         Form::Tags => {
-            let store = open_read_only(env, settings, settings.store.options())?;
+            let mut store = open_read_only(env, settings, settings.store.options())?;
             let found = store.tags().map_err(|error| Failure::from(&error))?;
             let holding = if found.is_empty() {
                 store.holding()
@@ -127,7 +127,7 @@ pub fn run(
             Ok(tags_outcome_holding(found, holding))
         }
         Form::Entries(tag) => {
-            let store = open_read_only(env, settings, settings.store.options())?;
+            let mut store = open_read_only(env, settings, settings.store.options())?;
             let found =
                 tag::carriers(&tag, &store, &store).map_err(|error| Failure::from(&error))?;
             if found.is_empty() {
@@ -171,10 +171,12 @@ pub fn run(
 pub fn change_outcome(output: tag::Output, closed: crate::console::closing::Closing) -> Outcome {
     let trouble = closed.failed || closed.refused;
     let mut diagnostics = new_tags(&output.new);
+    let person = closed.person;
     diagnostics.extend(closed.messages);
     let plain = view::changed(&output);
     Outcome::new(plain)
         .with_human(move |view| view::human(&output, trouble, view))
+        .with_person_diagnostics(person)
         .with_diagnostics(diagnostics)
         .with_exit(if trouble {
             Exit::Refused

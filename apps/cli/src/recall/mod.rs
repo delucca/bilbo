@@ -149,11 +149,12 @@ pub fn run(
     let tokenizer = (reading.tokenizer)()?;
 
     let notice = &mut env.notice;
-    let store = Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
-        if said == Notice::Waiting {
-            notice(&notice_message(&Notice::Waiting));
-        }
-    })?;
+    let mut store =
+        Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
+            if said == Notice::Waiting {
+                notice(&notice_message(&Notice::Waiting));
+            }
+        })?;
     let cache = store.reader_cache().clone();
     let index = match &cache {
         Cache::Own(path) => Some((reading.lookup)(path)),

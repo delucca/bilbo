@@ -119,16 +119,17 @@ pub fn run(
     };
 
     let notice = &mut env.notice;
-    let store = Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
-        if said == Notice::Waiting {
-            notice(&Message {
-                runs: Vec::new(),
-                mark: Mark::Info,
-                text: WAITING.to_owned(),
-                details: Vec::new(),
-            });
-        }
-    })?;
+    let mut store =
+        Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
+            if said == Notice::Waiting {
+                notice(&Message {
+                    runs: Vec::new(),
+                    mark: Mark::Info,
+                    text: WAITING.to_owned(),
+                    details: Vec::new(),
+                });
+            }
+        })?;
     let fetched = read::fetch(&request, &store);
     let holding = if matches!(fetched, Err(read::Error::NoEntry(_))) {
         store.holding()
