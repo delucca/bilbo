@@ -1237,6 +1237,39 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
     assert!(requests(&provider).is_empty());
 }
 
+#[test]
+fn a_run_kept_for_notes_the_store_has_other_notes_for_is_dropped_at_replay_and_said() {
+    use bilbo_cli::console::view::View;
+    let sandbox = Sandbox::filled("derive-dropped-at-replay", false);
+    let provider = Provider::start(Vec::new());
+    sandbox.configure(&config(&provider.url(), "").replace("\"0s\"", "\"24h\""));
+    let first = sandbox.session(FIRST);
+    let layout = stores::layout(&sandbox.vars());
+    notes::noted(&layout, first, &[b"{\"text\":\"other notes\"}\n".to_vec()]);
+    sandbox.remember(&["sessions", "notes"]);
+    spooled(&sandbox, &kept_block_of(&sandbox, first, 3));
+    let outcome = outcome_of(sandbox.vars(), &["derive"], Box::new(|_| {})).expect("an outcome");
+    let said = |view: &View| {
+        let mut text = outcome.stdout(view);
+        for line in outcome.stderr_lines(view) {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text.replace(&first.to_string(), "01JC5Q3V7XKM4P8R2T6W9YB0DE")
+    };
+    assert_eq!(
+        said(&View::HUMAN),
+        include_str!("snapshots/derive-dropped.human.ansi")
+    );
+    assert_eq!(
+        said(&View::PLAIN),
+        include_str!("snapshots/derive-dropped.txt")
+    );
+    assert_eq!(outcome.exit_code(), 0);
+    assert!(spool_names(&sandbox).is_empty());
+    assert!(requests(&provider).is_empty());
+}
+
 struct Poisoned(Box<dyn bilbo_entries::reader::Reader>);
 
 impl bilbo_entries::reader::Reader for Poisoned {
@@ -1937,16 +1970,29 @@ fn a_second_derive_exits_0_while_one_holds_the_lock() {
 }
 
 fn kept_block(sandbox: &Sandbox, parent: Id) -> Vec<u8> {
+    kept_block_of(sandbox, parent, 1)
+}
+
+fn kept_block_of(sandbox: &Sandbox, parent: Id, notes: usize) -> Vec<u8> {
     let count = sandbox
         .store()
         .extent(parent, None)
         .expect("extent")
         .expect("an entry")
         .1;
-    let paragraph = format!(
-        "{{\"text\":\"The user asked about the garden fence.\",\"at\":1700000000,\"from\":[{{\"entry\":\"{parent}\",\"generation\":1,\"records\":[1,1]}}]}}"
-    )
-    .into_bytes();
+    let paragraphs: Vec<Vec<u8>> = (1..=notes)
+        .map(|number| {
+            let point = if notes == 1 {
+                String::new()
+            } else {
+                format!(", point {number}")
+            };
+            format!(
+                "{{\"text\":\"The user asked about the garden fence{point}.\",\"at\":1700000000,\"from\":[{{\"entry\":\"{parent}\",\"generation\":1,\"records\":[1,1]}}]}}"
+            )
+            .into_bytes()
+        })
+        .collect();
     let run = bilbo_derive::record::Run {
         kind: "session".to_owned(),
         instruction: instruction::id(instruction::shipped()[0].1),
@@ -1963,8 +2009,8 @@ fn kept_block(sandbox: &Sandbox, parent: Id) -> Vec<u8> {
         sent: 10,
         tokens_in: None,
         tokens_out: None,
-        written: 1,
-        kept: 1,
+        written: notes as u64,
+        kept: notes as u64,
         range: 0,
         names: 0,
         passes: 0,
@@ -1976,7 +2022,10 @@ fn kept_block(sandbox: &Sandbox, parent: Id) -> Vec<u8> {
         generation_before: None,
         records_before: 0,
         opens: false,
-        records: vec![paragraph, bilbo_derive::record::write(&run).into_bytes()],
+        records: paragraphs
+            .into_iter()
+            .chain([bilbo_derive::record::write(&run).into_bytes()])
+            .collect(),
     })
 }
 

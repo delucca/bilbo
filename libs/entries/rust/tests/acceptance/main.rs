@@ -2025,6 +2025,41 @@ fn a_follow_withdraws_the_entry_of_a_gone_file_when_its_kind_says_so() {
 }
 
 #[test]
+fn an_id_the_previous_pass_carried_does_not_protect_a_gone_file_in_this_one() {
+    let files = Memory::new()
+        .file("/t/dup.fake", format!("id={}|x|", id(7)).as_bytes())
+        .file("/u/a.fake", "x|");
+    let mut entries = entry(
+        entry(
+            entry(FakeEntries::new().resolving(), "file:/t/dup.fake", 6),
+            "file:/u/gone.fake",
+            7,
+        ),
+        "file:/u/a.fake",
+        8,
+    );
+    let registry = kinds(FakeKind::promising());
+    let follow = |path: &str| {
+        [Follow {
+            path: PathBuf::from(path),
+            kind: None,
+        }]
+    };
+    let mut outputs = Vec::new();
+    let first = follows::plan(&follow("/t"), &registry, &files);
+    follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
+    assert_eq!(
+        outputs[0].items[0].carried,
+        Some(id(7)),
+        "the first pass carries it"
+    );
+    assert!(emptied(&entries).is_empty());
+    let second = follows::plan(&follow("/u"), &registry, &files);
+    follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
+    assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
+}
+
+#[test]
 fn a_second_call_with_the_same_vector_withdraws_only_what_its_own_follow_should() {
     let files = Memory::new()
         .file("/t/a.fake", "x|")

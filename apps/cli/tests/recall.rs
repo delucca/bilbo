@@ -1110,8 +1110,7 @@ fn written_into_by_nobody(test: &str) -> Sandbox {
 }
 
 #[test]
-fn a_root_no_bilbo_has_written_into_says_nothing_is_kept_yet_and_a_byte_after_the_header_does_not()
-{
+fn a_store_a_writer_opened_and_kept_nothing_into_is_still_one_where_nothing_is_kept() {
     let sandbox = written_into_by_nobody("recall_kept_yet");
     let before = sandbox.tree(true);
     let run = sandbox.run(&["recall", "carrots"]);
@@ -1126,6 +1125,31 @@ fn a_root_no_bilbo_has_written_into_says_nothing_is_kept_yet_and_a_byte_after_th
     let held = sandbox.run(&["recall", "carrots"]);
     assert_eq!((held.code, held.stdout.as_str()), (1, ""));
     assert_eq!(held.stderr, [PROTECTION]);
+}
+
+#[test]
+fn an_empty_store_says_nothing_is_kept_yet() {
+    let sandbox = written_into_by_nobody("recall_empty_store_line");
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert_eq!(run.stderr, [KEPT_YET]);
+}
+
+#[test]
+fn a_store_kept_a_moment_ago_without_its_lock_is_not_empty() {
+    let sandbox = Sandbox::filled("recall_kept_a_moment_ago");
+    let state = state_folder(&sandbox);
+    assert!(
+        fs::metadata(state.join("open.seg"))
+            .expect("open.seg")
+            .len()
+            > 12,
+        "every entry is still in open.seg"
+    );
+    fs::remove_file(state.join("store.lock")).expect("remove the lock file");
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert_eq!(run.stderr, [PROTECTION]);
 }
 
 #[test]
@@ -3270,4 +3294,75 @@ fn the_suites_reader_takes_only_the_trailer_a_run_expects() {
     assert!(std::panic::catch_unwind(|| notes_part(&extra, Some(compared))).is_err());
     assert!(std::panic::catch_unwind(|| notes_part(&extra, None)).is_err());
     assert!(std::panic::catch_unwind(|| cost(&extra, None)).is_err());
+}
+
+type Standing = (
+    &'static str,
+    fn(&Sandbox),
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
+
+#[test]
+fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
+    let cases: [Standing; 4] = [
+        (
+            "recall_no_index_log",
+            |sandbox| {
+                fs::remove_dir_all(sandbox.cache()).expect("remove the cache");
+            },
+            &[],
+            "carrots",
+        ),
+        (
+            "recall_other_settings_log",
+            |_| {},
+            &[("BILBO_SEARCH_CHUNK_TOKENS", "300")],
+            "carrots",
+        ),
+        (
+            "recall_no_catalog_log",
+            |sandbox| {
+                fs::remove_file(sandbox.cache().join("catalog.sqlite"))
+                    .expect("remove the catalog");
+            },
+            &[],
+            "carrots",
+        ),
+        ("recall_empty_search_log", |_| {}, &[], "zzzzqqqq"),
+    ];
+    for (test, damage, extra, query) in cases {
+        let sandbox = Sandbox::filled(test);
+        damage(&sandbox);
+        let good = sandbox.run_with(&["recall", query], extra);
+        assert_eq!(good.code, 1, "{test}: {:?}", good.stderr);
+        assert!(warning(&good).is_none(), "{test}: {:?}", good.stderr);
+        fs::remove_file(sandbox.log()).ok();
+        symlink(sandbox.dir.join("absent.log"), sandbox.log()).expect("a dangling link");
+        let bad = sandbox.run_with(&["recall", query], extra);
+        assert_eq!((bad.code, &bad.stdout), (good.code, &good.stdout), "{test}");
+        let said = warning(&bad).unwrap_or_else(|| panic!("{test}: no warning {:?}", bad.stderr));
+        let mut expected = good.stderr.clone();
+        expected.insert(expected.len() - 1, said.clone());
+        assert_eq!(bad.stderr, expected, "{test}");
+    }
+    let failed = bilbo_cli::recall::outcome(
+        bilbo_search::recall::Finished {
+            result: Err(bilbo_search::recall::Error::Index(
+                bilbo_search::index::IndexError::Foreign(PathBuf::from("/c/index")),
+            )),
+            unlogged: Some("the log is a folder".to_owned()),
+        },
+        &bilbo_store::segments::Cache::Absent,
+        &bilbo_cli::recall::view::Asked::default(),
+    )
+    .expect("an outcome");
+    assert_eq!(failed.exit_code(), 1);
+    assert_eq!(
+        failed.stderr_lines(&View::PLAIN),
+        [
+            "bilbo: /c/index holds files that are not bilbo's index; bilbo will not touch it",
+            "bilbo: the query was not logged: the log is a folder"
+        ]
+    );
 }

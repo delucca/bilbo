@@ -93,6 +93,7 @@ pub fn run(
             &Failure::Refused(sanitize(&error.to_string())),
             "",
         );
+        let outcome = outcome.with_person_diagnostics(refusals(&outputs));
         let totals = view::Totals::of(&outputs);
         if totals.kept() + totals.updated == 0 {
             return Ok(outcome);
@@ -101,7 +102,6 @@ pub fn run(
             by_hand: false,
             trouble: true,
         };
-        let outcome = outcome.with_person_diagnostics(refusals(&outputs));
         return Ok(outcome.with_human(move |out| view::human_totals(&totals, &run, out)));
     }
     let kept = view::Totals::of(&outputs).kept();

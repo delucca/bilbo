@@ -224,7 +224,7 @@ impl Block {
             Block::Saved(text) => vec![
                 format!(
                     "{}  {}",
-                    tone(view, Style::Mark(Mark::Done), Glyph::Active),
+                    tone(view, Style::Mark(Mark::Done), Glyph::Saved),
                     cut(view, text, BODY)
                 ),
                 bar,
@@ -284,7 +284,7 @@ fn plan(view: &View, title: &str, data: &[String]) -> Vec<String> {
     );
     let mut out = vec![format!(
         "{}  {title_text}{}",
-        tone(view, Style::Mark(Mark::Done), Glyph::Done),
+        tone(view, Style::Note, Glyph::Done),
         dim(
             view,
             &format!(
@@ -569,12 +569,7 @@ mod tests {
         ];
         for (block, rows) in expected {
             assert!(!block.kept());
-            assert!(
-                block
-                    .lines(&view)
-                    .iter()
-                    .any(|line| line.contains("\x1b[3"))
-            );
+            assert!(block.lines(&view).iter().any(|line| line.contains("\x1b[")));
             assert_eq!(block.drawn(&view, true), dimmed(&rows));
             assert_eq!(block.drawn(&view, false), block.lines(&view));
             assert_eq!(

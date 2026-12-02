@@ -365,7 +365,7 @@ pub fn opened(s: &State) -> Vec<String> {
     let at = rows
         .iter()
         .position(|row| {
-            (row.starts_with("◆  ") || row.starts_with("▲  "))
+            (row.starts_with("◈  ") || row.starts_with("▲  "))
                 && row[5..].ends_with(&ask)
                 && row.chars().skip(3).collect::<String>() == ask
         })

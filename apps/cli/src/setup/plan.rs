@@ -615,8 +615,8 @@ mod tests {
         .chain(text(BOX))
         .chain(text(
             "
-◆  Apply these changes?
-│  ● Yes / ○ No
+◈  Apply these changes?
+│  ◉ Yes / ○ No
 └  ←→ choose · enter confirm
 ",
         ))

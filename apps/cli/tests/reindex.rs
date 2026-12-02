@@ -904,7 +904,7 @@ fn a_store_that_holds_an_entry_the_index_leaves_out_does_not_say_nothing_is_kept
 }
 
 #[test]
-fn a_reindex_that_waited_for_a_writer_sees_the_entry_the_writer_kept_first() {
+fn a_write_that_came_while_reindex_waited_withholds_the_ending() {
     let sandbox = Sandbox::new("waits_sees_the_entry");
     let layout = sandbox.layout();
     let label =

@@ -2315,7 +2315,7 @@ fn a_summarys_row_counts_in_the_pages_budget() {
 }
 
 #[test]
-fn a_ref_that_names_nothing_says_nothing_is_kept_yet_only_where_the_store_holds_none() {
+fn an_empty_store_says_nothing_is_kept_yet() {
     let scratch = Scratch::new("read_empty_store");
     let opened = scratch.bilbo.run(&["refresh"]);
     assert_eq!(opened.code, 0, "{:?}", opened.stderr);
@@ -2334,5 +2334,19 @@ fn a_ref_that_names_nothing_says_nothing_is_kept_yet_only_where_the_store_holds_
 
     let held = Scratch::remembered("read_not_empty_store");
     let none = held.bilbo.run(&["read", unknown]);
+    assert_eq!(none.stderr, [format!("bilbo: no entry {unknown}")]);
+}
+
+#[test]
+fn a_ref_that_names_nothing_in_a_store_that_cannot_tell_keeps_its_sentence() {
+    let scratch = Scratch::new("read_cannot_tell");
+    let opened = scratch.bilbo.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    let state = scratch.dir.join("state/bilbo");
+    fs::remove_file(state.join("store.lock")).expect("remove the lock file");
+    fs::write(state.join("open.seg"), b"BILBO").expect("a cut header");
+    let unknown = "01JC5Q3V7XKM4P8R2T6W9YB0ZZ";
+    let none = scratch.bilbo.run(&["read", unknown]);
+    assert_eq!((none.code, none.stdout.as_str()), (1, ""));
     assert_eq!(none.stderr, [format!("bilbo: no entry {unknown}")]);
 }

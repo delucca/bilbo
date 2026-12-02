@@ -364,7 +364,7 @@ Each query that reaches the store is logged in `queries.log` in the state folder
 
 ### Searching while bilbo writes
 
-When the search is withheld because no bilbo has written the store from this state folder, and the store itself holds no entry, `recall` says only `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` and exits 1, in place of the protection sentence and of the log's warning. A store that holds an entry, or that cannot tell, gets the protection sentence as before.
+When the search is withheld because no bilbo has written the store from this state folder, and the store itself holds no entry, `recall` says only `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` and exits 1, in place of the protection sentence; the log's warning is not given then either. A store that holds an entry, or that cannot tell, gets the protection sentence as before.
 
 `recall` takes the store's lock in shared mode, as `read` does, and holds it until the last hit is read back. While a `bilbo remember` holds the store it waits up to `store.wait` (10 seconds by default), says so on stderr once, and then gives up with exit 1. It never takes the writer, and it creates and repairs nothing: no index, catalog or folder. It reads the index only when the cache folder is the store's own, private, and the state folder has a `store.lock`; otherwise it says so and exits 1.
 
@@ -628,7 +628,7 @@ tag:garden	213 entries	markdown 4, session 209
 tag:rust	117 entries	markdown 117
 ```
 
-With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0. When the store itself says it holds no entry (no segment file holds a byte past its header), the line ends `: nothing is kept yet`, and so does `tag:<name> names no entry`; a store that holds entries says neither.
+With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0. When the store itself says it holds no entry (no segment file holds a byte past its header), the line ends `: nothing is kept yet`, and so does `tag:<name> names no entry`; a store that holds entries leaves the suffix off and keeps the diagnostic.
 
 ### The entries of a tag
 

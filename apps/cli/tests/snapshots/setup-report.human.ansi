@@ -8,4 +8,4 @@
 [32m◆[39m  [32mAI notes          [39m  Runs every 30 minutes
 
 [32m◆[39m  Setup done: 5 set up, 3 left out
-   [2mTo change an answer later, run bilbo setup --ask[22m
+   [2mTo change an answer later, run[22m [36mbilbo setup --ask[39m

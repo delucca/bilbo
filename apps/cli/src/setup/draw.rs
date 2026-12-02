@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(f.open[2], "\u{1b}[2m│\u{1b}[22m");
         assert_eq!(
             f.open[3],
-            "\u{1b}[36m◆\u{1b}[39m  Search your own notes too?"
+            "\u{1b}[36m◈\u{1b}[39m  Search your own notes too?"
         );
         let last = f.history.last().expect("a fold");
         assert_eq!(
@@ -481,7 +481,7 @@ mod tests {
             .iter()
             .position(|l| plain(l).contains("Setup will"))
             .expect("the box");
-        assert!(f.open[at].starts_with("\u{1b}[32m◇\u{1b}[39m  Setup will \u{1b}[2m─"));
+        assert!(f.open[at].starts_with("\u{1b}[2m◇\u{1b}[22m  Setup will \u{1b}[2m─"));
         assert!(f.open[at + 2].contains("\u{1b}[2m│\u{1b}[22m  Add bilbo to"));
         let f = painted(&m.go(&WALK));
         let block = f
@@ -546,7 +546,7 @@ mod tests {
         let f = painted(&m.go(&[]));
         assert_eq!(
             f.open[0],
-            "\u{1b}[36m◆\u{1b}[39m  Which tools should bilbo work with?"
+            "\u{1b}[36m◈\u{1b}[39m  Which tools should bilbo work with?"
         );
         assert_eq!(
             f.open[1],

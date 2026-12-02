@@ -163,6 +163,8 @@ bilbo_rust_test(
     ],
     crate_root = "tests/derive.rs",
     compile_data = [
+        "tests/snapshots/derive-dropped.human.ansi",
+        "tests/snapshots/derive-dropped.txt",
         "//libs/entries/rust:markdown_fixtures",
         "//libs/entries/rust:session_fixtures",
     ],

@@ -1300,3 +1300,18 @@ fn forget_tag_and_the_dry_run_print_their_plain_bytes_on_an_agents_terminal() {
         "a person's view is painted"
     );
 }
+
+#[test]
+fn a_reindex_of_a_store_never_written_says_nothing_is_kept_yet_each_time() {
+    let scratch = super::scratch::Scratch::new("tty_reindex_empty");
+    for _ in 0..2 {
+        let seen = on_a_terminal(&scratch, &["reindex"], false);
+        assert_eq!(seen.code, 0, "{}", seen.piped);
+        assert!(
+            seen.terminal
+                .starts_with("\x1b[2m○\x1b[22m  nothing to index: nothing is kept yet\n"),
+            "{:?}",
+            seen.terminal
+        );
+    }
+}

@@ -1464,7 +1464,7 @@ fn the_kept_again_line_is_held_back_when_the_store_fails_at_the_close() {
 }
 
 #[test]
-fn a_ref_that_names_nothing_in_a_store_that_holds_none_says_nothing_is_kept_yet() {
+fn an_empty_store_says_nothing_is_kept_yet() {
     let sandbox = Sandbox::new("forget_empty_store");
     sandbox.refresh();
     let missing = Id::from_bytes([9; 16]).to_string();
@@ -1475,4 +1475,18 @@ fn a_ref_that_names_nothing_in_a_store_that_holds_none_says_nothing_is_kept_yet(
         none.stderr,
         [format!("bilbo: no entry {missing}: nothing is kept yet")]
     );
+}
+
+#[test]
+fn a_ref_that_names_nothing_in_a_store_that_cannot_tell_keeps_its_sentence() {
+    let sandbox = Sandbox::new("forget_cannot_tell");
+    sandbox.refresh();
+    let state = sandbox.dir.join("state/bilbo");
+    fs::remove_file(state.join("store.lock")).expect("remove the lock file");
+    fs::write(state.join("open.seg"), b"BILBO").expect("a cut header");
+    let missing = Id::from_bytes([9; 16]).to_string();
+    let none = sandbox.run(&["forget", &missing]);
+    assert_eq!(none.code, 1, "{:?}", none.stderr);
+    assert_eq!(none.stdout, "");
+    assert_eq!(none.stderr, [format!("bilbo: no entry {missing}")]);
 }

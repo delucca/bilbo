@@ -383,12 +383,12 @@ fn keep_files(
 }
 
 fn stopped(output: Output, failure: &Failure) -> Outcome {
-    let outcome = Outcome::stopped(Vec::new(), failure, "");
+    let outcome = Outcome::stopped(Vec::new(), failure, "")
+        .with_person_diagnostics(refusals(std::slice::from_ref(&output)));
     let totals = view::Totals::of(std::slice::from_ref(&output));
     if totals.kept() + totals.updated == 0 {
         return outcome;
     }
-    let outcome = outcome.with_person_diagnostics(refusals(std::slice::from_ref(&output)));
     let run = view::Run {
         by_hand: true,
         trouble: true,
@@ -595,6 +595,21 @@ mod tests {
         assert_eq!(shown.len(), 2, "{shown:?}");
         assert!(shown[0].contains("b.md"), "{shown:?}");
         assert!(shown[1].contains("the store stopped"), "{shown:?}");
+        let mut only_refused = refused_after_the_way_back();
+        only_refused.items[0].forgotten = None;
+        let nothing_kept = stopped(
+            only_refused,
+            &Failure::Refused("the store stopped".to_owned()),
+        );
+        assert_eq!(nothing_kept.stdout(&View::HUMAN), "");
+        let shown = nothing_kept.stderr_lines(&View::HUMAN);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains("a.md"), "{shown:?}");
+        assert!(shown[1].contains("the store stopped"), "{shown:?}");
+        assert_eq!(
+            nothing_kept.stderr_lines(&View::PLAIN),
+            ["bilbo: the store stopped"]
+        );
         let none = stopped(
             unchanged_item(),
             &Failure::Refused("the store stopped".to_owned()),

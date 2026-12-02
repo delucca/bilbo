@@ -83,6 +83,7 @@ impl Style {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Glyph {
     Active,
+    Saved,
     Done,
     Info,
     Chosen,
@@ -110,10 +111,11 @@ pub enum Glyph {
 impl Glyph {
     pub fn text(self, unicode: bool) -> &'static str {
         let (glyph, ascii) = match self {
-            Glyph::Active => return Mark::Done.glyph(unicode),
+            Glyph::Active => ("◈", "?"),
+            Glyph::Saved => return Mark::Done.glyph(unicode),
             Glyph::Done => ("◇", "o"),
             Glyph::Info => return Mark::Info.glyph(unicode),
-            Glyph::Chosen => ("●", "(*)"),
+            Glyph::Chosen => ("◉", "(*)"),
             Glyph::NotChosen => ("○", "( )"),
             Glyph::Skipped => ("○", "-"),
             Glyph::Warn => return Mark::Warning.glyph(unicode),
@@ -206,6 +208,28 @@ mod tests {
             ..View::HUMAN
         };
         assert_eq!(paint(&unpainted, Style::Command, "x"), "x");
+    }
+
+    #[test]
+    fn the_open_question_and_the_done_mark_share_no_glyph() {
+        let marks = [
+            Mark::Error,
+            Mark::Warning,
+            Mark::Done,
+            Mark::Same,
+            Mark::Nothing,
+            Mark::Info,
+        ];
+        for unicode in [true, false] {
+            for mark in marks {
+                assert_ne!(Glyph::Active.text(unicode), mark.glyph(unicode), "{mark:?}");
+                assert_ne!(Glyph::Chosen.text(unicode), mark.glyph(unicode), "{mark:?}");
+            }
+        }
+        assert_eq!(Glyph::Active.text(true), "◈");
+        assert_eq!(Glyph::Active.text(false), "?");
+        assert_eq!(Glyph::Chosen.text(true), "◉");
+        assert_eq!(Glyph::Saved.text(true), Mark::Done.glyph(true));
     }
 
     #[test]

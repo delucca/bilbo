@@ -752,21 +752,6 @@ fn note_replay(said: &mut Said, replayed: &bilbo_derive::run::Replayed) {
         .extend(replayed_lines(replayed.tagged, replayed.summarised));
 }
 
-pub fn replayed_outcome(
-    replayed: &bilbo_derive::run::Replayed,
-    totals: Counts,
-    millis: u64,
-) -> Outcome {
-    let mut said = Said::default();
-    note_replay(&mut said, replayed);
-    ended_outcome(
-        &mut said,
-        (totals, millis / 1000, millis),
-        Exit::Success,
-        false,
-    )
-}
-
 fn replayed_lines(tagged: u64, summarised: u64) -> Vec<Message> {
     let mut lines = Vec::new();
     if tagged > 0 {
@@ -1528,6 +1513,37 @@ mod tests {
     use crate::console::outcome::Failure;
     use crate::console::theme::Mark;
     use crate::console::view::View;
+
+    #[test]
+    fn the_measure_line_is_whole_or_absent() {
+        let one = bilbo_derive::run::Counts {
+            entries: 1,
+            calls: 1,
+            tokens_in: 1,
+            tokens_out: 0,
+            ..Default::default()
+        };
+        let (whole, millis) = super::spans(std::time::Duration::from_millis(800));
+        let mut said = Said::default();
+        let ran = super::ended_outcome(
+            &mut said,
+            (one, whole, millis),
+            crate::console::outcome::Exit::Success,
+            false,
+        );
+        assert!(
+            ran.stdout(&View::HUMAN)
+                .contains("1 token in, 0 tokens out in 0.8s")
+        );
+        let mut said = Said::default();
+        let none = super::ended_outcome(
+            &mut said,
+            (bilbo_derive::run::Counts::default(), 0, 0),
+            crate::console::outcome::Exit::Success,
+            false,
+        );
+        assert!(!none.stdout(&View::HUMAN).contains(" tokens in"));
+    }
 
     #[test]
     fn a_span_is_shown_from_its_milliseconds_and_the_pipe_keeps_whole_seconds() {

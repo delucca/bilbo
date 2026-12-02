@@ -1148,7 +1148,7 @@ mod tests {
             opened(&s),
             lines(
                 "
-◆  Which tools should bilbo work with?
+◈  Which tools should bilbo work with?
 │  ◼ Claude Code  ‹
 │  ◼ Codex
 │  ◼ Antigravity
@@ -1165,7 +1165,7 @@ mod tests {
             opened(&m.go(&["down", " "])),
             lines(
                 "
-◆  Which tools should bilbo work with?
+◈  Which tools should bilbo work with?
 │  ◼ Claude Code
 │  ◻ Codex  ‹
 │  ◼ Antigravity
@@ -1219,7 +1219,7 @@ mod tests {
             opened(&m.go(&[])),
             lines(
                 "
-◆  Which tools should bilbo work with?
+◈  Which tools should bilbo work with?
 │  ◼ Claude Code  ‹
 │  ◼ Codex
 └  ↑↓ move · space check or uncheck · enter continue
@@ -1244,8 +1244,8 @@ mod tests {
 ●  Your agents can search Markdown notes you already keep, such as an Obsidian
 │  vault. bilbo reads the folders you choose and never writes there.
 │
-◆  Search your own notes too?
-│  ○ Yes / ● No
+◈  Search your own notes too?
+│  ○ Yes / ◉ No
 └  ←→ choose · enter continue
 "
             )
@@ -1265,7 +1265,7 @@ mod tests {
 ▲  Setup skipped ~/Documents/vault.
 │  macOS can block background access to folders in ~/Documents.
 │
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault (Obsidian vault)  ‹
 │  ◼ ~/Notes
 │  + Add a folder
@@ -1290,7 +1290,7 @@ mod tests {
             opened(&m.to_list(&["down", " ", "down"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◻ ~/Notes
 │  + ▏type or paste a folder's path
@@ -1311,7 +1311,7 @@ mod tests {
             opened(&m.to_add(&["~/Fi"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  + ~/Fi▏eld Notes/
@@ -1352,7 +1352,7 @@ mod tests {
             opened(&m.to_add(&["~/Fi", "tab"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  + ~/Field Notes/▏
@@ -1371,7 +1371,7 @@ mod tests {
             opened(&m.to_add(&["~/Fi", "tab", "enter"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  ◼ ~/Field Notes
@@ -1403,7 +1403,7 @@ mod tests {
             opened(&m.to_add(&["~/work/"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  + ~/work/▏
@@ -1417,7 +1417,7 @@ mod tests {
             opened(&m.to_add(&["~/zz"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  + ~/zz▏
@@ -1434,7 +1434,7 @@ mod tests {
             opened(&m.to_add(&["~/"])),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault
 │  ◼ ~/Notes
 │  + ~/▏
@@ -1571,7 +1571,7 @@ mod tests {
             opened(&s),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/vault (Obsidian vault)  ‹
 │  ◼ ~/Notes
 │  + Add a folder
@@ -1712,7 +1712,7 @@ mod tests {
 │
 ●  bilbo looked for an Obsidian vault and a ~/Notes folder, and found neither.
 │
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  + ▏type or paste a folder's path
 └  enter continue without a folder
 "
@@ -1726,7 +1726,7 @@ mod tests {
             opened(&s),
             lines(
                 "
-◆  Which folders should bilbo search?
+◈  Which folders should bilbo search?
 │  ◼ ~/Field Notes
 │  + ▏type or paste a folder's path
 └  ↑↓ move · enter continue
@@ -1742,7 +1742,7 @@ mod tests {
         let s = m.go(&["enter"]);
         assert_eq!(
             opened(&m.go(&["enter", "right"]))[..2],
-            ["◆  Search your own notes too?", "│  ● Yes / ○ No"]
+            ["◈  Search your own notes too?", "│  ◉ Yes / ○ No"]
         );
         assert_eq!(m.go(&["enter", "right", "enter"]).q, Q::Folders);
         assert_eq!(m.go(&["enter", "right", "left", "enter"]).q, Q::Model);
@@ -1772,8 +1772,8 @@ mod tests {
 │  Claude Code and Codex sessions to Anthropic or OpenAI, with the account you
 │  pick next.
 │
-◆  Should a model write notes about your sessions?
-│  ○ Yes / ● No
+◈  Should a model write notes about your sessions?
+│  ○ Yes / ◉ No
 └  ←→ choose · enter continue
 "
             )
@@ -1790,8 +1790,8 @@ mod tests {
 ◇  Should a model write notes about your sessions?
 │  Yes
 │
-◆  Which account should bilbo use for the model?
-│  ● Your Claude Code login (uses your Claude plan)  ‹
+◈  Which account should bilbo use for the model?
+│  ◉ Your Claude Code login (uses your Claude plan)  ‹
 │  ○ Anthropic API key (billed to your Anthropic account)
 │  ○ OpenAI API key (billed to your OpenAI account)
 └  ↑↓ choose · enter continue
@@ -1800,7 +1800,7 @@ mod tests {
         );
         assert!(
             opened(&m.go(&["enter", "n", "y", "up"]))
-                .contains(&"│  ● OpenAI API key (billed to your OpenAI account)  ‹".to_owned())
+                .contains(&"│  ◉ OpenAI API key (billed to your OpenAI account)  ‹".to_owned())
         );
     }
 
@@ -1885,7 +1885,7 @@ mod tests {
 │
 ●  When you finish setup, bilbo saves the key in your macOS keychain.
 │
-◆  What is your Anthropic API key?
+◈  What is your Anthropic API key?
 │  ▏
 └  enter continue · leave it empty to add it later
 "
@@ -2434,7 +2434,7 @@ mod rules {
         assert!(s.yes);
         let rows = whole(&s);
         assert!(rows.iter().any(|row| row.contains("Setup will")));
-        assert_eq!(rows[rows.len() - 2], "│  ● Yes / ○ No");
+        assert_eq!(rows[rows.len() - 2], "│  ◉ Yes / ○ No");
         assert_eq!(history(&s), ["┌  bilbo setup", "│"]);
     }
 
@@ -2994,7 +2994,7 @@ mod rules {
             let s = go(&m, now, &["enter", "n", "y", "down", "enter"]);
             let rows: Vec<String> = whole(&s)
                 .into_iter()
-                .take_while(|r| !r.starts_with("◆  What"))
+                .take_while(|r| !r.starts_with("◈  What"))
                 .collect();
             rows[rows.len() - 4..].to_vec()
         };
@@ -3668,7 +3668,7 @@ mod rules {
         assert_eq!(s.accounts().len(), 4);
         assert_eq!(s.way, 0);
         let rows = whole(&s);
-        assert!(rows.contains(&"│  ● Your Codex login (your current setting)  ‹".to_owned()));
+        assert!(rows.contains(&"│  ◉ Your Codex login (your current setting)  ‹".to_owned()));
         let s = go(&m, now, &["enter", "n", "y", "enter"]);
         assert_eq!(s.q, Q::Apply);
         assert!(plan::lines(&s).contains(&"Use gpt-6.1-sol with your Codex login".to_owned()));

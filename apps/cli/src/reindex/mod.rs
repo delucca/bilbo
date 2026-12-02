@@ -139,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn a_close_that_failed_part_way_withholds_the_ending() {
+        let partway = Closing {
+            failed: true,
+            kept: 0,
+            ..Closing::default()
+        };
+        let said = outcome(Output::default(), partway, 0, Holding::Nothing);
+        assert_eq!(
+            said.stdout(&View::HUMAN).lines().next(),
+            Some("\x1b[33m▲\x1b[39m  nothing to index")
+        );
+    }
+
+    #[test]
     fn nothing_indexed_is_not_an_empty_store() {
         let none = |entries, unread: u64| {
             let mut found = Output {

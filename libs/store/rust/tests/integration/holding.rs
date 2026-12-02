@@ -1,8 +1,9 @@
 use std::fs;
 
-use bilbo_store::segments::{Holding, Store};
+use bilbo_store::segments::{Holding, Step, Store, holding_at};
 
 use crate::scratch::{Scratch, catalog, keep, open, open_seg, sealing, snapshot_of};
+use crate::seal::stopping_at;
 
 fn reader(layout: &bilbo_store::layout::Layout) -> Store {
     Store::open_read_only(layout, sealing(), &mut |_| {}).expect("read-only open")
@@ -63,5 +64,101 @@ fn a_header_that_cannot_be_read_or_a_cut_file_is_not_none() {
         let store = reader(&layout);
         assert_eq!(store.holding(), Holding::Unknown, "{case}");
         assert_eq!(snapshot_of(&layout), before, "{case}");
+    }
+}
+
+const HEADER: &[u8; 12] = b"BILBOSEG\x02\0\0\0";
+const SEALED: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DE.seg";
+
+#[test]
+fn a_store_is_asked_whether_it_holds_an_entry() {
+    use std::os::unix::fs::PermissionsExt;
+    let none = |layout: &bilbo_store::layout::Layout| holding_at(layout, &mut || {});
+    for with_byte in [false, true] {
+        let want = if with_byte {
+            Holding::Entry
+        } else {
+            Holding::Nothing
+        };
+        let bytes: Vec<u8> = if with_byte {
+            [HEADER.as_slice(), b"x"].concat()
+        } else {
+            HEADER.to_vec()
+        };
+        let scratch = Scratch::new("holding_places");
+        let layout = scratch.layout();
+
+        fs::create_dir_all(&layout.root).expect("a root");
+        assert_eq!(none(&layout), Holding::Nothing, "no state folder");
+        fs::create_dir_all(&layout.state).expect("a state folder");
+        assert_eq!(none(&layout), Holding::Nothing, "no open.seg");
+
+        fs::write(layout.state.join("open.seg"), &bytes).expect("open.seg");
+        let before = snapshot_of(&layout);
+        assert_eq!(none(&layout), want, "open.seg alone, byte {with_byte}");
+        assert_eq!(snapshot_of(&layout), before, "nothing was made or changed");
+        fs::remove_file(layout.state.join("open.seg")).expect("remove open.seg");
+
+        fs::write(layout.root.join(SEALED), &bytes).expect("a sealed segment");
+        let before = snapshot_of(&layout);
+        assert_eq!(
+            none(&layout),
+            want,
+            "a sealed segment alone, byte {with_byte}"
+        );
+        assert_eq!(snapshot_of(&layout), before);
+
+        fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o000)).expect("a mode");
+        let listing_fails = none(&layout);
+        fs::set_permissions(&layout.root, fs::Permissions::from_mode(0o700)).expect("a mode");
+        assert_eq!(
+            listing_fails,
+            Holding::Unknown,
+            "a root whose listing fails"
+        );
+    }
+}
+
+#[test]
+fn a_writers_seal_run_between_the_readers_two_looks_hides_no_entry() {
+    for case in [
+        "whole seal",
+        "stopped after the rename",
+        "finished after the rename",
+    ] {
+        let scratch = Scratch::new("holding_seal");
+        let layout = scratch.layout();
+        let mut writer = Some({
+            let mut store = open(&layout);
+            keep(&mut store, "a.md", b"one\n");
+            store
+        });
+        let hooked = case != "whole seal";
+        if hooked {
+            drop(writer.take());
+            let store = Store::open(
+                &layout,
+                bilbo_store::segments::Options {
+                    hook: Some(stopping_at(Step::SealCut)),
+                    ..sealing()
+                },
+                &mut |_| {},
+            )
+            .expect("a writer that will stop at the cut");
+            assert!(store.close().is_err(), "{case}");
+        }
+        let found = match case {
+            "whole seal" => holding_at(&layout, &mut || {
+                writer.take().expect("a writer").close().expect("a seal");
+            }),
+            "stopped after the rename" => holding_at(&layout, &mut || {}),
+            _ => holding_at(&layout, &mut || drop(open(&layout))),
+        };
+        assert_eq!(found, Holding::Entry, "{case}");
+        assert_eq!(
+            holding_at(&layout, &mut || {}),
+            Holding::Entry,
+            "{case}, after"
+        );
     }
 }

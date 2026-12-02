@@ -2527,22 +2527,22 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
     let settings = defaults();
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
-    let both = |outcome: &bilbo_cli::console::outcome::Outcome| {
-        let mut text = outcome.stdout(&View::HUMAN);
-        for line in outcome.stderr_lines(&View::HUMAN) {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        text
-    };
-    let follow = |path: &str, kind: Option<&str>| bilbo_entries::follows::Follow {
-        path: PathBuf::from(path),
+    let scratch = std::env::temp_dir().join(format!("bilbo-refresh-{}", std::process::id()));
+    std::fs::create_dir_all(&scratch).expect("a scratch folder");
+    let named = scratch.to_str().expect("UTF-8").to_owned();
+    let shown = |text: String| text.replace(&named, "/scratch");
+    let both =
+        |outcome: &bilbo_cli::console::outcome::Outcome| shown(streams(outcome, &View::HUMAN));
+    let plain =
+        |outcome: &bilbo_cli::console::outcome::Outcome| shown(streams(outcome, &View::PLAIN));
+    let follow = |path: PathBuf, kind: Option<&str>| bilbo_entries::follows::Follow {
+        path,
         kind: kind.map(str::to_owned),
     };
     let gone = bilbo_cli::remember::follows::Pass::plan(
         &[
-            follow("/bilbo-no-such-folder/notes", None),
-            follow("/bilbo-no-such-folder/vault", None),
+            follow(scratch.join("notes"), None),
+            follow(scratch.join("vault"), None),
         ],
         &kinds,
     );
@@ -2551,15 +2551,12 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         both(&quiet),
         include_str!("snapshots/refresh-nothing.human.ansi")
     );
-    assert_eq!(
-        streams(&quiet, &View::PLAIN),
-        include_str!("snapshots/refresh-nothing.txt")
-    );
+    assert_eq!(plain(&quiet), include_str!("snapshots/refresh-nothing.txt"));
     assert_eq!(quiet.exit_code(), 0);
     let odd = bilbo_cli::remember::follows::Pass::plan(
         &[
-            follow("/bilbo-no-such-folder/notes", None),
-            follow("/", Some("pdf")),
+            follow(scratch.join("notes"), None),
+            follow(scratch.clone(), Some("pdf")),
         ],
         &kinds,
     );
@@ -2569,9 +2566,10 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/refresh-trouble.human.ansi")
     );
     assert_eq!(
-        streams(&troubled, &View::PLAIN),
+        plain(&troubled),
         include_str!("snapshots/refresh-trouble.txt")
     );
+    std::fs::remove_dir_all(&scratch).ok();
     assert_eq!(troubled.exit_code(), 1);
     assert_eq!(troubled.stdout(&View::PLAIN), quiet.stdout(&View::PLAIN));
     assert_eq!(
@@ -2692,26 +2690,6 @@ fn the_summaries_of_derive_on_a_terminal() {
     assert_eq!(
         plain_of(&counts(1, 1, 2, 0, 0), 5_000),
         include_str!("snapshots/derive-ended-early.txt")
-    );
-    let dropped = bilbo_derive::run::Replayed {
-        notices: vec![
-            "dropped a run kept for 01JC5Q3V7XKM4P8R2T6W9YB0DE: the store holds other notes for it now"
-                .to_owned(),
-        ],
-        ..Default::default()
-    };
-    let outcome = bilbo_cli::derive::replayed_outcome(&dropped, counts(1, 1, 3, 0, 0), 2_000);
-    assert_eq!(
-        format!(
-            "{}{}\n",
-            outcome.stdout(&View::HUMAN),
-            outcome.stderr_lines(&View::HUMAN).join("\n")
-        ),
-        include_str!("snapshots/derive-dropped.human.ansi")
-    );
-    assert_eq!(
-        streams(&outcome, &View::PLAIN),
-        include_str!("snapshots/derive-dropped.txt")
     );
     assert_eq!(
         bilbo_cli::derive::view::committed_only(&wrote, &View::HUMAN),

@@ -185,6 +185,18 @@ fn glyph(view: &View, tone: Tone) -> &'static str {
     }
 }
 
+/// The words dim, the command after `run` cyan.
+fn advice(view: &View, text: &str) -> String {
+    match text.split_once("run ") {
+        Some((words, command)) => format!(
+            "{} {}",
+            paint(view, Style::Note, &format!("{words}run")),
+            paint(view, Style::Command, command)
+        ),
+        None => paint(view, Style::Note, text),
+    }
+}
+
 fn wrapped(text: &str, columns: usize) -> Vec<String> {
     crate::console::frame::spaced(text, columns.saturating_sub(1 + COLUMN))
 }
@@ -269,10 +281,7 @@ pub fn sentences(report: &Report, person: &Person, view: &View) -> Vec<String> {
             ),
             texts::done_line(&tally.join(", "))
         ));
-        out.push(format!(
-            "   {}",
-            paint(view, Style::Note, texts::CHANGE_LATER)
-        ));
+        out.push(format!("   {}", advice(view, texts::CHANGE_LATER)));
     } else {
         out.push(format!(
             "{}  {}",
@@ -288,14 +297,14 @@ pub fn sentences(report: &Report, person: &Person, view: &View) -> Vec<String> {
             )
         ));
         let key = matches!(person.key, Some(KeyLine::Failed(_)));
-        let advice = if key {
-            texts::TRY_KEY.to_owned()
+        let text = if key {
+            texts::TRY_KEY
         } else if failed == 1 {
-            texts::TRY_ONE.to_owned()
+            texts::TRY_ONE
         } else {
-            texts::TRY_MANY.to_owned()
+            texts::TRY_MANY
         };
-        out.push(format!("   {}", paint(view, Style::Note, &advice)));
+        out.push(format!("   {}", advice(view, text)));
     }
     out
 }
@@ -807,6 +816,54 @@ mod tests {
                 &view(100),
             );
             assert_eq!(out[out.len() - 2], "■  1 of 8 steps failed");
+        }
+
+        #[test]
+        fn the_command_in_each_advice_line_is_cyan_and_the_words_before_it_dim() {
+            let painted = View {
+                paint: true,
+                ..view(100)
+            };
+            let items = |failed: &[&'static str]| {
+                let mut items = vec![
+                    ("notes", Status::Installed, ""),
+                    ("claude", Status::Installed, ""),
+                    ("codex", Status::Installed, ""),
+                    ("codex-hooks", Status::Installed, ""),
+                    ("agy", Status::Installed, ""),
+                    ("refresh-timer", Status::Installed, ""),
+                    ("derive-timer", Status::Installed, ""),
+                ];
+                for item in &mut items {
+                    if failed.contains(&item.0) {
+                        item.1 = Status::Failed;
+                    }
+                }
+                items
+            };
+            let last = |key: Option<KeyLine>, failed: &[&'static str]| {
+                let out = sentences(&rows(&items(failed)), &base(Case::Sends, key), &painted);
+                out[out.len() - 1].clone()
+            };
+            let advice = |words: &str, command: &str| {
+                format!("   \x1b[2m{words}\x1b[22m \x1b[36m{command}\x1b[39m")
+            };
+            assert_eq!(
+                last(None, &[]),
+                advice("To change an answer later, run", "bilbo setup --ask")
+            );
+            assert_eq!(
+                last(None, &["codex"]),
+                advice("To try it again, run", "bilbo setup")
+            );
+            assert_eq!(
+                last(None, &["codex", "agy"]),
+                advice("To try them again, run", "bilbo setup")
+            );
+            assert_eq!(
+                last(Some(KeyLine::Failed("x".to_owned())), &[]),
+                advice("To enter your API key again, run", "bilbo setup --ask")
+            );
         }
 
         #[test]

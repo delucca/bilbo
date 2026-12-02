@@ -1747,15 +1747,18 @@ fn a_group_of_two_notes_counts_two_and_a_block_already_applied_counts_none() {
 }
 
 #[test]
-fn a_store_that_appends_only_the_last_records_of_a_group_counts_those_alone() {
+fn a_store_that_holds_the_notes_of_a_group_s_prefix_appends_the_suffix_and_only_it_is_counted() {
     let mut world = World::new();
-    world.entry("plain", &["alpha", "beta", "gamma"]);
-    let mut script = Script::new().then(answer("r1-2\nThe user asked.\n\nr3\nDone."));
+    let parent = world.entry("plain", &["alpha", "beta", "gamma"]);
+    world.notes(parent, 2, |_| {});
+    let mut script = Script::new().then(answer("r3\nThe user asked about a topic."));
     let plan = world.plan(Asked::Every);
     world.calls(&mut script, &plan);
-    world.shelf.append_only_the_last = Some(2);
     let replayed = world.replay();
     assert_eq!((replayed.captured, replayed.notes), (1, 1));
+    let held = world.shelf.notes_of(parent).expect("the notes' entry");
+    assert_eq!(held.len(), 1, "one generation: the suffix was appended");
+    assert_eq!(held[0].len(), 4, "the earlier two records and the new two");
 }
 
 #[test]

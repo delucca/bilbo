@@ -1,3 +1,5 @@
 [33m▲[39m  nothing to keep
-[2m○[22m  skipped /bilbo-no-such-folder/notes: no such file or folder
-[33m▲[39m  follow /: unknown kind 'pdf'; kinds: markdown, session
+[2m○[22m  skipped /scratch/notes: no such file or
+   folder
+[33m▲[39m  follow /scratch: unknown kind 'pdf'; kinds:
+   markdown, session

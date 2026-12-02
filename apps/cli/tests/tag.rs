@@ -654,7 +654,36 @@ fn both_forms_of_tag_on_an_empty_store() {
 }
 
 #[test]
+fn an_empty_store_says_nothing_is_kept_yet() {
+    let sandbox = Sandbox::new("tag_empty_store_line");
+    let opened = sandbox.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    let missing = sandbox.run(&["tag", "tag:shed"]);
+    assert_eq!((missing.code, missing.stdout.as_str()), (1, ""));
+    assert_eq!(
+        missing.stderr,
+        ["bilbo: tag:shed names no entry: nothing is kept yet"]
+    );
+}
+
+#[test]
 fn tag_on_a_store_with_entries_and_no_tag_says_only_that() {
     let sandbox = Sandbox::with_notes("tag_entries_no_tag", &[("a.md", ID_A)]);
     none_carried(&sandbox.tagged());
+}
+
+#[test]
+fn both_forms_of_tag_in_a_store_that_cannot_tell_keep_their_sentences() {
+    let sandbox = Sandbox::new("tag_cannot_tell");
+    let opened = sandbox.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    let state = sandbox.dir.join("state/bilbo");
+    fs::remove_file(state.join("store.lock")).expect("remove the lock file");
+    fs::write(state.join("open.seg"), b"BILBO").expect("a cut header");
+    let none = sandbox.run(&["tag"]);
+    assert_eq!(none.code, 0, "{:?}", none.stderr);
+    assert_eq!(none.stderr, ["bilbo: no entry carries a tag"]);
+    let missing = sandbox.run(&["tag", "tag:shed"]);
+    assert_eq!(missing.code, 1);
+    assert_eq!(missing.stderr, ["bilbo: tag:shed names no entry"]);
 }

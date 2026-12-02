@@ -2929,13 +2929,13 @@ fn ask_starts_from_what_is_set_and_writes_the_one_answer_that_changed() {
             &[TOOLS, "◼ Claude Code", "◻ Codex", "◼ Antigravity"][..],
             keys(&[ENTER]),
         ),
-        (&[NOTES, "● Yes / ○ No"][..], keys(&[ENTER])),
+        (&[NOTES, "◉ Yes / ○ No"][..], keys(&[ENTER])),
         (
             &[FOLDERS, "◼ ~/vault", "◼ ~/Field Notes", "◻ ~/Notes"][..],
             keys(&[ENTER]),
         ),
-        (&[MODEL, "● Yes / ○ No"][..], keys(&[ENTER])),
-        (&[ACCOUNT, "● Your Claude Code login"][..], keys(&[ENTER])),
+        (&[MODEL, "◉ Yes / ○ No"][..], keys(&[ENTER])),
+        (&[ACCOUNT, "◉ Your Claude Code login"][..], keys(&[ENTER])),
         (&[APPLY][..], keys(&[ENTER])),
     ];
     let talk = world.talk_in(
@@ -2954,7 +2954,7 @@ fn ask_starts_from_what_is_set_and_writes_the_one_answer_that_changed() {
             &[TOOLS, "◼ Claude Code", "◻ Codex", "◼ Antigravity"][..],
             keys(&[b" ", ENTER]),
         ),
-        (&[NOTES, "● Yes / ○ No"][..], keys(&[ENTER])),
+        (&[NOTES, "◉ Yes / ○ No"][..], keys(&[ENTER])),
         (
             &[FOLDERS, "◼ ~/vault", "◼ ~/Field Notes", "◻ ~/Notes"][..],
             keys(&[ENTER]),
@@ -3295,8 +3295,8 @@ fn a_block_taller_than_the_window_is_a_window_of_its_rows() {
     );
     want.extend(
         [
-            "◆  Apply these changes?",
-            "│  ● Yes / ○ No",
+            "◈  Apply these changes?",
+            "│  ◉ Yes / ○ No",
             "└  ←→ choose · enter confirm",
         ]
         .map(str::to_owned),

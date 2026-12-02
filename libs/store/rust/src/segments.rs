@@ -709,6 +709,34 @@ fn list_sealed(root: &Path) -> Result<Vec<(String, u64)>, StoreError> {
     Ok(sealed)
 }
 
+/// `open.seg` is looked at first and the root listed after, so a writer's seal (a rename into
+/// the root, then a cut of `open.seg`) cannot hide an entry from a reader that holds no lock.
+/// `between` runs after the first look.
+pub fn holding_at(layout: &Layout, between: &mut dyn FnMut()) -> Holding {
+    let mut looks = vec![look_at(&open_seg(layout))];
+    between();
+    match fs::read_dir(&layout.root) {
+        Ok(list) => {
+            for item in list {
+                let Ok(item) = item else {
+                    looks.push(Look::Unreadable);
+                    continue;
+                };
+                let name = item.file_name();
+                let is_segment = name
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".seg"))
+                    .is_some_and(|stem| Id::parse(stem).is_some());
+                if is_segment {
+                    looks.push(look_at(&item.path()));
+                }
+            }
+        }
+        Err(_) => looks.push(Look::Unreadable),
+    }
+    judge(&looks)
+}
+
 /// What a store holds, as far as its segment files say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holding {
@@ -1279,34 +1307,13 @@ impl Store {
         Ok(Closed::Released)
     }
 
-    /// The cache folder as this store validated it: what is rebuilt from the store lives there.
     /// Whether the store holds an entry, from the length and the header of each segment file
     /// alone. Opens nothing for writing, takes no lock and makes nothing.
     pub fn holding(&self) -> Holding {
-        let mut looks = Vec::new();
-        match fs::read_dir(&self.layout.root) {
-            Ok(list) => {
-                for item in list {
-                    let Ok(item) = item else {
-                        looks.push(Look::Unreadable);
-                        continue;
-                    };
-                    let name = item.file_name();
-                    let is_segment = name
-                        .to_str()
-                        .and_then(|name| name.strip_suffix(".seg"))
-                        .is_some_and(|stem| Id::parse(stem).is_some());
-                    if is_segment {
-                        looks.push(look_at(&item.path()));
-                    }
-                }
-            }
-            Err(_) => looks.push(Look::Unreadable),
-        }
-        looks.push(look_at(&open_seg(&self.layout)));
-        judge(&looks)
+        holding_at(&self.layout, &mut || {})
     }
 
+    /// The cache folder as this store validated it: what is rebuilt from the store lives there.
     pub fn cache(&self) -> &Path {
         &self.layout.cache
     }
