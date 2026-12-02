@@ -13,7 +13,7 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::{Misuse, usage_misuse, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::Env;
-use crate::console::message::{Message, NOTHING_KEPT, ambiguous, notice_message, sanitize};
+use crate::console::message::{NOTHING_KEPT, ambiguous, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -46,7 +46,7 @@ Examples:
 
 Docs: https://github.com/delucca/bilbo/wiki/Commands#forget";
 
-pub type Finish<'a> = dyn Fn(Store, &mut dyn FnMut(&Message)) -> Closing + 'a;
+pub type Finish<'a> = dyn Fn(Store) -> Closing + 'a;
 
 fn request(args: &Args, listed: usize) -> Result<Request, Misuse> {
     if args.refs.is_empty() {
@@ -140,7 +140,7 @@ pub fn run(
             return ended(root, error);
         }
     };
-    let closed = finish(store, &mut *env.notice);
+    let closed = finish(store);
     let reads = |kind: &str| readers.iter().any(|reader| reader.kind() == kind);
     Ok(outcome(output, closed, &reads))
 }

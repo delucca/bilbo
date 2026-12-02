@@ -400,7 +400,12 @@ impl Sandbox {
             Some(render) => render.to_owned(),
             None => bilbo_cli::rendering(&settings).expect("the rendering"),
         };
-        let indexing = bilbo_cli::indexing(&settings, &readers, &rendering, load, index);
+        let mut indexing = bilbo_cli::indexing(&settings, &readers, &rendering, load, index);
+        let heard = Arc::clone(said);
+        indexing.progress =
+            bilbo_cli::console::progress::Progress::quiet_into(Box::new(move |message| {
+                heard.lock().expect("notices").extend(message.plain_lines());
+            }));
         let args = bilbo_cli::remember::Args {
             target: Some(PathBuf::from(target)),
             kind: None,
@@ -1063,14 +1068,13 @@ fn a_reindex_holds_the_store_from_the_catalog_to_the_commit_and_a_refresh_leaves
         &mut env,
         &settings,
         &indexing,
-        &|store, index, notice| {
+        &|store, index| {
             bilbo_cli::remember::follows::close(
                 store,
                 index,
                 &settings.follow.value,
                 &kinds,
                 &indexing,
-                notice,
                 bilbo_cli::remember::follows::Progress::default(),
             )
         },
@@ -2246,7 +2250,6 @@ fn a_served_pass_says_its_moves_unless_the_store_fails() {
             &settings.follow.value,
             &kinds,
             &indexing,
-            &mut |_: &Message| {},
             0,
         );
         let lines: Vec<String> = closing
@@ -2330,13 +2333,23 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
             })
         }
     };
-    let indexing = bilbo_cli::indexing(
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let mut indexing = bilbo_cli::indexing(
         &settings,
         &readers,
         &rendering,
         &bilbo_cli::tokenizer,
         &refusing,
     );
+    indexing.progress = bilbo_cli::console::progress::Progress::quiet_into({
+        let notices = Arc::clone(&notices);
+        Box::new(move |message: &Message| {
+            notices
+                .lock()
+                .expect("notices")
+                .extend(message.plain_lines());
+        })
+    });
     let options = bilbo_store::segments::Options {
         hook: Some(flag_at_two_captures(
             sandbox.dir.join("state/bilbo/store.again"),
@@ -2358,20 +2371,8 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
     .expect("a plan");
     bilbo_entries::remember::keep(&first, &bilbo_cli::remember::disk::Disk, &mut store)
         .expect("the first capture");
-    let notices = Mutex::new(Vec::new());
-    let closing = bilbo_cli::remember::follows::finish(
-        store,
-        &settings.follow.value,
-        &kinds,
-        &indexing,
-        &mut |message: &Message| {
-            notices
-                .lock()
-                .expect("notices")
-                .extend(message.plain_lines());
-        },
-        1,
-    );
+    let closing =
+        bilbo_cli::remember::follows::finish(store, &settings.follow.value, &kinds, &indexing, 1);
     assert_eq!(
         clears.load(Ordering::Relaxed),
         1,
@@ -2397,7 +2398,7 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
         "{lines:?}"
     );
     assert_eq!(
-        notices.into_inner().expect("notices"),
+        notices.lock().expect("notices").clone(),
         ["bilbo: building the search index: 7 entries"]
     );
 }

@@ -1,3 +1,4 @@
+use bilbo_settings::fault::Fault;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
@@ -85,27 +86,27 @@ pub fn parent(path: &Path) -> io::Result<fs::File> {
 
 #[derive(Debug)]
 pub struct Unmade {
-    pub error: io::Error,
-    pub removal: Option<io::Error>,
+    pub error: Fault,
+    pub removal: Option<Fault>,
 }
 
 pub fn folder(parent: &fs::File, name: &str, path: &Path) -> Result<fs::File, Unmade> {
     mkdirat(parent, name, Mode::from_raw_mode(0o700)).map_err(|error| Unmade {
-        error: error.into(),
+        error: Fault::new(error.into()),
         removal: None,
     })?;
     let seen = open_folder(parent, name).and_then(|made| judged(made, path, 0o777));
     seen.map_err(|error| Unmade {
-        error,
+        error: Fault::new(error),
         removal: unlinkat(parent, name, AtFlags::REMOVEDIR)
             .err()
-            .map(io::Error::from),
+            .map(|error| Fault::new(error.into())),
     })
 }
 
 pub fn exact_folder(parent: &fs::File, name: &str, path: &Path) -> Result<fs::File, Unmade> {
     mkdirat(parent, name, Mode::from_raw_mode(0o700)).map_err(|error| Unmade {
-        error: error.into(),
+        error: Fault::new(error.into()),
         removal: None,
     })?;
     open_folder(parent, name)
@@ -118,10 +119,10 @@ pub fn exact_folder(parent: &fs::File, name: &str, path: &Path) -> Result<fs::Fi
             judged(made, path, 0o7777)
         })
         .map_err(|error| Unmade {
-            error,
+            error: Fault::new(error),
             removal: unlinkat(parent, name, AtFlags::REMOVEDIR)
                 .err()
-                .map(io::Error::from),
+                .map(|error| Fault::new(error.into())),
         })
 }
 
@@ -519,7 +520,7 @@ mod tests {
 
     impl Sink for Refusing {
         fn len(&self) -> std::io::Result<u64> {
-            Ok(7)
+            Ok(12)
         }
 
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
@@ -535,12 +536,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_append_says_each_reason_of_the_system_in_words() {
+    fn a_reason_inside_a_sentence_takes_its_words_and_the_sentence_keeps_its_own() {
         let error = append_to(&mut Refusing { cut: false }, "line\n", "the log")
             .expect_err("a failed append");
         assert_eq!(
             error.to_string(),
-            "the disk is full; the log was cut back to its length of 7 bytes"
+            "the disk is full; the log was cut back to its length of 12 bytes"
         );
         let error = append_to(&mut Refusing { cut: true }, "line\n", "the log")
             .expect_err("a failed append");

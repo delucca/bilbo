@@ -1,6 +1,8 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bilbo_llm::model::{Limits, Model, Outcome, Prompt};
@@ -32,18 +34,54 @@ pub enum Saying {
     Asking,
 }
 
+pub type Sink = Box<dyn FnMut(&Message)>;
+
+struct Shared {
+    chunks: AtomicU64,
+    calls: AtomicU64,
+    saying: Mutex<Option<Saying>>,
+}
+
+impl Shared {
+    fn text(&self) -> Option<String> {
+        let saying = self.saying.lock().ok()?.clone()?;
+        let (chunks, calls) = (
+            self.chunks.load(Ordering::Relaxed),
+            self.calls.load(Ordering::Relaxed),
+        );
+        Some(match saying {
+            Saying::Words(words) => words,
+            Saying::Indexing if chunks == 0 => "indexing".to_owned(),
+            Saying::Indexing => format!("indexing: {}", text::count(chunks, "chunk", "chunks")),
+            Saying::Asking if calls == 0 => "asking the model".to_owned(),
+            Saying::Asking => format!(
+                "asking the model: {} made",
+                text::count(calls, "call", "calls")
+            ),
+        })
+    }
+
+    fn say(&self, saying: Option<Saying>) {
+        if let Ok(mut held) = self.saying.lock() {
+            *held = saying;
+        }
+    }
+
+    fn saying(&self) -> Option<Saying> {
+        self.saying.lock().ok().and_then(|held| held.clone())
+    }
+}
+
 struct Inside {
     terminal: Option<Rc<dyn Terminal>>,
     view: Option<View>,
-    sink: Box<dyn FnMut(&Message)>,
+    sink: Option<Sink>,
     clock: Box<dyn Clock>,
     pace: Duration,
     wait: Duration,
     began: Instant,
-    saying: Option<Saying>,
-    chunks: u64,
-    calls: u64,
-    sent: Option<Instant>,
+    armed: bool,
+    shared: Arc<Shared>,
     last_text: Option<String>,
     spinner: Option<Box<dyn Spinning>>,
     gave_up: bool,
@@ -62,24 +100,12 @@ pub struct Progress {
     inside: Rc<RefCell<Inside>>,
 }
 
-fn text_of(inside: &Inside) -> Option<String> {
-    Some(match inside.saying.as_ref()? {
-        Saying::Words(words) => words.clone(),
-        Saying::Indexing if inside.chunks == 0 => "indexing".to_owned(),
-        Saying::Indexing => format!(
-            "indexing: {}",
-            text::count(inside.chunks, "chunk", "chunks")
-        ),
-        Saying::Asking if inside.calls == 0 => "asking the model".to_owned(),
-        Saying::Asking => format!(
-            "asking the model: {} made",
-            text::count(inside.calls, "call", "calls")
-        ),
-    })
+fn drawing(inside: &Inside) -> bool {
+    inside.terminal.is_some() && !inside.gave_up
 }
 
 fn start_or_say(inside: &mut Inside, text: &str) {
-    if inside.gave_up {
+    if inside.gave_up || !inside.armed {
         return;
     }
     if let Some(spinner) = &inside.spinner {
@@ -93,14 +119,20 @@ fn start_or_say(inside: &mut Inside, text: &str) {
         .wait
         .saturating_sub(inside.clock.now().saturating_duration_since(inside.began));
     match terminal.spin(inside.pace, Some(left), text) {
-        Ok(spinner) => inside.spinner = Some(spinner),
+        Ok(spinner) => {
+            let shared = Arc::clone(&inside.shared);
+            spinner.follow(Arc::new(move || shared.text().unwrap_or_default()));
+            inside.spinner = Some(spinner);
+        }
         Err(_) => inside.gave_up = true,
     }
 }
 
 fn show(inside: &mut Inside) {
-    if let Some(text) = text_of(inside) {
-        inside.sent = Some(inside.clock.now());
+    if !drawing(inside) {
+        return;
+    }
+    if let Some(text) = inside.shared.text() {
         if inside.spinner.is_some() && inside.last_text.as_deref() == Some(text.as_str()) {
             return;
         }
@@ -109,18 +141,20 @@ fn show(inside: &mut Inside) {
     }
 }
 
-fn show_counted(inside: &mut Inside) {
-    let now = inside.clock.now();
-    let due = inside
-        .sent
-        .is_none_or(|sent| now.saturating_duration_since(sent) >= inside.pace);
-    if due {
-        show(inside);
-    }
-}
-
 impl Progress {
     pub fn new(
+        terminal: Option<Rc<dyn Terminal>>,
+        sink: Box<dyn FnMut(&Message)>,
+        pace: Duration,
+        wait: Duration,
+        clock: Box<dyn Clock>,
+    ) -> Progress {
+        let progress = Progress::waiting(terminal, sink, pace, wait, clock);
+        progress.begin();
+        progress
+    }
+
+    pub fn waiting(
         terminal: Option<Rc<dyn Terminal>>,
         sink: Box<dyn FnMut(&Message)>,
         pace: Duration,
@@ -133,15 +167,17 @@ impl Progress {
             inside: Rc::new(RefCell::new(Inside {
                 terminal,
                 view,
-                sink,
+                sink: Some(sink),
                 clock,
                 pace,
                 wait,
                 began,
-                saying: None,
-                chunks: 0,
-                calls: 0,
-                sent: None,
+                armed: false,
+                shared: Arc::new(Shared {
+                    chunks: AtomicU64::new(0),
+                    calls: AtomicU64::new(0),
+                    saying: Mutex::new(None),
+                }),
                 last_text: None,
                 spinner: None,
                 gave_up: false,
@@ -149,88 +185,122 @@ impl Progress {
         }
     }
 
-    pub fn quiet() -> Progress {
-        Progress::new(
-            None,
-            Box::new(|_| {}),
-            Duration::ZERO,
-            Duration::ZERO,
-            Box::new(Wall),
-        )
+    pub fn quiet_into(sink: Box<dyn FnMut(&Message)>) -> Progress {
+        Progress::waiting(None, sink, Duration::ZERO, Duration::ZERO, Box::new(Wall))
     }
 
-    pub fn phase(&self, words: &str) {
+    pub fn quiet() -> Progress {
+        Progress::quiet_into(Box::new(|_| {}))
+    }
+
+    pub fn begin(&self) {
         let mut inside = self.inside.borrow_mut();
-        inside.saying = Some(Saying::Words(words.to_owned()));
+        if inside.armed {
+            return;
+        }
+        inside.began = inside.clock.now();
+        inside.armed = true;
+        show(&mut inside);
+    }
+
+    pub fn phase(&self, words: impl FnOnce() -> String) {
+        let mut inside = self.inside.borrow_mut();
+        if !drawing(&inside) {
+            return;
+        }
+        inside.shared.say(Some(Saying::Words(words())));
         show(&mut inside);
     }
 
     pub fn phase_at(&self, words: &str, path: &Path) {
         let shown = {
             let inside = self.inside.borrow();
+            if !drawing(&inside) {
+                return;
+            }
             inside.view.as_ref().map_or_else(
                 || path.display().to_string(),
                 |view| line(view, &text::home_path(&path.to_string_lossy(), view.home)),
             )
         };
-        self.phase(&format!("{words} {shown}"));
+        self.phase(|| format!("{words} {shown}"));
     }
 
     pub fn indexing(&self) {
         let mut inside = self.inside.borrow_mut();
-        inside.chunks = 0;
-        inside.saying = Some(Saying::Indexing);
+        if !drawing(&inside) {
+            return;
+        }
+        inside.shared.chunks.store(0, Ordering::Relaxed);
+        inside.shared.say(Some(Saying::Indexing));
         show(&mut inside);
     }
 
     pub fn asking(&self) {
         let mut inside = self.inside.borrow_mut();
-        inside.saying = Some(Saying::Asking);
+        if !drawing(&inside) {
+            return;
+        }
+        inside.shared.say(Some(Saying::Asking));
         show(&mut inside);
     }
 
     pub fn chunk(&self) {
-        let mut inside = self.inside.borrow_mut();
-        inside.chunks += 1;
-        if inside.saying == Some(Saying::Indexing) {
-            show_counted(&mut inside);
+        let inside = self.inside.borrow();
+        if drawing(&inside) {
+            inside.shared.chunks.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn call(&self) {
-        let mut inside = self.inside.borrow_mut();
-        inside.calls += 1;
-        if inside.saying == Some(Saying::Asking) {
-            show_counted(&mut inside);
+        let inside = self.inside.borrow();
+        if drawing(&inside) {
+            inside.shared.calls.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn saying(&self) -> Option<Saying> {
-        self.inside.borrow().saying.clone()
+        let inside = self.inside.borrow();
+        if !drawing(&inside) {
+            return None;
+        }
+        inside.shared.saying()
     }
 
     pub fn say_again(&self, before: Option<Saying>) {
         let mut inside = self.inside.borrow_mut();
-        inside.saying = before;
+        if !drawing(&inside) {
+            return;
+        }
+        inside.shared.say(before);
         show(&mut inside);
     }
 
     pub fn said(&self, message: &Message) {
         let mut inside = self.inside.borrow_mut();
-        if let Some(spinner) = inside.spinner.take() {
-            let _ = spinner.stop();
+        stopped(&mut inside);
+        if let Some(sink) = inside.sink.as_mut() {
+            sink(message);
         }
-        (inside.sink)(message);
-        if let Some(text) = text_of(&inside) {
+        if drawing(&inside)
+            && let Some(text) = inside.shared.text()
+        {
             start_or_say(&mut inside, &text);
         }
     }
 
-    pub fn finish(&self) {
+    pub fn finish(&self) -> Sink {
         let mut inside = self.inside.borrow_mut();
-        if let Some(spinner) = inside.spinner.take() {
-            let _ = spinner.stop();
-        }
+        stopped(&mut inside);
+        inside.gave_up = true;
+        inside.sink.take().unwrap_or_else(|| Box::new(|_| {}))
+    }
+}
+
+fn stopped(inside: &mut Inside) {
+    if let Some(spinner) = inside.spinner.take()
+        && spinner.stop().is_err()
+    {
         inside.gave_up = true;
     }
 }
@@ -322,6 +392,19 @@ mod tests {
 
     type Log = Rc<RefCell<Vec<String>>>;
 
+    thread_local! {
+        static SOURCE: RefCell<Option<crate::console::terminal::Source>> = const { RefCell::new(None) };
+    }
+
+    fn shown() -> String {
+        SOURCE.with(|held| {
+            held.borrow()
+                .as_ref()
+                .map(|source| source())
+                .unwrap_or_default()
+        })
+    }
+
     struct Hand(Rc<Cell<Instant>>);
 
     impl Clock for Hand {
@@ -330,14 +413,20 @@ mod tests {
         }
     }
 
-    struct Turning(Log);
+    struct Turning(Log, bool);
 
     impl Spinning for Turning {
         fn say(&self, text: &str) {
             self.0.borrow_mut().push(format!("say {text}"));
         }
+        fn follow(&self, source: crate::console::terminal::Source) {
+            SOURCE.with(|held| *held.borrow_mut() = Some(source));
+        }
         fn stop(self: Box<Self>) -> io::Result<()> {
             self.0.borrow_mut().push("stop".to_owned());
+            if self.1 {
+                return Err(io::Error::from_raw_os_error(5));
+            }
             Ok(())
         }
     }
@@ -345,6 +434,7 @@ mod tests {
     struct Floor {
         log: Log,
         fails: Cell<bool>,
+        breaks_on_stop: Cell<bool>,
     }
 
     impl Terminal for Floor {
@@ -369,7 +459,10 @@ mod tests {
                 every.as_millis(),
                 wait.map_or(0, |wait| wait.as_millis())
             ));
-            Ok(Box::new(Turning(Rc::clone(&self.log))))
+            Ok(Box::new(Turning(
+                Rc::clone(&self.log),
+                self.breaks_on_stop.get(),
+            )))
         }
         fn view(&self) -> View {
             View {
@@ -388,6 +481,7 @@ mod tests {
             Some(Rc::new(Floor {
                 log: Rc::clone(&log),
                 fails: Cell::new(fails),
+                breaks_on_stop: Cell::new(false),
             })),
             Box::new(move |message: &Message| {
                 said.borrow_mut().push(format!("said {}", message.text));
@@ -414,20 +508,20 @@ mod tests {
             Duration::ZERO,
             Box::new(super::Wall),
         );
-        progress.phase("planning");
+        progress.phase(|| "planning".to_owned());
         progress.indexing();
         progress.chunk();
         progress.asking();
         progress.call();
         progress.said(&Message::warning("a notice"));
-        progress.finish();
+        let _ = progress.finish();
         assert_eq!(*log.borrow(), ["a notice"]);
     }
 
     #[test]
     fn a_notice_said_while_it_spins_stops_the_spinner_first_and_starts_it_again() {
         let (progress, log, now) = made(false);
-        progress.phase("keeping 2 files");
+        progress.phase(|| "keeping 2 files".to_owned());
         later(&now, 700);
         progress.said(&Message::warning("refused a.md"));
         assert_eq!(
@@ -455,29 +549,31 @@ mod tests {
         assert_eq!(
             *log.borrow(),
             ["spin 100ms after 500ms: indexing"],
-            "no count within the first pace"
+            "no text goes to the terminal for a count: it holds a number"
         );
-        later(&now, 100);
-        progress.chunk();
         assert_eq!(
-            log.borrow().last().map(String::as_str),
-            Some("say indexing: 1,001 chunks"),
-            "one more after the pace: the latest count"
+            shown(),
+            "indexing: 1,000 chunks",
+            "the spinner's own tick asks for the text, once, with the last count"
         );
-        assert_eq!(log.borrow().len(), 2);
     }
 
     #[test]
     fn the_wait_is_handed_to_the_terminal_and_what_is_left_of_it_after_a_notice() {
         let (progress, log, now) = made(false);
-        progress.phase("planning");
-        assert_eq!(log.borrow()[0], "spin 100ms after 500ms: planning");
-        let (again, again_log, again_now) = made(false);
-        again.said(&Message::warning("a notice before the spinner"));
-        later(&again_now, 200);
-        again.phase("planning");
-        assert_eq!(again_log.borrow()[1], "spin 100ms after 300ms: planning");
-        let _ = now;
+        progress.phase(|| "planning".to_owned());
+        assert_eq!(*log.borrow(), ["spin 100ms after 500ms: planning"]);
+        later(&now, 200);
+        progress.said(&Message::warning("a notice in the wait"));
+        assert_eq!(
+            *log.borrow(),
+            [
+                "spin 100ms after 500ms: planning",
+                "stop",
+                "said a notice in the wait",
+                "spin 100ms after 300ms: planning",
+            ]
+        );
     }
 
     #[test]
@@ -488,6 +584,7 @@ mod tests {
         let floor = Rc::new(Floor {
             log: Rc::clone(&log),
             fails: Cell::new(false),
+            breaks_on_stop: Cell::new(false),
         });
         let progress = Progress::new(
             Some(floor.clone()),
@@ -498,10 +595,10 @@ mod tests {
             Duration::from_millis(500),
             Box::new(Hand(Rc::clone(&now))),
         );
-        progress.phase("planning");
+        progress.phase(|| "planning".to_owned());
         floor.fails.set(true);
         progress.said(&Message::warning("still said"));
-        progress.phase("asking the model");
+        progress.phase(|| "asking the model".to_owned());
         progress.said(&Message::warning("said again"));
         assert_eq!(
             *log.borrow(),
@@ -519,15 +616,15 @@ mod tests {
     #[test]
     fn progress_that_ends_or_is_dropped_stops_its_spinner() {
         let (progress, log, _) = made(false);
-        progress.phase("planning");
-        progress.finish();
+        progress.phase(|| "planning".to_owned());
+        let _ = progress.finish();
         drop(progress);
         assert_eq!(
             log.borrow().iter().filter(|call| *call == "stop").count(),
             1
         );
         let (dropped, log, _) = made(false);
-        dropped.phase("planning");
+        dropped.phase(|| "planning".to_owned());
         drop(dropped);
         assert_eq!(
             log.borrow().iter().filter(|call| *call == "stop").count(),
@@ -598,37 +695,160 @@ mod tests {
         }
         let _ = tagger.call(&prompt, &limits);
         assert_eq!(
-            log.borrow().last().map(String::as_str),
-            Some("say asking the model: 4 calls made"),
+            shown(),
+            "asking the model: 4 calls made",
             "a failed call that was tried again is a call, and so is the tagger's"
         );
         assert_eq!((writer.id(), writer.bound()), ("a-model", Ok(())));
     }
 
     #[test]
-    fn the_count_of_chunks_starts_again_and_the_count_of_calls_does_not() {
-        let (progress, log, now) = made(false);
-        progress.indexing();
-        later(&now, 100);
-        progress.chunk();
-        progress.indexing();
-        later(&now, 100);
-        progress.chunk();
-        assert_eq!(
-            log.borrow().last().map(String::as_str),
-            Some("say indexing: 1 chunk")
+    fn a_model_that_is_prepared_or_checked_is_no_call() {
+        use bilbo_llm::model::Model;
+        let (progress, log, _) = made(false);
+        progress.asking();
+        let before = log.borrow().len();
+        let mut model = super::CountedModel {
+            inner: Box::new(Answering(Vec::new())),
+            progress: progress.clone(),
+        };
+        assert_eq!(model.prepare(), Ok(()));
+        assert_eq!(model.bound(), Ok(()));
+        assert_eq!(log.borrow().len(), before);
+    }
+
+    #[test]
+    fn a_progress_waits_until_it_begins_and_the_wait_counts_from_there() {
+        let log: Log = Rc::default();
+        let now = Rc::new(Cell::new(Instant::now()));
+        let progress = Progress::waiting(
+            Some(Rc::new(Floor {
+                log: Rc::clone(&log),
+                fails: Cell::new(false),
+                breaks_on_stop: Cell::new(false),
+            })),
+            Box::new(|_| {}),
+            Duration::from_millis(100),
+            Duration::from_millis(500),
+            Box::new(Hand(Rc::clone(&now))),
         );
+        progress.indexing();
+        progress.chunk();
+        later(&now, 4000);
+        assert!(log.borrow().is_empty(), "nothing is drawn before it begins");
+        progress.begin();
+        later(&now, 100);
+        progress.phase(|| "looking for files under ~/vault".to_owned());
+        assert_eq!(
+            *log.borrow(),
+            [
+                "spin 100ms after 500ms: indexing: 1 chunk",
+                "say looking for files under ~/vault"
+            ],
+            "what was said before it began shows at the beginning, and the wait counts from there"
+        );
+    }
+
+    #[test]
+    fn a_run_gives_its_sink_back_and_a_spinner_that_failed_is_not_started_again() {
+        let log: Log = Rc::default();
+        let now = Rc::new(Cell::new(Instant::now()));
+        let said = Rc::clone(&log);
+        let progress = Progress::new(
+            Some(Rc::new(Floor {
+                log: Rc::clone(&log),
+                fails: Cell::new(false),
+                breaks_on_stop: Cell::new(true),
+            })),
+            Box::new(move |message: &Message| {
+                said.borrow_mut().push(format!("said {}", message.text));
+            }),
+            Duration::from_millis(100),
+            Duration::ZERO,
+            Box::new(Hand(Rc::clone(&now))),
+        );
+        progress.phase(|| "planning".to_owned());
+        progress.said(&Message::warning("one"));
+        progress.phase(|| "planning again".to_owned());
+        progress.said(&Message::warning("two"));
+        assert_eq!(
+            *log.borrow(),
+            [
+                "spin 100ms after 0ms: planning",
+                "stop",
+                "said one",
+                "said two",
+            ],
+            "one display failure ends the drawing: no erase and no second attempt"
+        );
+        let mut sink = progress.finish();
+        sink(&Message::warning("after"));
+        assert_eq!(log.borrow().last().map(String::as_str), Some("said after"));
+        progress.said(&Message::warning("lost"));
+        assert_eq!(log.borrow().len(), 5, "the run no longer holds the sink");
+    }
+
+    #[test]
+    fn a_progress_with_no_terminal_formats_nothing_it_would_draw() {
+        for progress in [Progress::quiet(), Progress::quiet_into(Box::new(|_| {}))] {
+            progress.phase(|| panic!("a phase's words were built for no terminal"));
+            progress.indexing();
+            progress.asking();
+            for _ in 0..1000 {
+                progress.chunk();
+                progress.call();
+            }
+            progress.phase_at("looking", Path::new("/a"));
+            assert_eq!(progress.saying(), None);
+            progress.say_again(Some(Saying::Indexing));
+            assert_eq!(progress.saying(), None);
+        }
+    }
+
+    #[test]
+    fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
+        let (progress, log, _) = made(false);
+        progress.phase(|| "writing what an earlier run left".to_owned());
+        let before = progress.saying();
+        progress.indexing();
+        progress.phase(|| "looking for files in 1 follow".to_owned());
+        progress.phase(|| "keeping 2 files".to_owned());
+        progress.indexing();
+        progress.say_again(before);
+        assert_eq!(
+            *log.borrow(),
+            [
+                "spin 100ms after 500ms: writing what an earlier run left",
+                "say indexing",
+                "say looking for files in 1 follow",
+                "say keeping 2 files",
+                "say indexing",
+                "say writing what an earlier run left",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_count_of_chunks_starts_again_and_the_count_of_calls_does_not() {
+        let (progress, _, now) = made(false);
+        progress.indexing();
+        later(&now, 100);
+        progress.chunk();
+        progress.indexing();
+        later(&now, 100);
+        progress.chunk();
+        assert_eq!(shown(), "indexing: 1 chunk");
         progress.asking();
         progress.call();
         later(&now, 100);
         progress.call();
-        progress.phase("writing what came back");
+        progress.phase(|| "writing what came back".to_owned());
         progress.asking();
         later(&now, 100);
         progress.call();
         assert_eq!(
-            log.borrow().last().map(String::as_str),
-            Some("say asking the model: 3 calls made"),
+            shown(),
+            "asking the model: 3 calls made",
             "one rising count across the phases"
         );
     }
@@ -639,7 +859,7 @@ mod tests {
         progress.phase_at("looking for files under", Path::new("/home/me/notes/a b"));
         progress.indexing();
         let before = progress.saying();
-        progress.phase("keeping 1 file");
+        progress.phase(|| "keeping 1 file".to_owned());
         progress.say_again(before);
         assert_eq!(
             *log.borrow(),

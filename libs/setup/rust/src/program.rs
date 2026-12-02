@@ -21,8 +21,6 @@ pub struct Bounds {
     pub poll: Duration,
 }
 
-/// What the system or the program's own code said went wrong; the first module that may name
-/// `bilbo_settings` says it in words (`keys::said`).
 #[derive(Debug)]
 pub struct Cause(io::Error);
 

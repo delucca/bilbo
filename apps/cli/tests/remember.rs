@@ -989,7 +989,7 @@ fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_
     };
     let mut env = bilbo_cli::console::env::Env::quiet();
     let outcome =
-        bilbo_cli::remember::follows::run_with(&mut env, &settings, &kinds, &indexing, options)
+        bilbo_cli::remember::follows::run(&mut env, &settings, &kinds, &indexing, options)
             .expect("an outcome");
     assert_eq!(outcome.exit_code(), 1);
 
@@ -997,19 +997,24 @@ fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_
     let shown = |view: &View| plan_outcome(&outcome, view, view).writes;
     let path = |name: &str| format!("{dir}/notes/{name}");
     let open_seg = format!("{dir}/state/bilbo/open.seg");
-    let plain = shown(&View::PLAIN);
+    let stored = (fs::metadata(&open_seg).expect("the open segment").len()
+        - an_empty_segments_length(&sandbox))
+    .to_string();
+    let summary = format!(
+        "new 1, appended 0, new generation 0, unchanged 0, refused 1\nrecords 1, raw bytes 5, stored bytes {stored}\n"
+    );
     assert_eq!(
-        plain,
+        shown(&View::PLAIN),
         [
-            Emit::Stderr(format!("bilbo: refused {}: not UTF-8 (byte 2)", path("a-first.md"))),
+            Emit::Stderr(format!(
+                "bilbo: refused {}: not UTF-8 (byte 2)",
+                path("a-first.md")
+            )),
             Emit::Stderr("bilbo: the search index was not updated: no tokenizer".to_owned()),
             Emit::Stderr(format!(
                 "bilbo: cannot write {open_seg}: a frame that cannot be written"
             )),
-            Emit::Stdout(
-                "new 1, appended 0, new generation 0, unchanged 0, refused 1\nrecords 1, raw bytes 5, stored bytes 0\n"
-                    .replace("stored bytes 0", &format!("stored bytes {}", stored_of(&plain)))
-            ),
+            Emit::Stdout(summary),
         ]
     );
     let home: &'static str = Box::leak(dir.clone().into_boxed_str());
@@ -1017,52 +1022,63 @@ fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_
         home: Some(home),
         ..View::HUMAN
     };
-    let person = shown(&person_view);
-    let stderr: Vec<String> = person
-        .iter()
-        .filter_map(|emit| match emit {
-            Emit::Stderr(line) => Some(line.clone()),
-            Emit::Stdout(_) => None,
-        })
-        .collect();
-    assert!(
-        matches!(person[0], Emit::Stdout(_)),
-        "a person's summary first"
-    );
     assert_eq!(
-        stderr,
+        shown(&person_view),
         [
-            "\x1b[33m▲\x1b[39m  refused ~/notes/a-first.md: not UTF-8 (byte 2)",
-            "\x1b[31m■\x1b[39m  the search index was not updated: no tokenizer",
-            "\x1b[33m▲\x1b[39m  refused ~/notes/a-first.md: not UTF-8 (byte 2)",
-            "\x1b[33m▲\x1b[39m  refused ~/notes/c-second.md: not UTF-8 (byte 1)",
-            "\x1b[31m■\x1b[39m  cannot write ~/state/bilbo/open.seg: a frame that cannot be written",
-        ],
-        "{stderr:?}"
+            Emit::Stdout(HUMAN_SUMMARY.replace("STORED", &stored)),
+            Emit::Stderr(
+                "\x1b[33m▲\x1b[39m  refused ~/notes/a-first.md: not UTF-8 (byte 2)".to_owned()
+            ),
+            Emit::Stderr("\x1b[31m■\x1b[39m  the search index was not updated: no tokenizer".to_owned()),
+            Emit::Stderr(
+                "\x1b[33m▲\x1b[39m  refused ~/notes/a-first.md: not UTF-8 (byte 2)".to_owned()
+            ),
+            Emit::Stderr(
+                "\x1b[33m▲\x1b[39m  refused ~/notes/c-second.md: not UTF-8 (byte 1)".to_owned()
+            ),
+            Emit::Stderr(
+                "\x1b[31m■\x1b[39m  cannot write ~/state/bilbo/open.seg: a frame that cannot be written"
+                    .to_owned()
+            ),
+        ]
     );
     assert!(first.exists());
 }
 
-fn stored_of(writes: &[bilbo_cli::console::streams::Emit]) -> String {
-    use bilbo_cli::console::streams::Emit;
-    writes
-        .iter()
-        .find_map(|emit| match emit {
-            Emit::Stdout(text) => text
-                .rsplit_once("stored bytes ")
-                .map(|(_, number)| number.trim().to_owned()),
-            Emit::Stderr(_) => None,
-        })
-        .expect("the stored bytes")
+fn an_empty_segments_length(sandbox: &Sandbox) -> u64 {
+    let apart = sandbox.dir.join("apart");
+    write(&apart.join("config/config.toml"), b"");
+    let vars = vars(&apart);
+    let settings = bilbo_cli::console::settings::load(
+        &|name| vars.get(name).cloned(),
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .expect("settings");
+    let store =
+        Store::open(&settings.layout(), settings.store.options(), &mut |_| {}).expect("open");
+    drop(store);
+    fs::metadata(settings.layout().state.join("open.seg"))
+        .expect("an empty open segment")
+        .len()
 }
 
-struct Recording(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+const HUMAN_SUMMARY: &str = "\x1b[33m▲\x1b[39m  remembered 1 entry\n   \x1b[2m1 new, 1 refused\x1b[22m\n   \x1b[2m1 record, 5 bytes raw, STORED bytes stored\x1b[22m\n";
 
-struct Heard(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+type Followed = std::rc::Rc<std::cell::RefCell<Option<bilbo_cli::console::terminal::Source>>>;
+
+struct Recording(std::rc::Rc<std::cell::RefCell<Vec<String>>>, Followed);
+
+struct Heard(std::rc::Rc<std::cell::RefCell<Vec<String>>>, Followed);
 
 impl bilbo_cli::console::terminal::Spinning for Heard {
     fn say(&self, text: &str) {
         self.0.borrow_mut().push(text.to_owned());
+    }
+
+    fn follow(&self, source: bilbo_cli::console::terminal::Source) {
+        *self.1.borrow_mut() = Some(source);
     }
 
     fn stop(self: Box<Self>) -> io::Result<()> {
@@ -1086,7 +1102,7 @@ impl bilbo_cli::console::terminal::Terminal for Recording {
         text: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         self.0.borrow_mut().push(text.to_owned());
-        Ok(Box::new(Heard(Rc::clone(&self.0))))
+        Ok(Box::new(Heard(Rc::clone(&self.0), Rc::clone(&self.1))))
     }
 
     fn view(&self) -> bilbo_cli::console::view::View {
@@ -1096,9 +1112,10 @@ impl bilbo_cli::console::terminal::Terminal for Recording {
 
 fn recording_progress(
     texts: &Rc<std::cell::RefCell<Vec<String>>>,
+    followed: &Followed,
 ) -> bilbo_cli::console::progress::Progress {
     bilbo_cli::console::progress::Progress::new(
-        Some(Rc::new(Recording(Rc::clone(texts)))),
+        Some(Rc::new(Recording(Rc::clone(texts), Rc::clone(followed)))),
         Box::new(|_| {}),
         Duration::ZERO,
         Duration::ZERO,
@@ -1147,11 +1164,17 @@ fn a_pass_says_its_follows_by_number() {
             &disk,
         );
         let texts = Rc::new(std::cell::RefCell::new(Vec::new()));
-        indexing.progress = recording_progress(&texts);
+        indexing.progress = recording_progress(&texts, &Followed::default());
         let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
         let mut env = bilbo_cli::console::env::Env::quiet();
-        bilbo_cli::remember::follows::run(&mut env, &settings, &kinds, &indexing)
-            .expect("an outcome");
+        bilbo_cli::remember::follows::run(
+            &mut env,
+            &settings,
+            &kinds,
+            &indexing,
+            settings.store.options(),
+        )
+        .expect("an outcome");
         let heard = texts.borrow();
         assert_eq!(heard[0], said);
         assert!(
@@ -1201,7 +1224,7 @@ fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
         &disk,
     );
     let texts = Rc::new(std::cell::RefCell::new(Vec::new()));
-    indexing.progress = recording_progress(&texts);
+    indexing.progress = recording_progress(&texts, &Followed::default());
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
     let mut store =
         Store::open(&settings.layout(), settings.store.options(), &mut |_| {}).expect("open");
@@ -1211,15 +1234,11 @@ fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
         .expect("a first keep");
     sandbox.write("b.md", "# B\n");
     fs::write(settings.layout().state.join("store.again"), b"1").expect("the flag");
-    indexing.progress.phase("writing what an earlier run left");
-    let closing = bilbo_cli::remember::follows::finish(
-        store,
-        &settings.follow.value,
-        &kinds,
-        &indexing,
-        &mut |_: &bilbo_cli::console::message::Message| {},
-        1,
-    );
+    indexing
+        .progress
+        .phase(|| "writing what an earlier run left".to_owned());
+    let closing =
+        bilbo_cli::remember::follows::finish(store, &settings.follow.value, &kinds, &indexing, 1);
     assert!(!closing.failed, "{:?}", closing.messages);
     assert_eq!(
         *texts.borrow(),
@@ -1231,6 +1250,154 @@ fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
             "indexing",
             "writing what an earlier run left",
         ]
+    );
+}
+
+struct Sampling {
+    inner: Box<dyn bilbo_search::index::Index>,
+    seen: Rc<std::cell::RefCell<Vec<String>>>,
+    followed: Followed,
+    refuse: Rc<Cell<bool>>,
+}
+
+impl bilbo_search::index::Index for Sampling {
+    fn position(
+        &mut self,
+    ) -> Result<Option<bilbo_search::position::Position>, bilbo_search::index::IndexError> {
+        self.inner.position()
+    }
+
+    fn clear(&mut self) -> Result<(), bilbo_search::index::IndexError> {
+        self.inner.clear()
+    }
+
+    fn add(
+        &mut self,
+        doc: &bilbo_search::index::Doc<'_>,
+    ) -> Result<(), bilbo_search::index::IndexError> {
+        let text = self
+            .followed
+            .borrow()
+            .as_ref()
+            .map(|source| source())
+            .unwrap_or_default();
+        self.seen.borrow_mut().push(text);
+        if self.refuse.replace(false) {
+            return Err(bilbo_search::index::IndexError::Inconsistent(
+                "a document that fails",
+            ));
+        }
+        self.inner.add(doc)
+    }
+
+    fn commit(
+        &mut self,
+        position: &bilbo_search::position::Position,
+    ) -> Result<bilbo_search::index::Stats, bilbo_search::index::IndexError> {
+        self.inner.commit(position)
+    }
+
+    fn extents(
+        &mut self,
+        entry: Id,
+    ) -> Result<Vec<bilbo_search::index::Extent>, bilbo_search::index::IndexError> {
+        self.inner.extents(entry)
+    }
+
+    fn delete(&mut self, entry: Id, from: u64) -> Result<(), bilbo_search::index::IndexError> {
+        self.inner.delete(entry, from)
+    }
+
+    fn rollback(&mut self) {
+        self.inner.rollback();
+    }
+}
+
+#[test]
+fn the_bound_index_counts_each_update_from_none_and_counts_only_what_it_took() {
+    let sandbox = Sandbox::new("bound_index_counts");
+    write(
+        &sandbox.dir.join("config/config.toml"),
+        format!(
+            "follow = {}\n",
+            show_follows(&[Follow {
+                path: sandbox.notes(),
+                kind: Some("markdown".to_owned()),
+            }])
+        )
+        .as_bytes(),
+    );
+    sandbox.write("a.md", "# A\n\nthe first\n");
+    sandbox.write("b.md", "# B\n\nthe second\n");
+    let vars = sandbox.vars();
+    let settings = bilbo_cli::console::settings::load(
+        &|name| vars.get(name).cloned(),
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .expect("settings");
+    let readers = bilbo_cli::readers(&settings).expect("the readers");
+    let rendering = bilbo_cli::rendering(&settings).expect("the rendering");
+    let texts = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let followed = Followed::default();
+    let progress = recording_progress(&texts, &followed);
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let refuse = Rc::new(Cell::new(false));
+    let search = &settings.search;
+    let disk = {
+        let (seen, followed, refuse) = (Rc::clone(&seen), Rc::clone(&followed), Rc::clone(&refuse));
+        move |cache: &Path| -> Box<dyn bilbo_search::index::Index> {
+            Box::new(Sampling {
+                inner: bilbo_cli::index(cache, search),
+                seen: Rc::clone(&seen),
+                followed: Rc::clone(&followed),
+                refuse: Rc::clone(&refuse),
+            })
+        }
+    };
+    let counted = bilbo_cli::counting(&disk, &progress);
+    let mut indexing = bilbo_cli::indexing(
+        &settings,
+        &readers,
+        &rendering,
+        &bilbo_cli::tokenizer,
+        &counted,
+    );
+    indexing.progress = progress.clone();
+    let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
+    let keep_and_finish = |refused: bool| {
+        let store =
+            Store::open(&settings.layout(), settings.store.options(), &mut |_| {}).expect("open");
+        let mut store = store;
+        let pass = bilbo_cli::remember::follows::Pass::plan(&settings.follow.value, &kinds);
+        let mut outputs = Vec::new();
+        pass.keep_into(&mut store, &mut outputs).expect("a keep");
+        refuse.set(refused);
+        let closing = bilbo_cli::remember::follows::finish(
+            store,
+            &settings.follow.value,
+            &kinds,
+            &indexing,
+            1,
+        );
+        assert!(!closing.failed, "{:?}", closing.messages);
+    };
+    keep_and_finish(false);
+    let first = seen.borrow().clone();
+    assert_eq!(first, ["indexing", "indexing: 1 chunk"], "{first:?}");
+    seen.borrow_mut().clear();
+    sandbox.write("c.md", "# C\n\nthe third\n");
+    sandbox.write("d.md", "# D\n\nthe fourth\n");
+    keep_and_finish(true);
+    let second = seen.borrow().clone();
+    assert_eq!(
+        second[0], "indexing",
+        "the count starts from none again: {second:?}"
+    );
+    assert!(
+        second.iter().all(|text| text == "indexing"),
+        "a refused document is no chunk, so the count never rose: {second:?}"
     );
 }
 
@@ -2136,5 +2303,37 @@ fn a_run_that_keeps_a_written_note_serves_another_bilbos_request_for_a_pass() {
         let (meta, head) = sandbox.entry(&followed);
         assert_eq!(meta.kind, "markdown", "row {row}");
         assert_eq!(head.records, 1, "row {row}");
+    }
+}
+
+struct Restored(PathBuf, u32);
+
+impl Drop for Restored {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+    }
+}
+
+#[test]
+fn a_folder_the_system_refuses_keeps_its_code_in_a_fault() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use bilbo_cli::console::private;
+    let sandbox = Sandbox::new("refused_folder_fault");
+    let base = sandbox.dir.join("held");
+    fs::create_dir_all(&base).expect("a folder");
+    let opened = private::parent(&base).expect("a folder");
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o500)).expect("read-only");
+    let _restored = Restored(base.clone(), 0o700);
+    if fs::create_dir(base.join("probe")).is_ok() {
+        return;
+    }
+    let first = private::folder(&opened, "new", &base.join("new")).expect_err("refused");
+    let exact = private::exact_folder(&opened, "new", &base.join("new")).expect_err("refused");
+    for unmade in [first, exact] {
+        assert_eq!(unmade.error.error().raw_os_error(), Some(13));
+        assert_eq!(unmade.error.to_string(), "permission denied");
+        assert!(unmade.removal.is_none());
     }
 }

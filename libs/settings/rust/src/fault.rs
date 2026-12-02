@@ -87,7 +87,7 @@ impl fmt::Display for Fault {
 
 impl std::error::Error for Fault {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.error)
+        Some(self.error.as_ref())
     }
 }
 
@@ -105,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_the_system_has_its_words_and_no_code() {
+    fn each_kind_bilbo_meets_has_its_words() {
         for (errno, said) in [
             (Errno::NOENT, "no such file or folder"),
             (Errno::ACCESS, "permission denied"),
@@ -128,25 +128,17 @@ mod tests {
     }
 
     #[test]
-    fn any_other_error_of_the_system_keeps_its_sentence_in_lower_case_without_its_code() {
-        let other = Fault::new(system(Errno::IO));
-        let said = other.to_string();
-        assert!(!said.contains("os error"), "{said}");
-        assert!(!said.is_empty());
-        assert!(
-            said.chars().next().is_some_and(char::is_lowercase),
-            "{said}"
-        );
-        let raw = system(Errno::IO).to_string();
-        assert!(raw.contains("(os error"), "{raw}");
-        assert!(raw.to_lowercase().starts_with(&said), "{raw} / {said}");
+    fn an_os_error_with_no_words_is_the_systems_sentence_without_its_number() {
+        let said = Fault::new(system(Errno::BADF)).to_string();
+        assert_eq!(said, "bad file descriptor");
+        let raw = system(Errno::BADF).to_string();
+        assert_eq!(raw, "Bad file descriptor (os error 9)");
     }
 
     #[test]
-    fn an_error_bilbo_made_itself_is_said_as_it_is() {
+    fn an_error_bilbo_made_is_said_as_it_is() {
         for error in [
             io::Error::other("it has no folder"),
-            io::Error::new(io::ErrorKind::NotFound, "the draft is gone"),
             io::Error::new(io::ErrorKind::InvalidInput, "Not a regular file"),
         ] {
             let text = error.to_string();
@@ -155,15 +147,21 @@ mod tests {
     }
 
     #[test]
-    fn a_fault_keeps_its_kind_and_gives_the_error_back_as_its_source() {
+    fn a_fault_keeps_its_kind_and_gives_its_error_as_the_source() {
         let fault = Fault::from(system(Errno::NOENT));
         assert_eq!(fault.kind(), io::ErrorKind::NotFound);
         let source = fault.source().expect("a source");
-        assert!(source.to_string().contains("(os error"), "{source}");
-        assert_eq!(
-            fault.error().raw_os_error(),
-            Some(Errno::NOENT.raw_os_error())
-        );
+        let original = source
+            .downcast_ref::<io::Error>()
+            .expect("the io error itself");
+        assert_eq!(original.raw_os_error(), Some(Errno::NOENT.raw_os_error()));
         assert_eq!(fault.clone(), fault);
+    }
+
+    #[test]
+    fn an_error_bilbo_made_keeps_its_words_whatever_its_kind() {
+        let made = io::Error::new(io::ErrorKind::NotFound, "the entry is gone");
+        assert_eq!(made.raw_os_error(), None);
+        assert_eq!(Fault::new(made).to_string(), "the entry is gone");
     }
 }

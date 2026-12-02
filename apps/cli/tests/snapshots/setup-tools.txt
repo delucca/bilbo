@@ -1,0 +1,5 @@
+?  Which tools should bilbo work with?
+|  [x] Claude Code
+|  [ ] Codex  <
+|  [x] Antigravity
++  up/down move | space check or uncheck | enter continue

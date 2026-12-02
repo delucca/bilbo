@@ -390,7 +390,7 @@ struct Trail {
 
 enum Step {
     Done(Done),
-    Gone(io::Error),
+    Gone(Fault),
     NotAFile,
 }
 
@@ -454,7 +454,7 @@ fn keep_file(
         return Ok((path, Done::Refused(reason), trail));
     }
     let reason = match last {
-        Some(error) if !not_a_file => format!("cannot read: {}", fault::words(&error)),
+        Some(fault) if !not_a_file => format!("cannot read: {fault}"),
         _ => "it is not a regular file".to_owned(),
     };
     Ok((label_path, Done::Refused(reason), trail))
@@ -481,14 +481,18 @@ fn look(
     match files.node(file) {
         Ok(Node::File) => {}
         Ok(_) => return Ok(Step::NotAFile),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Step::Gone(error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Step::Gone(Fault::new(error)));
+        }
         Err(error) => {
             return Ok(refused(format!("cannot read: {}", fault::words(&error))));
         }
     }
     let stamp = match files.stamp(file) {
         Ok(stamp) => Some(stamp),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Step::Gone(error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Step::Gone(Fault::new(error)));
+        }
         Err(_) => None,
     };
     let taken = files.now();
@@ -531,7 +535,9 @@ fn look(
     }
     let bytes = match files.read(file) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Step::Gone(error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Step::Gone(Fault::new(error)));
+        }
         Err(error) => {
             return Ok(refused(format!("cannot read: {}", fault::words(&error))));
         }

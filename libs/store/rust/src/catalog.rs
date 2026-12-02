@@ -230,9 +230,7 @@ impl Catalog {
         path: &Path,
         binding: Option<&Binding>,
     ) -> Result<Catalog, StoreError> {
-        let id = Id::mint()
-            .map_err(|error| StoreError::Id(bilbo_settings::fault::Fault::new(error)))?
-            .to_bytes();
+        let id = Id::mint().map_err(StoreError::Id)?.to_bytes();
         let run = || -> rusqlite::Result<()> {
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;

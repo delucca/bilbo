@@ -1,4 +1,3 @@
-use bilbo_settings::fault::Fault;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -1456,7 +1455,7 @@ impl Store {
         let layout = self.layout.clone();
         let sealed = list_sealed(&layout.root)?;
         let floor = sealed.last().and_then(|(name, _)| Id::parse(name));
-        let id = Id::mint_after(floor).map_err(|error| StoreError::Id(Fault::new(error)))?;
+        let id = Id::mint_after(floor).map_err(StoreError::Id)?;
         let name = id.to_string();
         let open_path = open_seg(&layout);
         let length = self.open_len();
@@ -1555,7 +1554,7 @@ impl Entries for Store {
                     id
                 }
                 None => {
-                    let id = Id::mint().map_err(|error| StoreError::Id(Fault::new(error)))?;
+                    let id = Id::mint().map_err(StoreError::Id)?;
                     if self.catalog.entry_exists(id)? {
                         return Err(StoreError::IdTaken(id).into());
                     }

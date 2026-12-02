@@ -181,6 +181,27 @@ fn looks(tool: &str) -> [String; 2] {
 }
 
 #[test]
+fn an_app_server_that_is_gone_before_the_hooks_step_is_said_in_words() {
+    let _serial = serial();
+    let world = world();
+    set_version(&world);
+    let codex = world.codex();
+    let mut trusting = codex
+        .hooks(&world.folder)
+        .expect("codex has hooks to trust");
+    let program = world.programs.path("codex");
+    fs::remove_file(&program).expect("a program that is gone");
+    let line = trust(trusting.step, trusting.hooks.as_mut());
+    assert_eq!(
+        (line.status, line.detail),
+        (
+            Status::Failed,
+            format!("cannot start {}: no such file or folder", program.display())
+        )
+    );
+}
+
+#[test]
 fn codex_gets_them_and_its_hooks_trust_through_the_app_server() {
     let _serial = serial();
     let world = world();

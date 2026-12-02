@@ -778,28 +778,10 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Declared, Failed, How, Misplaced, Value, appended, check, declares, finish, inline, read,
-        removed, set, without_empty_list,
+        Declared, Failed, How, Misplaced, Value, appended, declares, finish, inline, removed, set,
+        without_empty_list,
     };
 
-    #[test]
-    fn a_config_that_cannot_be_looked_at_is_said_in_words() {
-        let under_a_file = Path::new("/dev/null/config.toml");
-        assert_eq!(check(under_a_file), Err("it is not a folder".to_owned()));
-        assert_eq!(read(under_a_file), Err("it is not a folder".to_owned()));
-        let dir = std::env::temp_dir().join(format!("edit-unreadable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a folder");
-        let write_only = dir.join("config.toml");
-        std::fs::write(&write_only, "x").expect("a file");
-        std::fs::set_permissions(
-            &write_only,
-            std::os::unix::fs::PermissionsExt::from_mode(0o200),
-        )
-        .expect("a mode");
-        assert_eq!(read(&write_only), Err("permission denied".to_owned()));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
     use crate::file::File;
 
     const PATH: &str = "/c/config.toml";

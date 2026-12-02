@@ -578,7 +578,6 @@ fn a_served_pass_says_its_passed_over_line_unless_the_store_fails_at_the_close()
             &settings.follow.value,
             &kinds,
             &indexing,
-            &mut |_: &bilbo_cli::console::message::Message| {},
             0,
         );
 
@@ -1394,7 +1393,7 @@ fn a_close_that_fails_says_the_counts_and_keeps_the_other_lines_back() {
         &mut env,
         &settings,
         &readers,
-        &|store, _| {
+        &|store| {
             store.release();
             bilbo_cli::console::closing::Closing {
                 messages: vec![Message::error("the close failed")],

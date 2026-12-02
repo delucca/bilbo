@@ -11,6 +11,8 @@ use bilbo_store::id::Id;
 use super::note::{self, Draft, Note, Written};
 use super::refused;
 use crate::console::env::Env;
+use bilbo_settings::fault::Fault;
+
 use crate::console::indexing::Indexing;
 use crate::console::message::Message;
 use crate::console::outcome::{Exit, Failure, Outcome};
@@ -54,30 +56,24 @@ pub fn command(editor: &OsStr, file: &Path) -> (&'static str, Vec<OsString>) {
     )
 }
 
-fn removal_failed(folder: &Path, error: &io::Error) -> Message {
+fn removal_failed(folder: &Path, fault: &Fault) -> Message {
     Message::warning(&format!(
-        "cannot remove the note's folder {}: {}",
-        folder.display(),
-        bilbo_settings::fault::words(error)
+        "cannot remove the note's folder {}: {fault}",
+        folder.display()
     ))
 }
 
 pub fn remove(folder: &Path) -> Option<Message> {
     fs::remove_dir_all(folder)
         .err()
-        .map(|error| removal_failed(folder, &error))
+        .map(|error| removal_failed(folder, &Fault::new(error)))
 }
 
-pub fn unmade(
-    folder: &Path,
-    error: &io::Error,
-    removal: Option<&io::Error>,
-) -> Result<Outcome, Failure> {
+pub fn unmade(folder: &Path, error: &Fault, removal: Option<&Fault>) -> Result<Outcome, Failure> {
     stopped(
         refused(&format!(
-            "cannot make the note's folder {}: {}",
-            folder.display(),
-            bilbo_settings::fault::words(error)
+            "cannot make the note's folder {}: {error}",
+            folder.display()
         )),
         removal.map(|removal| removal_failed(folder, removal)),
     )
@@ -240,7 +236,7 @@ pub fn run(
     let temp = &settings.temp.value;
     let base = match fs::canonicalize(temp) {
         Ok(base) => base,
-        Err(error) => return unmade(&temp.join(&name), &error, None),
+        Err(error) => return unmade(&temp.join(&name), &Fault::new(error), None),
     };
     let folder = base.join(&name);
     let paths = Paths {
@@ -249,7 +245,7 @@ pub fn run(
     };
     let parent = match private::parent(&base) {
         Ok(parent) => parent,
-        Err(error) => return unmade(&paths.folder, &error, None),
+        Err(error) => return unmade(&paths.folder, &Fault::new(error), None),
     };
     let held = match private::folder(&parent, &name, &paths.folder) {
         Ok(held) => held,
@@ -278,6 +274,8 @@ mod tests {
     use std::io;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+
+    use bilbo_settings::fault::Fault;
 
     use bilbo_entries::remember::{Attempt, WrittenAnswer};
     use bilbo_store::entries::StoreError;
@@ -756,7 +754,11 @@ mod tests {
             Ok(outcome) => (outcome.stderr_lines(&View::PLAIN), outcome.exit_code()),
             Err(failure) => (failure.stderr_lines(&View::PLAIN), failure.exit_code()),
         };
-        let (shown, code) = lines(unmade(folder, &io::Error::from_raw_os_error(28), None));
+        let (shown, code) = lines(unmade(
+            folder,
+            &Fault::new(io::Error::from_raw_os_error(28)),
+            None,
+        ));
         assert_eq!(
             shown,
             [format!(
@@ -764,10 +766,10 @@ mod tests {
             )]
         );
         assert_eq!(code, 1);
-        let denied = io::Error::from_raw_os_error(13);
+        let denied = Fault::new(io::Error::from_raw_os_error(13));
         let (shown, code) = lines(unmade(
             folder,
-            &io::Error::from_raw_os_error(28),
+            &Fault::new(io::Error::from_raw_os_error(28)),
             Some(&denied),
         ));
         assert_eq!(

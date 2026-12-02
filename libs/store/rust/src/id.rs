@@ -3,9 +3,37 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bilbo_settings::fault::Fault;
+
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LENGTH: usize = 26;
 const SHORT_BITS: u32 = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MintError {
+    Clock,
+    Random(Fault),
+    Exhausted,
+}
+
+impl fmt::Display for MintError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clock => f.write_str("the clock is before 1970"),
+            Self::Random(fault) => write!(f, "cannot read /dev/urandom: {fault}"),
+            Self::Exhausted => f.write_str("no id is greater than the greatest id"),
+        }
+    }
+}
+
+impl std::error::Error for MintError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Random(fault) => Some(fault),
+            Self::Clock | Self::Exhausted => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u128);
@@ -27,23 +55,19 @@ impl Id {
     }
 
     /// 48 bits of Unix milliseconds, then 80 bits read from `/dev/urandom`.
-    pub fn mint() -> io::Result<Id> {
+    pub fn mint() -> Result<Id, MintError> {
+        Id::mint_from(|random| {
+            File::open("/dev/urandom").and_then(|mut source| source.read_exact(random))
+        })
+    }
+
+    fn mint_from(read: impl FnOnce(&mut [u8; 10]) -> io::Result<()>) -> Result<Id, MintError> {
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| io::Error::other("the clock is before 1970"))?
+            .map_err(|_| MintError::Clock)?
             .as_millis();
         let mut random = [0u8; 10];
-        File::open("/dev/urandom")
-            .and_then(|mut source| source.read_exact(&mut random))
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!(
-                        "cannot read /dev/urandom: {}",
-                        bilbo_settings::fault::words(&error)
-                    ),
-                )
-            })?;
+        read(&mut random).map_err(|error| MintError::Random(Fault::new(error)))?;
         let random = random
             .iter()
             .fold(0u128, |acc, &b| (acc << 8) | u128::from(b));
@@ -52,14 +76,12 @@ impl Id {
 
     /// `mint()`, or `floor` plus one when that is not greater than `floor`.
     /// A floor of the greatest id has no successor.
-    pub fn mint_after(floor: Option<Id>) -> io::Result<Id> {
+    pub fn mint_after(floor: Option<Id>) -> Result<Id, MintError> {
         let minted = Id::mint()?;
         match floor {
-            Some(floor) if minted <= floor => floor
-                .0
-                .checked_add(1)
-                .map(Id)
-                .ok_or_else(|| io::Error::other("no id is greater than the greatest id")),
+            Some(floor) if minted <= floor => {
+                floor.0.checked_add(1).map(Id).ok_or(MintError::Exhausted)
+            }
             _ => Ok(minted),
         }
     }
@@ -146,6 +168,25 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{Id, Short};
+
+    #[test]
+    fn a_system_error_with_words_around_it_keeps_its_fault() {
+        use std::error::Error;
+
+        use super::MintError;
+        let denied = || Err(std::io::Error::from_raw_os_error(13));
+        let error = Id::mint_from(|_| denied()).expect_err("a refused read");
+        assert_eq!(
+            error.to_string(),
+            "cannot read /dev/urandom: permission denied"
+        );
+        let source = error.source().expect("the fault");
+        let fault = source
+            .downcast_ref::<bilbo_settings::fault::Fault>()
+            .expect("a fault");
+        assert_eq!(fault.error().raw_os_error(), Some(13));
+        assert!(matches!(error, MintError::Random(_)));
+    }
 
     #[test]
     fn the_time_an_id_was_minted_is_its_first_48_bits() {

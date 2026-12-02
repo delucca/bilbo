@@ -998,7 +998,7 @@ fn stopped(message: Message) -> Outcome {
         .with_exit(Exit::Config)
 }
 
-fn terminal_failure(error: &io::Error) -> Failure {
+pub fn terminal_failure(error: &io::Error) -> Failure {
     Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
 }
 

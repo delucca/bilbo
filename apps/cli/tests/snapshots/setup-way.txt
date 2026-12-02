@@ -1,0 +1,5 @@
+?  Which account should bilbo use for the model?
+|  (*) Your Claude Code login (uses your Claude plan)  <
+|  ( ) Anthropic API key (billed to your Anthropic account)
+|  ( ) OpenAI API key (billed to your OpenAI account)
++  up/down choose | enter continue

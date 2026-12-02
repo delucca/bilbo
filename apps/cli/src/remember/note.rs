@@ -1,11 +1,11 @@
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Tagging, Tally, Written as Request, WrittenAnswer};
 use bilbo_entries::tag;
-use bilbo_store::id::Id;
+use bilbo_store::id::{Id, MintError};
 use bilbo_store::labels::{CaptureLabel, Tag};
 use bilbo_store::segments::Store;
 
@@ -61,7 +61,7 @@ pub fn id_for(
     text: &str,
     written: &Written,
     brought: Option<Id>,
-    mint: impl FnOnce() -> io::Result<Id>,
+    mint: impl FnOnce() -> Result<Id, MintError>,
 ) -> Result<Option<Id>, Failure> {
     if (written.record)(text, SystemTime::now()).is_none() {
         return Ok(None);
@@ -120,7 +120,6 @@ pub fn keep(
             &settings.follow.value,
             kinds,
             indexing,
-            &mut *env.notice,
             u64::from(matches!(answer, WrittenAnswer::Kept { .. })),
         ),
         _ => {
@@ -251,7 +250,7 @@ fn outcome(totals: &Totals, diagnostics: Vec<Message>, exit: Exit) -> Outcome {
 mod tests {
     use bilbo_entries::remember::{Attempt, WrittenAnswer};
     use bilbo_store::entries::StoreError;
-    use bilbo_store::id::Id;
+    use bilbo_store::id::{Id, MintError};
     use bilbo_store::labels::Tag;
 
     use super::answered;
@@ -402,25 +401,27 @@ mod tests {
             label: notes.label,
         };
         let asked = Cell::new(0);
-        let failing = |text: &'static str| {
+        let failing = |code: i32| {
             let asked = &asked;
             move || {
                 asked.set(asked.get() + 1);
-                Err::<Id, _>(io::Error::other(text))
+                Err::<Id, _>(MintError::Random(bilbo_settings::fault::Fault::new(
+                    io::Error::from_raw_os_error(code),
+                )))
             }
         };
         for text in ["", "  \n\t "] {
             asked.set(0);
-            let found = id_for(text, &kind, None, failing("no random source"));
+            let found = id_for(text, &kind, None, failing(13));
             assert!(matches!(found, Ok(None)), "{text:?}");
             assert_eq!(asked.get(), 0, "{text:?}");
         }
 
         asked.set(0);
-        let found = id_for("A sentence.", &kind, None, failing("no random source"));
+        let found = id_for("A sentence.", &kind, None, failing(13));
         assert_eq!(
             found.expect_err("the minting's failure"),
-            Failure::Refused("no random source".to_owned())
+            Failure::Refused("cannot read /dev/urandom: permission denied".to_owned())
         );
         assert_eq!(asked.get(), 1);
 
@@ -434,7 +435,7 @@ mod tests {
         assert_eq!(asked.get(), 1);
 
         asked.set(0);
-        let found = id_for("A sentence.", &kind, Some(minted), failing("not asked"));
+        let found = id_for("A sentence.", &kind, Some(minted), failing(13));
         assert!(matches!(found, Ok(Some(found)) if found == minted));
         assert_eq!(asked.get(), 0);
     }

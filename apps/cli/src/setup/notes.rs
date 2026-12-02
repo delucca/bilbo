@@ -390,36 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notes_folder_the_system_refuses_is_said_in_words() {
-        let temp = std::env::temp_dir().canonicalize().expect("a temp folder");
-        let base = claim(&temp, &|path| fs::create_dir(path));
-        let file = base.join("in-the-way");
-        fs::write(&file, "x").expect("a file");
-        let folder = file.join("notes");
-        let save = |_: &Path| -> Answer { panic!("a decision that plans no save asks for one") };
-        let keeper = Keeper {
-            decision: Decision {
-                plan: Plan::Keep,
-                folder: folder.clone(),
-                followed: true,
-            },
-            kind: "markdown",
-            config: base.join("config.toml"),
-            save: &save,
-            said: Rc::new(RefCell::new(Vec::new())),
-            made: Rc::new(Cell::new(false)),
-        };
-        let line = keeper.see_to();
-        assert_eq!(line.status, Status::Failed, "{line:?}");
-        assert_eq!(
-            line.detail,
-            format!("cannot make {}: it is not a folder", folder.display())
-        );
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn what_the_system_refused_of_a_folder_is_said_in_words() {
+    fn a_system_error_with_words_around_it_keeps_its_fault() {
         let error = std::io::Error::from_raw_os_error(13);
         assert_eq!(
             super::cannot("read", Path::new("/n/notes"), &error),

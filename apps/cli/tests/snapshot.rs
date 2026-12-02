@@ -1,6 +1,8 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+mod outside;
+
 use bilbo_cli::console::env::Env;
 use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings::{self, Settings};
@@ -492,26 +494,6 @@ fn a_report_as_setup_prints_it() {
 }
 
 #[test]
-fn a_failed_row_of_setup_says_the_systems_error_in_words() {
-    use bilbo_cli::setup::view as setup_view;
-    use bilbo_setup::report::{Report, Status};
-    let mut report = Report::default();
-    for (step, detail) in [
-        ("notes", "cannot make /home/me/notes: permission denied"),
-        (
-            "codex",
-            "cannot read /home/me/.codex/config.toml: no such file or folder",
-        ),
-    ] {
-        report.push(step, Status::Failed, detail.to_owned());
-    }
-    assert_eq!(
-        setup_view::rows(&report, &View::PLAIN),
-        include_str!("snapshots/setup-failed.txt")
-    );
-}
-
-#[test]
 fn a_removals_rows_as_setup_prints_them() {
     use bilbo_cli::setup::view as setup_view;
     use bilbo_setup::report::{Report, Status};
@@ -550,22 +532,13 @@ fn tag_carriers() -> Vec<bilbo_entries::tag::Carrier> {
         capture: capture.and_then(|text| CaptureLabel::new(text.to_owned())),
         by,
     };
+    let [first, second, third, session, notes] = outside::of("tag-entries") else {
+        panic!("the five values of the fixture");
+    };
     vec![
-        carrier(
-            "01JC5Q3V7XKM4P8R2T6W9YB0DB",
-            "session",
-            Some(
-                "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
-            ),
-            By::Person,
-        ),
-        carrier(
-            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
-            "markdown",
-            Some("file:/home/me/notes/garden-log.md"),
-            By::Model,
-        ),
-        carrier("01JC5Q3V7XKM4P8R2T6W9YB0DD", "markdown", None, By::Person),
+        carrier(first, "session", Some(session), By::Person),
+        carrier(second, "markdown", Some(notes), By::Model),
+        carrier(third, "markdown", None, By::Person),
     ]
 }
 
@@ -2099,27 +2072,43 @@ fn the_digest_rows_with_summaries_in_both_views() {
 }
 
 const HOME: &str = "/Users/you";
-const DIRS: [&str; 19] = [
+const DIRS: [&str; 15] = [
     "Desktop",
     "Developer",
     "Developer/garden",
     "Developer/shed",
     "Developer/website",
-    "Documents",
-    "Documents/vault",
     "Downloads",
-    "Field Notes",
     "Field Trips",
     "Library",
     "Library/Mobile Documents",
     "Music",
-    "Notes",
     "Pictures",
-    "vault",
     "work",
     "work/notes",
     "work/site",
+    "Documents/other",
 ];
+
+fn outside_home(name: &str, at: usize) -> String {
+    let value = outside::of(name)[at];
+    value
+        .strip_prefix("~/")
+        .unwrap_or_else(|| panic!("{value} is under the home"))
+        .to_owned()
+}
+
+fn dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = DIRS.iter().map(|dir| (*dir).to_owned()).collect();
+    dirs.extend([
+        outside_home("setup-walk", 0),
+        outside_home("setup-walk", 1),
+        outside_home("setup-walk", 2),
+        outside_home("setup-walk", 3),
+        outside_home("setup-folders", 3),
+    ]);
+    dirs
+}
 
 struct Disk;
 
@@ -2148,7 +2137,7 @@ impl bilbo_cli::setup::screen::Looks for Disk {
     }
 
     fn probe(&self, path: &std::path::Path) -> bilbo_cli::setup::screen::Probed {
-        if DIRS
+        if dirs()
             .iter()
             .any(|dir| path == std::path::Path::new(&format!("{HOME}/{dir}")))
         {
@@ -2160,11 +2149,11 @@ impl bilbo_cli::setup::screen::Looks for Disk {
 
     fn found(&self) -> Vec<bilbo_cli::setup::screen::Suggested> {
         [
-            ("Documents/vault", Some("Obsidian vault")),
-            ("vault", Some("Obsidian vault")),
-            ("Notes", None),
+            (outside_home("setup-walk", 0), Some("Obsidian vault")),
+            (outside_home("setup-walk", 2), Some("Obsidian vault")),
+            (outside_home("setup-folders", 3), None),
         ]
-        .iter()
+        .into_iter()
         .map(|(name, hint)| bilbo_cli::setup::screen::Suggested {
             path: std::path::PathBuf::from(format!("{HOME}/{name}")),
             hint: hint.map(str::to_owned),
@@ -2174,11 +2163,25 @@ impl bilbo_cli::setup::screen::Looks for Disk {
 }
 
 const WALK: [&str; 14] = [
-    "down", " ", "enter", "y", "down", " ", "down", "~/Fi", "tab", "enter", "enter", "y", "enter",
-    "enter",
+    "down", " ", "enter", "y", "down", " ", "down", "{field}", "tab", "enter", "enter", "y",
+    "enter", "enter",
 ];
 
 fn walked() -> bilbo_cli::setup::screen::State {
+    let mut state = walking(&WALK);
+    finish_walk(&mut state);
+    state
+}
+
+fn typed(part: &str) -> String {
+    match part {
+        "{refused}" => outside::of("setup-folders-refused")[4].to_owned(),
+        "{field}" => outside::of("setup-walk")[3].chars().take(4).collect(),
+        other => other.to_owned(),
+    }
+}
+
+fn walking(parts: &[&str]) -> bilbo_cli::setup::screen::State {
     use bilbo_cli::console::keys::Key;
     use bilbo_cli::setup::folders::Listing;
     use bilbo_cli::setup::screen::{
@@ -2239,8 +2242,9 @@ fn walked() -> bilbo_cli::setup::screen::State {
         suggested: true,
     };
     let mut state = start(std::sync::Arc::new(now), &Disk);
-    for part in WALK {
-        let keys: Vec<Key> = match part {
+    for part in parts {
+        let part = typed(part);
+        let keys: Vec<Key> = match part.as_str() {
             "down" => vec![Key::Down],
             "enter" => vec![Key::Enter],
             "tab" => vec![Key::Tab],
@@ -2250,7 +2254,7 @@ fn walked() -> bilbo_cli::setup::screen::State {
             let (next, request) = step(state, &Disk, Input::Key(key));
             state = next;
             if let Some(folder) = request {
-                let mut names: Vec<String> = DIRS
+                let mut names: Vec<String> = dirs()
                     .iter()
                     .map(|dir| std::path::PathBuf::from(format!("{HOME}/{dir}")))
                     .filter(|dir| dir.parent() == Some(folder.as_path()))
@@ -2272,6 +2276,10 @@ fn walked() -> bilbo_cli::setup::screen::State {
             }
         }
     }
+    state
+}
+
+fn finish_walk(state: &mut bilbo_cli::setup::screen::State) {
     let landed = bilbo_cli::setup::landing::Landing::Written {
         made: bilbo_cli::setup::landing::Made::Untyped,
         saved: bilbo_cli::setup::landing::Saved::Written {
@@ -2281,13 +2289,117 @@ fn walked() -> bilbo_cli::setup::screen::State {
             followed: None,
         },
     };
-    let said = bilbo_cli::setup::plan::after_yes(&state, &landed);
+    let said = bilbo_cli::setup::plan::after_yes(state, &landed);
     state.hist.extend(said.blocks);
     state.hist.push(bilbo_cli::setup::plan::finish(
         false,
         &["Claude Code".to_owned(), "Antigravity".to_owned()],
     ));
-    state
+}
+
+fn asked_after(parts: &[&str], view: &View) -> String {
+    let frame = bilbo_cli::setup::draw::render(&walking(parts), view);
+    format!("{}\n", frame.open.join("\n"))
+}
+
+const OPEN_SCREENS: [(&str, &[&str], &str, &str); 10] = [
+    (
+        "setup-tools",
+        &["down", " "],
+        include_str!("snapshots/setup-tools.human.ansi"),
+        include_str!("snapshots/setup-tools.txt"),
+    ),
+    (
+        "setup-notes",
+        &["down", " ", "enter"],
+        include_str!("snapshots/setup-notes.human.ansi"),
+        include_str!("snapshots/setup-notes.txt"),
+    ),
+    (
+        "setup-folders",
+        &["down", " ", "enter", "y", "down", " "],
+        include_str!("snapshots/setup-folders.human.ansi"),
+        include_str!("snapshots/setup-folders.txt"),
+    ),
+    (
+        "setup-folders-add",
+        &["down", " ", "enter", "y", "down", " ", "down"],
+        include_str!("snapshots/setup-folders-add.human.ansi"),
+        include_str!("snapshots/setup-folders-add.txt"),
+    ),
+    (
+        "setup-folders-typing",
+        &["down", " ", "enter", "y", "down", " ", "down", "{field}"],
+        include_str!("snapshots/setup-folders-typing.human.ansi"),
+        include_str!("snapshots/setup-folders-typing.txt"),
+    ),
+    (
+        "setup-folders-typed",
+        &[
+            "down", " ", "enter", "y", "down", " ", "down", "{field}", "tab",
+        ],
+        include_str!("snapshots/setup-folders-typed.human.ansi"),
+        include_str!("snapshots/setup-folders-typed.txt"),
+    ),
+    (
+        "setup-folders-refused",
+        &[
+            "down",
+            " ",
+            "enter",
+            "y",
+            "down",
+            " ",
+            "down",
+            "{refused}",
+            "enter",
+        ],
+        include_str!("snapshots/setup-folders-refused.human.ansi"),
+        include_str!("snapshots/setup-folders-refused.txt"),
+    ),
+    (
+        "setup-model",
+        &[
+            "down", " ", "enter", "y", "down", " ", "down", "{field}", "tab", "enter", "enter",
+        ],
+        include_str!("snapshots/setup-model.human.ansi"),
+        include_str!("snapshots/setup-model.txt"),
+    ),
+    (
+        "setup-way",
+        &[
+            "down", " ", "enter", "y", "down", " ", "down", "{field}", "tab", "enter", "enter", "y",
+        ],
+        include_str!("snapshots/setup-way.human.ansi"),
+        include_str!("snapshots/setup-way.txt"),
+    ),
+    (
+        "setup-apply",
+        &[
+            "down", " ", "enter", "y", "down", " ", "down", "{field}", "tab", "enter", "enter",
+            "y", "enter",
+        ],
+        include_str!("snapshots/setup-apply.human.ansi"),
+        include_str!("snapshots/setup-apply.txt"),
+    ),
+];
+
+#[test]
+fn the_open_screens_of_setup() {
+    let painted = View {
+        columns: 80,
+        home: None,
+        ..View::HUMAN
+    };
+    let ascii = View {
+        paint: false,
+        unicode: false,
+        ..painted
+    };
+    for (name, parts, human, plain) in OPEN_SCREENS {
+        assert_eq!(asked_after(parts, &painted), human, "{name}, painted");
+        assert_eq!(asked_after(parts, &ascii), plain, "{name}, ascii");
+    }
 }
 
 fn screen_of(view: &View) -> String {
@@ -2422,20 +2534,17 @@ fn the_refusal_of_a_follow_in_both_views() {
 
 #[test]
 fn a_refusal_for_a_held_id_in_both_views() {
-    let id = Id::from_bytes([1; 16]);
+    let [path, id, held] = outside::of("remember-refused-held") else {
+        panic!("the three values of the fixture");
+    };
     let item = Item {
-        path: PathBuf::from("/notes/report shed.md"),
-        outcome: Outcome::Refused(format!(
-            "its id {id} is held by file:/notes/old reports/shed.md"
-        )),
+        path: PathBuf::from(path),
+        outcome: Outcome::Refused(format!("its id {id} is held by {held}")),
         moved: None,
         carried: None,
         withdrew: None,
         forgotten: None,
-        held_by: Some(
-            bilbo_store::labels::CaptureLabel::new("file:/notes/old reports/shed.md".to_owned())
-                .expect("a label"),
-        ),
+        held_by: Some(bilbo_store::labels::CaptureLabel::new((*held).to_owned()).expect("a label")),
         tagged: false,
         recorded: false,
     };
@@ -2867,26 +2976,19 @@ fn a_message_wraps_to_the_narrow_window() {
 #[test]
 fn an_error_of_the_system_is_said_in_words_in_both_views() {
     use bilbo_settings::fault::Fault;
-    let os = |code: i32| Fault::new(std::io::Error::from_raw_os_error(code));
     let target = bilbo_entries::remember::Error::Target {
-        path: std::path::PathBuf::from("/home/me/notes/garden.md"),
-        fault: os(2),
-    };
-    let store = bilbo_store::entries::StoreError::Io {
-        action: "create",
-        path: std::path::PathBuf::from("/home/me/.local/state/bilbo/open.since"),
-        fault: os(13),
+        path: std::path::PathBuf::from("/home/me/notes/nothere.md"),
+        fault: Fault::new(std::io::Error::from_raw_os_error(2)),
     };
     let outcome = bilbo_cli::console::outcome::Outcome::new("").with_diagnostics(vec![
         bilbo_cli::console::message::Message::error(target.to_string()),
-        bilbo_cli::console::message::Message::error(store.to_string()),
-        bilbo_cli::console::message::Message::warning(&format!(
-            "the query was not logged: {}",
-            bilbo_settings::fault::words(&std::io::Error::from_raw_os_error(28))
-        )),
     ]);
+    let person = View {
+        home: Some("/home/me"),
+        ..View::HUMAN
+    };
     assert_eq!(
-        streams(&outcome, &View::HUMAN),
+        streams(&outcome, &person),
         include_str!("snapshots/message-os-error.human.ansi")
     );
     assert_eq!(

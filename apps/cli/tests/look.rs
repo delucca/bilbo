@@ -32,6 +32,8 @@ enum Family {
     Mixed,
 }
 
+mod outside;
+
 struct Baseline {
     name: &'static str,
     family: Family,
@@ -143,14 +145,7 @@ const BASELINES: &[Baseline] = &[
         literal: false,
         data: &["/notes/garden/nothere.md"],
     },
-    with_data(
-        "message-os-error",
-        Family::Message,
-        &[
-            "/home/me/notes/garden.md",
-            "/home/me/.local/state/bilbo/open.since",
-        ],
-    ),
+    with_data("message-os-error", Family::Message, &["~/notes/nothere.md"]),
     listed("overview", Family::Records),
     listed("read-claude-cut", Family::Records),
     listed("read-claude-outline", Family::Records),
@@ -231,6 +226,58 @@ const BASELINES: &[Baseline] = &[
     listed("setup-help", Family::Records),
     listed("setup-remove", Family::Records),
     with_data("setup-report", Family::Report, &["~/notes"]),
+    with_data("setup-tools", Family::Rail, &[]),
+    with_data("setup-notes", Family::Rail, &[]),
+    with_data(
+        "setup-folders",
+        Family::Rail,
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    with_data(
+        "setup-folders-add",
+        Family::Rail,
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    with_data(
+        "setup-folders-typing",
+        Family::Rail,
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/Field Notes",
+        ],
+    ),
+    with_data(
+        "setup-folders-typed",
+        Family::Rail,
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/Field Notes",
+        ],
+    ),
+    with_data(
+        "setup-folders-refused",
+        Family::Rail,
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/nowhere",
+        ],
+    ),
+    with_data("setup-model", Family::Rail, &[]),
+    with_data("setup-way", Family::Rail, &[]),
+    with_data(
+        "setup-apply",
+        Family::Rail,
+        &["~/vault", "~/Field Notes", "~/.local/share/bilbo/notes"],
+    ),
     with_data(
         "setup-walk",
         Family::Rail,
@@ -847,7 +894,6 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
 }
 
 const FRAME_LEADS: [char; 5] = ['┌', '│', '└', '├', '◈'];
-const CONTROLS: [char; 4] = ['◉', '○', '◼', '◻'];
 const KEY_WORDS: [&str; 11] = [
     "↑↓",
     "←→",
@@ -881,21 +927,105 @@ fn block_corner(parsed: &[Parsed], from: usize) -> Option<usize> {
     None
 }
 
-fn asks_for_typed_text(question: &str) -> bool {
-    question == "Which file or folder?"
-        || question.starts_with("bilbo can't use that path")
-        || question.contains("API key")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Radio,
+    YesNo,
+    Tools,
+    Folders,
+    Typed,
 }
 
-fn second_option_of(chars: &[char]) -> Option<usize> {
-    if !chars.get(3).is_some_and(|ch| CONTROLS.contains(ch)) {
-        return None;
+fn ask_of(question: &str) -> Ask {
+    if question == "Which file or folder?"
+        || question.starts_with("bilbo can't use that path")
+        || question.contains("API key")
+    {
+        return Ask::Typed;
     }
-    let text: String = chars[4..].iter().collect();
+    match question {
+        "Search your own notes too?"
+        | "Should a model write notes about your sessions?"
+        | "Apply these changes?" => Ask::YesNo,
+        "Which folders should bilbo search?" => Ask::Folders,
+        "Which tools should bilbo work with?" => Ask::Tools,
+        _ => Ask::Radio,
+    }
+}
+
+fn second_position(chars: &[char]) -> Option<usize> {
+    let text: String = chars.iter().skip(4).collect();
     let at = text.find(" / ")?;
     let index = 4 + text[..at].chars().count() + 3;
-    (chars.get(index).is_some_and(|ch| CONTROLS.contains(ch)) && chars.get(index + 1) == Some(&' '))
-        .then_some(index)
+    (index + 1 < chars.len()).then_some(index)
+}
+
+fn control_faults(ask: Ask, chars: &[char], cells: &[Cell]) -> Vec<String> {
+    let mut faults = Vec::new();
+    if ask == Ask::Typed {
+        return faults;
+    }
+    let (selected, unselected) = match ask {
+        Ask::Tools | Ask::Folders => ('◼', '◻'),
+        _ => ('◉', '○'),
+    };
+    let glyph_at = |index: usize, faults: &mut Vec<String>| {
+        let ch = chars[index];
+        let cell = &cells[index];
+        if ch == selected {
+            if cell.style.colour != 32 || cell.style.dim {
+                faults.push(format!("G4: the chosen `{ch}` is not green"));
+            }
+        } else if ch == unselected {
+            if !(cell.style.dim && cell.style.colour == 0) {
+                faults.push(format!("G4: the unchosen `{ch}` is not dim"));
+            }
+        } else {
+            faults.push(format!(
+                "G4: where `{selected}` or `{unselected}` stands there is `{ch}`"
+            ));
+        }
+    };
+    let detail = chars.get(3) == Some(&' ') && chars.get(4) == Some(&' ');
+    let rest: String = chars.iter().skip(3).collect();
+    match chars.get(3) {
+        Some(' ') if detail && matches!(ask, Ask::Tools | Ask::Folders) => {}
+        Some('+') if ask == Ask::Folders && rest == "+ Add a folder" => {
+            if !cells[3..]
+                .iter()
+                .filter(|cell| cell.ch != ' ')
+                .all(|cell| cell.style.dim)
+            {
+                faults.push("G4: the add row at rest is not dim".to_owned());
+            }
+        }
+        Some('+') if ask == Ask::Folders => {
+            if cells[3].style.colour != 36 {
+                faults.push("G4: the add row's `+` is not cyan".to_owned());
+            }
+        }
+        Some('▲') if ask == Ask::Folders => {
+            if cells[3].style.colour != 33 {
+                faults.push("G4: a refused add row's `▲` is not yellow".to_owned());
+            }
+        }
+        Some(_) => glyph_at(3, &mut faults),
+        None => {
+            faults.push("G4: a row of a question holds nothing at its first position".to_owned());
+        }
+    }
+    if ask == Ask::YesNo && chars.get(3).is_some_and(|ch| *ch != ' ') {
+        match second_position(chars) {
+            Some(index) => {
+                glyph_at(index, &mut faults);
+                if (chars[3] == selected) == (chars[index] == selected) {
+                    faults.push("G4: a Yes/No row holds one chosen option".to_owned());
+                }
+            }
+            None => faults.push("G4: a Yes/No row has two options".to_owned()),
+        }
+    }
+    faults
 }
 
 fn corner_segments(chars: &[char]) -> Vec<(usize, usize)> {
@@ -924,8 +1054,7 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
     let parsed: Vec<Parsed> = lines.iter().map(|raw| parse(raw)).collect();
     let mut lead: Option<(char, u8)> = None;
     let mut open = false;
-    let mut choosing = false;
-    let mut boxes: Option<bool> = None;
+    let mut ask: Option<Ask> = None;
     for (number, line) in parsed.iter().enumerate() {
         let at = number + 1;
         let mut faults = Vec::new();
@@ -937,12 +1066,12 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
         {
             lead = Some((cell.ch, cell.style.colour));
             open = block_corner(&parsed, number).is_some();
-            boxes = None;
             let question: String = chars.iter().skip(3).collect();
-            choosing = open && !asks_for_typed_text(&question);
+            ask = open.then(|| ask_of(&question));
         }
         if let Some(lead_cell) = first {
-            if whole_dim && lead_cell.style.dim {
+            let in_block = open && matches!(lead_cell.ch, '│' | '└');
+            if whole_dim && lead_cell.style.dim && !in_block {
             } else if is_mark(lead_cell.ch) || lead_cell.ch == '◈' {
                 if !coloured_right(&lead_cell) {
                     faults.push(format!(
@@ -951,9 +1080,9 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
                     ));
                 }
             } else if matches!(lead_cell.ch, '┌' | '│' | '└' | '├') {
-                let in_block = open && matches!(lead_cell.ch, '│' | '└');
                 let right = if in_block {
                     Some(lead_cell.style.colour) == lead.map(|(_, colour)| colour)
+                        && !lead_cell.style.dim
                 } else {
                     frame_bar_colour(lead_cell.style)
                 };
@@ -968,33 +1097,16 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
         let on_a_row = matches!(chars.first(), Some('│' | '└'))
             && chars.get(1) == Some(&' ')
             && chars.get(2) == Some(&' ');
-        let second = second_option_of(&chars);
-        if on_a_row && chars[0] == '│' && choosing && !whole_dim {
-            match chars.get(3) {
-                None | Some(' ' | '+' | '▲') => {}
-                Some(ch) if CONTROLS.contains(ch) => {
-                    if !coloured_right(&line.cells[3]) {
-                        faults.push(format!("G4: the control `{ch}` has the wrong colour"));
-                    }
-                    let checkbox = matches!(ch, '◼' | '◻');
-                    if *boxes.get_or_insert(checkbox) != checkbox {
-                        faults.push(format!(
-                            "G4: the control `{ch}` is not of the kind its block's other rows have"
-                        ));
-                    }
-                }
-                Some(ch) => faults.push(format!(
-                    "G4: a row of a choice leads with `{ch}`, not with a control"
-                )),
-            }
-            if let Some(index) = second
-                && !coloured_right(&line.cells[index])
-            {
-                faults.push(format!(
-                    "G4: the second option's `{}` has the wrong colour",
-                    chars[index]
-                ));
-            }
+        let second = if ask == Some(Ask::YesNo) {
+            second_position(&chars)
+        } else {
+            None
+        };
+        if on_a_row
+            && chars[0] == '│'
+            && let Some(ask) = ask
+        {
+            faults.extend(control_faults(ask, &chars, &line.cells));
         }
         let corner = chars.first() == Some(&'└');
         let keyed = corner
@@ -1034,7 +1146,11 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
             }
             let single = to - from == 1;
             let row_yellow = first.is_some_and(|cell| cell.style.colour == 33);
-            let second_option = choosing && second == Some(from);
+            let second_option = second == Some(from);
+            let choosing = matches!(
+                ask,
+                Some(Ask::Radio | Ask::YesNo | Ask::Tools | Ask::Folders)
+            );
             let allowed = match style.colour {
                 31 => from == 0,
                 32 | 34 => single && (from == 0 || (from == 3 && choosing) || second_option),
@@ -1069,8 +1185,7 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
         if corner {
             lead = None;
             open = false;
-            choosing = false;
-            boxes = None;
+            ask = None;
         }
         out.extend(
             line.faults
@@ -2467,54 +2582,164 @@ fn every_outside_looking_text_of_a_baseline_is_named_as_its_data() {
     assert!(unnamed.is_empty(), "{}", unnamed.join("\n"));
 }
 
+fn registration_faults(name: &str, registered: &[&str]) -> Vec<String> {
+    let fixtures = outside::of(name);
+    let mut faults = Vec::new();
+    for value in fixtures {
+        if !registered.contains(value) {
+            faults.push(format!(
+                "{name}: the fixture shows `{value}`, which is not registered whole"
+            ));
+        }
+    }
+    for value in registered {
+        if !fixtures.contains(value) {
+            faults.push(format!(
+                "{name}: `{value}` is registered and no fixture shows it"
+            ));
+        }
+    }
+    faults
+}
+
 #[test]
-fn an_id_or_a_path_left_out_of_the_registration_is_found() {
-    for name in ["remember-refused-held", "tag-entries"] {
-        let base = BASELINES
-            .iter()
-            .find(|b| b.name == name)
-            .expect("a baseline");
-        assert!(unnamed_in(name, base.data).is_empty());
-        assert!(!base.data.is_empty());
-        for left in 0..base.data.len() {
-            let fewer: Vec<&str> = base
-                .data
-                .iter()
-                .enumerate()
-                .filter(|(at, _)| *at != left)
-                .map(|(_, text)| *text)
-                .collect();
-            assert!(
-                !unnamed_in(name, &fewer).is_empty(),
-                "{name} without `{}`",
-                base.data[left]
-            );
+fn every_registration_is_the_list_of_the_values_its_fixture_shows() {
+    let mut faults = Vec::new();
+    for base in BASELINES {
+        faults.extend(registration_faults(base.name, base.data));
+    }
+    for (name, _) in outside::VALUES {
+        if !BASELINES.iter().any(|base| base.name == *name) {
+            faults.push(format!("{name}: a fixture's values and no baseline"));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn every_outside_value_a_fixture_shows_stands_in_its_baseline_whole() {
+    for (name, values) in outside::VALUES {
+        let text =
+            fs::read_to_string(folder().join(format!("{name}.human.ansi"))).expect("a baseline");
+        let plain: String = text
+            .lines()
+            .map(|line| parse(line).plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for value in *values {
+            assert!(plain.contains(value), "{name} does not show `{value}`");
         }
     }
 }
 
 #[test]
-fn a_checked_folder_is_a_control_while_the_add_row_is_open_and_a_folder_label_is_no_second_option()
-{
+fn a_registration_cut_short_or_left_out_is_found_against_the_fixtures_own_values() {
+    for (name, values) in outside::VALUES {
+        assert!(registration_faults(name, values).is_empty(), "{name}");
+        for left in 0..values.len() {
+            let fewer: Vec<&str> = values
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| *at != left)
+                .map(|(_, value)| *value)
+                .collect();
+            assert!(
+                !registration_faults(name, &fewer).is_empty(),
+                "{name} without `{}`",
+                values[left]
+            );
+        }
+        for (at, value) in values.iter().enumerate() {
+            if let Some((head, _)) = value.split_once(' ') {
+                let mut cut: Vec<&str> = values.to_vec();
+                cut[at] = head;
+                assert!(
+                    !registration_faults(name, &cut).is_empty(),
+                    "{name}: `{value}` cut to `{head}`"
+                );
+            }
+        }
+    }
+}
+
+fn rows_of(question: &str, rows: &[String], keys: &str) -> String {
+    let mut text = format!("{CYAN}◈{OFF}  {question}\n");
+    for row in rows {
+        text.push_str(row);
+        text.push('\n');
+    }
+    text.push_str(&format!("{CYAN}└{OFF}  {keys}\n"));
+    text
+}
+
+fn keys_of(view: &bilbo_cli::console::view::View) -> String {
+    bilbo_cli::console::frame::keys_line(
+        view,
+        &[("Enter", "add typed path"), ("Esc", "clear the path")],
+    )
+}
+
+#[test]
+fn a_checked_row_a_production_function_drew_is_a_control_and_its_label_is_no_second_option() {
+    use bilbo_cli::console::frame::{Asking, list_row};
+    let view = bilbo_cli::console::view::View::HUMAN;
     let rail = base(Family::Rail);
-    let keys = format!(
-        "{CYAN}enter{OFF} {DIM}add typed path{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}esc{OFF} {DIM}clear the path{PLAIN_OFF}"
+    let question = "Which folders should bilbo search?";
+    let rows = |label: &str| {
+        vec![
+            list_row(&view, Asking::Open, true, label, true),
+            list_row(&view, Asking::Open, false, "~/Field Notes", false),
+        ]
+    };
+    for label in ["~/vault", "~/beds / ◉ seed", "~/ ◉seed"] {
+        let text = rows_of(question, &rows(label), &keys_of(&view));
+        assert!(
+            check(&text, &rail).is_empty(),
+            "{label}: {:?}",
+            check(&text, &rail)
+        );
+    }
+    let drawn = rows("~/beds / ◉ seed");
+    let blue = rows_of(
+        question,
+        &[
+            drawn[0].replacen("\x1b[32m", "\x1b[34m", 1),
+            drawn[1].clone(),
+        ],
+        &keys_of(&view),
     );
-    let folders = format!(
-        "{CYAN}◈{OFF}  Which folders should bilbo search?\n{CYAN}│{OFF}  {GREEN}◼{OFF} ~/vault\n{CYAN}│{OFF}  {DIM}◻ ~/Field Notes{PLAIN_OFF}\n{CYAN}│{OFF}  {CYAN}+{OFF} ~/ ◉seed\n{CYAN}└{OFF}  {keys}\n"
+    assert!(!check(&blue, &rail).is_empty(), "a blue checked folder");
+    let radio_glyph = rows_of(
+        question,
+        &[drawn[0].replacen("◼", "◉", 1), drawn[1].clone()],
+        &keys_of(&view),
     );
     assert!(
-        check(&folders, &rail).is_empty(),
-        "{:?}",
-        check(&folders, &rail)
+        !check(&radio_glyph, &rail).is_empty(),
+        "a radio glyph in a question of checks"
     );
-    let wrong = folders.replace(&format!("{GREEN}◼{OFF}"), &format!("{BLUE}◼{OFF}"));
-    assert!(!check(&wrong, &rail).is_empty(), "a blue checked folder");
-    let label = folders.replace("~/beds/ ◉seed", "~/beds/ ◉ seed / ◉ more");
+}
+
+#[test]
+fn only_a_yes_no_question_has_a_second_option_and_it_is_checked() {
+    use bilbo_cli::console::frame::{Asking, yes_no_row};
+    let view = bilbo_cli::console::view::View::HUMAN;
+    let rail = base(Family::Rail);
+    let question = "Should a model write notes about your sessions?";
+    let keys = bilbo_cli::console::frame::keys_line(&view, &[("Enter", "choose")]);
+    let row = yes_no_row(&view, Asking::Open, false, ("Yes", "No"));
+    let text = rows_of(question, std::slice::from_ref(&row), &keys);
+    assert!(check(&text, &rail).is_empty(), "{:?}", check(&text, &rail));
+    let dull = row.replacen("\x1b[32m◉", "\x1b[34m◉", 1);
+    assert_ne!(dull, row);
     assert!(
-        check(&label, &rail).is_empty(),
-        "only the Yes/No row has a second option: {:?}",
-        check(&label, &rail)
+        !check(&rows_of(question, &[dull], &keys), &rail).is_empty(),
+        "the chosen second option in a colour that is not green"
+    );
+    let both = row.replacen("○", "◉", 1);
+    assert!(
+        !check(&rows_of(question, &[both], &keys), &rail).is_empty(),
+        "two chosen options"
     );
 }
 
@@ -2534,10 +2759,31 @@ fn each_control_position_has_its_glyph_and_its_colour() {
             text.replacen("\x1b[32m◉\x1b[39m", "\x1b[32m◼\x1b[39m", 1),
             "a checkbox among a choice's radio controls",
         ),
+        (
+            text.replacen("\x1b[32m◉\x1b[39m", "\x1b[32m+\x1b[39m", 1),
+            "a green plus where the chosen control stands",
+        ),
+        (
+            text.replacen("\x1b[32m◉\x1b[39m", "\x1b[36m+\x1b[39m", 1),
+            "a cyan plus where the chosen control stands: the add row is the folders' alone",
+        ),
+        (
+            text.replacen("\x1b[2m○ A file", "\x1b[2m+ A file", 1),
+            "a plus where an unchosen control stands",
+        ),
     ] {
         assert_ne!(wrong, text, "{why}");
         assert!(!check(&wrong, rail).is_empty(), "{why}");
     }
+}
+
+#[test]
+fn a_refusals_bar_stays_yellow_on_the_line_that_is_dim_as_a_whole() {
+    let (text, rail) = real("remember-prompt-refused");
+    let bar = "\x1b[33m│\x1b[39m  \x1b[2m'~/x'";
+    assert!(text.contains(bar), "{text:?}");
+    let dim = text.replacen(bar, "\x1b[2m│\x1b[22m  \x1b[2m'~/x'", 1);
+    assert!(!check(&dim, rail).is_empty(), "a dim bar in the open block");
 }
 
 #[test]
@@ -2555,4 +2801,74 @@ fn a_refusals_block_keeps_its_yellow_bar_and_corner() {
         !check(&corner, rail).is_empty(),
         "a cyan corner in a refused block"
     );
+}
+
+#[test]
+fn each_row_kind_production_draws_has_its_glyph_and_its_colour() {
+    for (name, held, changed, why) in [
+        (
+            "setup-tools",
+            "\x1b[32m◼\x1b[39m \x1b[2mClaude Code",
+            "\x1b[36m+\x1b[39m \x1b[2mClaude Code",
+            "a tool's checkbox as a cyan plus",
+        ),
+        (
+            "setup-tools",
+            "\x1b[2m◻\x1b[22m Codex",
+            "\x1b[2m●\x1b[22m Codex",
+            "a tool's unchecked box as a dim dot",
+        ),
+        (
+            "setup-folders",
+            "\x1b[2m+ Add a folder\x1b[22m",
+            "+ Add a folder",
+            "the add row at rest not dim",
+        ),
+        (
+            "setup-folders",
+            "\x1b[32m◼\x1b[39m",
+            "\x1b[32m ",
+            "a folder's checkbox as a green space",
+        ),
+        (
+            "setup-folders-typing",
+            "\x1b[36m+\x1b[39m ~/Fi",
+            "\x1b[32m+\x1b[39m ~/Fi",
+            "the add row being typed with a green plus",
+        ),
+        (
+            "setup-folders-refused",
+            "\x1b[33m▲\x1b[39m ~/nowhere",
+            "\x1b[32m▲\x1b[39m ~/nowhere",
+            "the refused add row's mark in green",
+        ),
+        (
+            "setup-folders-refused",
+            "\x1b[33m▲\x1b[39m ~/nowhere",
+            "\x1b[33m◼\x1b[39m ~/nowhere",
+            "the refused add row led by a checkbox",
+        ),
+        (
+            "remember-prompt",
+            "\x1b[32m◉\x1b[39m A note typed here",
+            "\x1b[32m \x1b[39m A note typed here",
+            "a radio's chosen control as a green space",
+        ),
+        (
+            "setup-notes",
+            "\x1b[2m○\x1b[22m Yes / \x1b[32m◉\x1b[39m No",
+            "\x1b[2m○\x1b[22m Yes / \x1b[2m○\x1b[22m No",
+            "a Yes/No pair with no chosen option",
+        ),
+    ] {
+        let (text, base) = real(name);
+        assert!(
+            check(&text, base).is_empty(),
+            "{name}: {:?}",
+            check(&text, base)
+        );
+        assert!(text.contains(held), "{name} does not hold {held:?}");
+        let wrong = text.replacen(held, changed, 1);
+        assert!(!check(&wrong, base).is_empty(), "{why}");
+    }
 }

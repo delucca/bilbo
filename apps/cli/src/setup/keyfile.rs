@@ -212,7 +212,7 @@ impl Holder for KeyFile {
             None => {
                 let folder = path.parent().unwrap_or(&path);
                 private::exact_folder(state.folder(), FOLDER, folder)
-                    .map_err(|unmade| cannot("write", folder, &unmade.error))?
+                    .map_err(|unmade| cannot("write", folder, unmade.error.error()))?
             }
         };
         if self.collides(&keys, &slot.account, &path)? {

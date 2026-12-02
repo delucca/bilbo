@@ -86,15 +86,6 @@ pub fn run(
     settings: &Settings,
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
-) -> Result<Outcome, Failure> {
-    run_with(env, settings, kinds, indexing, settings.store.options())
-}
-
-pub fn run_with(
-    env: &mut Env,
-    settings: &Settings,
-    kinds: &[Box<dyn Kind>],
-    indexing: &Indexing<'_>,
     store: Options,
 ) -> Result<Outcome, Failure> {
     looking(&indexing.progress, &settings.follow.value);
@@ -137,14 +128,7 @@ pub fn run_with(
         return Ok(outcome.with_human(move |out| view::human_totals(&totals, &run, out)));
     }
     let kept = view::Totals::of(&outputs).kept();
-    let closing = finish(
-        store,
-        &settings.follow.value,
-        kinds,
-        indexing,
-        &mut *env.notice,
-        kept,
-    );
+    let closing = finish(store, &settings.follow.value, kinds, indexing, kept);
     diagnostics.extend(refusals(&outputs));
     if !closing.failed {
         diagnostics.extend(moves(&outputs));
@@ -164,32 +148,16 @@ pub fn finish(
     follows: &[Follow],
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
-    notice: &mut dyn FnMut(&Message),
     kept: u64,
 ) -> Closing {
     let before = indexing.progress.saying();
     let mut index = (indexing.index)(store.cache());
-    let updated = update(
-        &store,
-        index.as_mut(),
-        indexing.tries,
-        kept,
-        indexing,
-        notice,
-    );
+    let updated = update(&store, index.as_mut(), indexing.tries, kept, indexing);
     let progress = Progress {
         kept,
         fatal: updated.fatal,
     };
-    let mut closing = close(
-        store,
-        index.as_mut(),
-        follows,
-        kinds,
-        indexing,
-        notice,
-        progress,
-    );
+    let mut closing = close(store, index.as_mut(), follows, kinds, indexing, progress);
     let mut messages = updated.messages;
     messages.append(&mut closing.messages);
     closing.messages = messages;
@@ -205,7 +173,6 @@ pub fn close(
     follows: &[Follow],
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
-    notice: &mut dyn FnMut(&Message),
     mut progress: Progress,
 ) -> Closing {
     let before = indexing.progress.saying();
@@ -235,8 +202,7 @@ pub fn close(
                         progress.kept += totals.kept();
                         closing.kept += totals.kept();
                         if !progress.fatal {
-                            let mut updated =
-                                update(&store, index, 0, progress.kept, indexing, notice);
+                            let mut updated = update(&store, index, 0, progress.kept, indexing);
                             closing.messages.append(&mut updated.messages);
                             closing.refused |= updated.refused;
                             progress.fatal = updated.fatal;
@@ -263,18 +229,19 @@ pub fn close(
     closing
 }
 
-fn looking(progress: &Showing, follows: &[Follow]) {
-    progress.phase(&format!(
+fn looking_words(follows: usize) -> String {
+    format!(
         "looking for files in {}",
-        count(follows.len() as u64, "follow", "follows")
-    ));
+        count(follows as u64, "follow", "follows")
+    )
+}
+
+fn looking(progress: &Showing, follows: &[Follow]) {
+    progress.phase(|| looking_words(follows.len()));
 }
 
 fn keeping(progress: &Showing, pass: &Pass<'_>) {
-    progress.phase(&format!(
-        "keeping {}",
-        count(pass.claimed(), "file", "files")
-    ));
+    progress.phase(|| format!("keeping {}", count(pass.claimed(), "file", "files")));
 }
 
 fn again_failed(error: &remember::Error, outputs: &[Output], closing: &mut Closing) {
@@ -418,5 +385,12 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_pass_says_its_follows_by_number() {
+        assert_eq!(super::looking_words(0), "looking for files in 0 follows");
+        assert_eq!(super::looking_words(1), "looking for files in 1 follow");
+        assert_eq!(super::looking_words(3), "looking for files in 3 follows");
     }
 }

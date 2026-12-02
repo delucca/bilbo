@@ -119,7 +119,7 @@ pub struct Built {
 
 pub type Named<'a> = Option<(&'static str, &'a str)>;
 
-pub type Finish<'a> = dyn Fn(Store, u64, &mut dyn FnMut(&Message)) -> Closing + 'a;
+pub type Finish<'a> = dyn Fn(Store, u64) -> Closing + 'a;
 
 pub struct Hand<'a> {
     pub readers: &'a [Box<dyn Reader>],
@@ -254,6 +254,10 @@ fn refs(root: &Command, texts: &[String]) -> Result<Vec<Given>, Failure> {
             })
         })
         .collect()
+}
+
+fn refused_by(error: &io::Error) -> Failure {
+    refused(&bilbo_settings::fault::words(error))
 }
 
 fn refused(error: &dyn std::fmt::Display) -> Failure {
@@ -436,7 +440,7 @@ fn state_folder(store: &Store) -> Result<(PathBuf, fs::File), Failure> {
     let folder = state
         .folder()
         .try_clone()
-        .map_err(|error| refused(&error))?;
+        .map_err(|error| refused_by(&error))?;
     Ok((state.path().to_owned(), folder))
 }
 
@@ -456,8 +460,8 @@ fn go(
         ..
     } = *job;
     let mut failed = false;
-    let mut spool = held.blocks().map_err(|error| refused(&error))?;
-    let mut summary_spool = held.summary_blocks().map_err(|error| refused(&error))?;
+    let mut spool = held.blocks().map_err(|error| refused_by(&error))?;
+    let mut summary_spool = held.summary_blocks().map_err(|error| refused_by(&error))?;
     let mut asked = held.tagged();
     let mut summarised = held.summaries();
     replay(
@@ -474,9 +478,10 @@ fn go(
         said,
         &mut failed,
     )?;
+    hand.progress.phase(|| "planning".to_owned());
     let tokenizer = (hand.tokenizer)()?;
     let model = built.writer.id().to_owned();
-    let mut tries = held.failed().map_err(|error| refused(&error))?;
+    let mut tries = held.failed().map_err(|error| refused_by(&error))?;
     let tags_model = model_that_tags(settings, job.tags, &model);
     let mut tagger = if tags_model == model {
         None
@@ -486,7 +491,6 @@ fn go(
             Some((tags::keys::MODEL.about.name, &tags_model)),
         )?)
     };
-    hand.progress.phase("planning");
     let looked = look(
         env,
         job,
@@ -537,8 +541,8 @@ fn go(
         .collect();
     tries
         .keep_only(&windowed)
-        .map_err(|error| refused(&error))?;
-    let mut log = held.log().map_err(|error| refused(&error))?;
+        .map_err(|error| refused_by(&error))?;
+    let mut log = held.log().map_err(|error| refused_by(&error))?;
     let counter = Counter {
         tokens: &*tokenizer.tokens,
         bound: MAX_ENCODE_BYTES,
@@ -702,13 +706,15 @@ fn replay(
         asked,
         summarised,
     } = spools;
-    spool.clear_parts().map_err(|error| refused(&error))?;
-    if spool.is_empty().map_err(|error| refused(&error))?
-        && summary_spool.is_empty().map_err(|error| refused(&error))?
+    spool.clear_parts().map_err(|error| refused_by(&error))?;
+    if spool.is_empty().map_err(|error| refused_by(&error))?
+        && summary_spool
+            .is_empty()
+            .map_err(|error| refused_by(&error))?
     {
         return Ok(());
     }
-    hand.progress.phase(words);
+    hand.progress.phase(|| words.to_owned());
     let layout = settings.layout();
     Store::check(&layout)?;
     let notice = &mut env.notice;
@@ -734,7 +740,7 @@ fn replay(
                     .map(|text| Message::warning(text)),
             );
             if interrupted.written > 0 {
-                let closing = (hand.finish)(store, interrupted.written, &mut *env.notice);
+                let closing = (hand.finish)(store, interrupted.written);
                 said.lines.extend(closing.messages);
             } else {
                 store.release();
@@ -743,7 +749,7 @@ fn replay(
         }
     };
     note_replay(said, &replayed);
-    let closing = (hand.finish)(store, replayed.written(), &mut *env.notice);
+    let closing = (hand.finish)(store, replayed.written());
     *failed |= closing.failed || closing.refused;
     said.lines.extend(closing.messages);
     Ok(())
@@ -880,7 +886,7 @@ fn look(
             let (state, folder) = state_folder(&store)?;
             own = Folder::at(&state, folder)
                 .charges()
-                .map_err(|error| refused(&error))?;
+                .map_err(|error| refused_by(&error))?;
             let owned = store.state().ok_or_else(|| {
                 Failure::Refused("this store has no state folder that bilbo checked".to_owned())
             })?;
@@ -930,7 +936,7 @@ fn look(
         for planned in due.windows.iter().filter(|planned| planned.pass) {
             let held = tries
                 .charges(&planned.extent)
-                .map_err(|error| refused(&error))?;
+                .map_err(|error| refused_by(&error))?;
             charges.push((planned.extent, held));
         }
     }
@@ -1051,10 +1057,10 @@ fn dry(
     let model = built
         .map(|built| built.writer.id().to_owned())
         .unwrap_or_default();
+    hand.progress.phase(|| "planning".to_owned());
     let tokenizer = (hand.tokenizer)()?;
     let mut diagnostics = Vec::new();
     let tags_model = model_that_tags(settings, job.tags, &model);
-    hand.progress.phase("planning");
     let looked = look(
         env,
         job,
@@ -1681,6 +1687,18 @@ mod tests {
     }
 
     #[test]
+    fn a_descriptor_that_cannot_be_cloned_is_said_in_words() {
+        assert_eq!(
+            super::refused_by(&io::Error::from_raw_os_error(24)),
+            Failure::Refused("too many open files".to_owned())
+        );
+        assert_eq!(
+            super::refused_by(&io::Error::from_raw_os_error(13)),
+            Failure::Refused("permission denied".to_owned())
+        );
+    }
+
+    #[test]
     fn what_was_said_before_an_error_of_the_listing_is_printed() {
         let mut said = Said::default();
         said.lines.push(Message::warning("said before the calls"));
@@ -1688,7 +1706,7 @@ mod tests {
             Message::warning("refused an entry"),
             Message::info("passed over"),
         ];
-        let error = io::Error::other("cannot list /spool: Permission denied (os error 13)");
+        let error = io::Error::other("cannot list /spool: permission denied");
         let result = finish(Err(error), tail, &mut said, |_| Ok(()));
         let lines: Vec<String> = said.lines.iter().flat_map(Message::plain_lines).collect();
         assert_eq!(
@@ -1702,7 +1720,7 @@ mod tests {
         assert_eq!(
             result,
             Err(Failure::Refused(
-                "cannot list /spool: Permission denied (os error 13)".to_owned()
+                "cannot list /spool: permission denied".to_owned()
             ))
         );
     }

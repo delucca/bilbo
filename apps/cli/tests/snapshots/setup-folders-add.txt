@@ -1,0 +1,8 @@
+!  Setup skipped ~/Documents/vault.
+|  macOS can block background access to folders in ~/Documents.
+|
+?  Which folders should bilbo search?
+|  [x] ~/vault
+|  [ ] ~/Notes
+|  + type or paste a folder's path
++  up/down move | enter continue

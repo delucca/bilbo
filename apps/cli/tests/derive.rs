@@ -1765,6 +1765,216 @@ fn a_busy_provider_is_asked_again_after_the_wait_it_names() {
     );
 }
 
+struct Watching {
+    heard: Rc<RefCell<Vec<String>>>,
+    source: Rc<RefCell<Option<bilbo_cli::console::terminal::Source>>>,
+}
+
+struct Watched {
+    heard: Rc<RefCell<Vec<String>>>,
+    source: Rc<RefCell<Option<bilbo_cli::console::terminal::Source>>>,
+}
+
+impl bilbo_cli::console::terminal::Spinning for Watched {
+    fn say(&self, text: &str) {
+        self.heard.borrow_mut().push(text.to_owned());
+    }
+
+    fn follow(&self, source: bilbo_cli::console::terminal::Source) {
+        *self.source.borrow_mut() = Some(source);
+    }
+
+    fn stop(self: Box<Self>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl bilbo_cli::console::terminal::Terminal for Watching {
+    fn open(&self, _: Duration) -> io::Result<Box<dyn bilbo_cli::console::terminal::Session>> {
+        Err(io::Error::other("no session"))
+    }
+
+    fn print(&self, _: &[String]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn spin(
+        &self,
+        _: Duration,
+        _: Option<Duration>,
+        text: &str,
+    ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
+        self.heard.borrow_mut().push(text.to_owned());
+        Ok(Box::new(Watched {
+            heard: Rc::clone(&self.heard),
+            source: Rc::clone(&self.source),
+        }))
+    }
+
+    fn view(&self) -> bilbo_cli::console::view::View {
+        bilbo_cli::console::view::View::PLAIN
+    }
+}
+
+fn derive_at_a_terminal(sandbox: &Sandbox) -> (u8, String) {
+    use bilbo_cli::console::progress::{Progress, Wall};
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let source = Rc::new(RefCell::new(None));
+    let vars = sandbox.vars();
+    let settings = settings::load(
+        &|name| vars.get(name).cloned(),
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .expect("settings");
+    let readers = bilbo_cli::readers(&settings).expect("the readers");
+    let rendering = bilbo_cli::rendering(&settings).expect("the rendering");
+    let disk = |cache: &Path| bilbo_cli::index(cache, &settings.search);
+    let mut indexing = bilbo_cli::indexing(
+        &settings,
+        &readers,
+        &rendering,
+        &runner::shared_tokenizer,
+        &disk,
+    );
+    let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
+    let committed = |cache: &Path| bilbo_cli::lookup(cache, &settings.search);
+    let progress = Progress::new(
+        Some(Rc::new(Watching {
+            heard: Rc::clone(&heard),
+            source: Rc::clone(&source),
+        })),
+        Box::new(|_| {}),
+        Duration::ZERO,
+        Duration::ZERO,
+        Box::new(Wall),
+    );
+    indexing.progress = progress.clone();
+    let note = bilbo_cli::notes();
+    let writer = bilbo_cli::counted_writer(&settings, &progress);
+    let hand = bilbo_cli::derive::Hand {
+        readers: &readers,
+        tokenizer: indexing.tokenizer,
+        lookup: &committed,
+        chunk: indexing.request.chunk,
+        render: &rendering,
+        format: bilbo_derive::view::Format {
+            kind: note.kind,
+            write: &note.line,
+            read: &note.paragraph,
+        },
+        writer: &writer,
+        progress: progress.clone(),
+        finish: &|store, kept| {
+            bilbo_cli::remember::follows::finish(
+                store,
+                &settings.follow.value,
+                &kinds,
+                &indexing,
+                kept,
+            )
+        },
+    };
+    let mut env = Env {
+        terminal: None,
+        var: Rc::new(move |name| vars.get(name).cloned()),
+        stdin: Box::new(io::empty()),
+        who: Who::Nobody,
+        program: None,
+        notice: Box::new(|_| {}),
+    };
+    let args = bilbo_cli::derive::Args {
+        dry_run: false,
+        redo: false,
+        calls: None,
+        entries: Vec::new(),
+    };
+    let outcome = bilbo_cli::derive::run(&bilbo_cli::bilbo(), &args, &mut env, &settings, &hand)
+        .expect("an outcome");
+    progress.asking();
+    let shown = source
+        .borrow()
+        .as_ref()
+        .map(|text| text())
+        .unwrap_or_default();
+    (outcome.exit_code(), shown)
+}
+
+#[test]
+fn a_run_gives_the_notice_sink_back_to_its_env_when_it_returns() {
+    for verb in ["derive", "reindex", "refresh", "tag", "forget"] {
+        let _alone = alone();
+        let sandbox = Sandbox::filled("derive-sink-back", false);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&heard);
+        let vars = sandbox.vars();
+        let argv: Vec<OsString> = match verb {
+            "tag" => vec!["bilbo".into(), "tag".into(), "nothing-here".into()],
+            "forget" => vec!["bilbo".into(), "forget".into(), "nothing-here".into()],
+            other => vec!["bilbo".into(), other.into()],
+        };
+        let mut env = Env {
+            terminal: None,
+            var: Rc::new(move |name| vars.get(name).cloned()),
+            stdin: Box::new(io::empty()),
+            who: Who::Nobody,
+            program: None,
+            notice: Box::new(move |message| {
+                sink.borrow_mut().extend(message.plain_lines());
+            }),
+        };
+        let settings = settings::load(
+            &*env.var,
+            &|path| fs::read(path),
+            &bilbo_cli::kind_keys(),
+            &bilbo_cli::provider_keys(),
+        )
+        .map_err(bilbo_cli::console::outcome::Failure::from);
+        let _ = bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, &tune);
+        heard.borrow_mut().clear();
+        (env.notice)(&bilbo_cli::console::message::Message::info("after the run"));
+        assert_eq!(*heard.borrow(), ["bilbo: after the run"], "{verb}");
+    }
+}
+
+#[test]
+fn the_count_shown_is_the_calls_that_returned_at_the_port_in_each_case() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-counted-calls", false);
+    let provider = Provider::start(vec![
+        Reply::answer(529, &error_body("overloaded_error", "x")).with_header("retry-after", "1"),
+        answer(NOTE_TEXT),
+    ]);
+    let first = sandbox.session(FIRST);
+    sandbox.configure(&only(first, &provider.url()));
+    let (code, shown) = derive_at_a_terminal(&sandbox);
+    assert_eq!(code, 0);
+    assert_eq!(requests(&provider).len(), 2);
+    assert_eq!(shown, "asking the model: 2 calls made", "a retry is a call");
+
+    let passed = Sandbox::filled("derive-counted-passed", false);
+    let refusing = Provider::start(vec![refusal("cyber"), refusal("cyber"), refusal("cyber")]);
+    let id = passed.session(FIRST);
+    passed.configure(&only(id, &refusing.url()));
+    for _ in 0..3 {
+        let (code, shown) = derive_at_a_terminal(&passed);
+        assert_eq!(code, 0);
+        assert_eq!(
+            shown, "asking the model: 1 call made",
+            "a refusal came back"
+        );
+    }
+    let (code, shown) = derive_at_a_terminal(&passed);
+    assert_eq!(code, 0);
+    assert_eq!(
+        requests(&refusing).len(),
+        3,
+        "a window passed over is no call"
+    );
+    assert_eq!(shown, "asking the model", "{shown:?}");
+}
+
 #[test]
 fn a_busy_provider_stops_the_run_after_its_retries() {
     let sandbox = Sandbox::filled("derive-busy-stop", false);
@@ -2227,7 +2437,7 @@ fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_
         },
         writer: &|var, named| bilbo_cli::model(&settings, var, named),
         progress: bilbo_cli::console::progress::Progress::quiet(),
-        finish: &|store, _, _| {
+        finish: &|store, _| {
             drop(store);
             Closing {
                 messages: vec![
@@ -6699,10 +6909,10 @@ fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
     let withdrawn = sandbox.run(&["refresh"]);
     assert_eq!(withdrawn.code, 0, "{:?}", withdrawn.stderr);
     seal_follow(&sandbox);
-    let next = sandbox.run(&["derive"]);
-    assert_eq!(next.code, 0, "{:?}", next.stderr);
-    assert!(next.stderr.is_empty(), "{:?}", next.stderr);
+    let (code, shown) = derive_at_a_terminal(&sandbox);
+    assert_eq!(code, 0);
     assert_eq!(requests(&provider).len(), 2);
+    assert_eq!(shown, "asking the model", "a retirement is no call");
     let records = summary_records(&sandbox, gone_id);
     assert_eq!(records.len(), 2, "{records:?}");
     let first = bilbo_derive::summary::record::read(records[0].as_bytes()).expect("a summary");

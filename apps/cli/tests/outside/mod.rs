@@ -1,0 +1,156 @@
+pub const VALUES: &[(&str, &[&str])] = &[
+    (
+        "setup-apply",
+        &["~/vault", "~/Field Notes", "~/.local/share/bilbo/notes"],
+    ),
+    (
+        "setup-folders",
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    (
+        "setup-folders-add",
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    (
+        "setup-folders-typed",
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/Field Notes",
+        ],
+    ),
+    (
+        "setup-folders-typing",
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/Field Notes",
+        ],
+    ),
+    (
+        "setup-folders-refused",
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Notes",
+            "~/nowhere",
+        ],
+    ),
+    ("config-set", &["/home/me/.config/bilbo/config.toml"]),
+    ("derive-dropped", &["01JC5Q3V7XKM4P8R2T6W9YB0DE"]),
+    ("derive-dry-run-rows", &["01M6ZGE4KTBYYH07AS2KVMSCAF"]),
+    (
+        "derive-dry-run-summaries",
+        &[
+            "01M6ZGE4KTBYYH07AS2KVMSCAF",
+            "01M7Q9TDMQ9SBDXT8T7VKDGZVH",
+            "01M6ZGF2D0XH5T0S4B7W1N9RQK",
+            "https://api.anthropic.com/v1/messages",
+        ],
+    ),
+    (
+        "derive-dry-run-tags",
+        &[
+            "~/notes/markdown.txt",
+            "https://api.anthropic.com/v1/messages",
+        ],
+    ),
+    (
+        "derive-dry-run",
+        &[
+            "01M6ZGE4KTBYYH07AS2KVMSCAF",
+            "01M7Q9TDMQ9SBDXT8T7VKDGZVH",
+            "01M6ZGF2D0XH5T0S4B7W1N9RQK",
+            "~/notes/markdown.txt",
+            "https://api.anthropic.com/v1/messages",
+        ],
+    ),
+    (
+        "forget-output",
+        &[
+            "01M8PBGSNP1V5M2XH197XRVRJ6",
+            "01M8PBGSNP1V5M2XH197XRVRJ7",
+            "01M8PBGSNP1V5M2XH197XRVRJ8",
+            "01M8PBGSNP1V5M2XH197XRVRJ9",
+            "file:/home/me/notes/garden.md",
+            "file:/home/me/a.jsonl",
+            "file:/home/me/b.md",
+            "summary:x",
+        ],
+    ),
+    ("message-narrow", &["/notes/garden/nothere.md"]),
+    ("message-os-error", &["~/notes/nothere.md"]),
+    (
+        "refresh-nothing",
+        &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
+    ),
+    ("refresh-trouble", &["/bilbo-no-such-folder/notes"]),
+    (
+        "reindex-left-out",
+        &["070W3GE1R70W3GE1R70W3GE1R7", "/s/a.seg"],
+    ),
+    (
+        "remember-follow-refused-inline",
+        &[
+            "/home/me/.config/bilbo/config.toml",
+            "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on",
+        ],
+    ),
+    (
+        "remember-follow-refused",
+        &[
+            "/home/me/.config/bilbo/config.toml",
+            "/home/me/notes/garden",
+        ],
+    ),
+    ("remember-prompt-done", &["~/garden.md"]),
+    ("remember-prompt-path", &["~/garden.md"]),
+    ("remember-prompt-refused", &["~/x"]),
+    (
+        "remember-refused-held",
+        &[
+            "/notes/report shed.md",
+            "01040G2081040G2081040G2081",
+            "file:/notes/old reports/shed.md",
+        ],
+    ),
+    ("setup-report", &["~/notes"]),
+    (
+        "setup-walk",
+        &[
+            "~/Documents/vault",
+            "~/Documents",
+            "~/vault",
+            "~/Field Notes",
+            "~/.local/share/bilbo/notes",
+            "~/.config/bilbo/config.toml",
+        ],
+    ),
+    (
+        "tag-entries",
+        &[
+            "01JC5Q3V7XKM4P8R2T6W9YB0DB",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DD",
+            "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
+            "file:/home/me/notes/garden-log.md",
+        ],
+    ),
+    ("tag-list-one", &["tag:shed"]),
+    (
+        "tag-list",
+        &["tag:carpentry-docs", "tag:garden", "tag:rust"],
+    ),
+];
+
+pub fn of(name: &str) -> &'static [&'static str] {
+    VALUES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(&[], |(_, values)| values)
+}

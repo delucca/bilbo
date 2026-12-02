@@ -1,0 +1,21 @@
+[34m●[39m  bilbo will use claude-sonnet-5-5.
+[2m│[22m
+[2m◇[22m  Setup will [2m────────────────────────────────────────────────────────────────╮[22m
+[2m│                                                                             │[22m
+[2m│[22m  Add bilbo to Claude Code and Antigravity                                   [2m│[22m
+[2m│[22m  Keep a copy of your Claude Code sessions on this machine                   [2m│[22m
+[2m│[22m  Leave Antigravity's sessions alone: bilbo can't read them yet              [2m│[22m
+[2m│[22m  Search your notes in ~/vault and ~/Field Notes, and never change them      [2m│[22m
+[2m│[22m  Save the notes your agents write in ~/.local/share/bilbo/notes             [2m│[22m
+[2m│[22m  Send text from your finished Claude Code sessions to Anthropic for AI      [2m│[22m
+[2m│[22m    notes                                                                    [2m│[22m
+[2m│[22m  Use claude-sonnet-5-5 with your Claude Code login                          [2m│[22m
+[2m│[22m  Check every 10 minutes for new sessions and changes in your notes folders  [2m│[22m
+[2m│[22m  Check every 30 minutes for finished Claude Code sessions that still need   [2m│[22m
+[2m│[22m    notes                                                                    [2m│[22m
+[2m│                                                                             │[22m
+[2m├─────────────────────────────────────────────────────────────────────────────╯[22m
+[2m│[22m
+[36m◈[39m  Apply these changes?
+[36m│[39m  [32m◉[39m Yes / [2m○[22m No
+[36m└[39m  [36m←→[39m [2mchoose[22m[2m · [22m[36menter[39m [2mconfirm[22m

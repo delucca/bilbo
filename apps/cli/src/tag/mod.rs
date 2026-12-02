@@ -161,7 +161,7 @@ pub fn run(
                 }
             };
             let mut index = (indexing.index)(store.cache());
-            let closed = closing(store, index.as_mut(), &mut *env.notice);
+            let closed = closing(store, index.as_mut());
             drop(index);
             Ok(change_outcome(output, closed))
         }

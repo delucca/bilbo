@@ -49,6 +49,9 @@ pub fn run(
     closing: &Closer<'_>,
 ) -> Result<Outcome, Failure> {
     let started = Instant::now();
+    indexing
+        .progress
+        .phase(|| "rebuilding the catalog".to_owned());
     let tokenizer = (indexing.tokenizer)()?;
     let layout = settings.layout();
     Store::check(&layout)?;
@@ -56,7 +59,6 @@ pub fn run(
         rebuild: Rebuild::Always,
         ..settings.store.options()
     };
-    indexing.progress.phase("rebuilding the catalog");
     let notice = &mut env.notice;
     let mut store = Store::open(&layout, options, &mut |heard| {
         if !matches!(heard, Notice::RebuiltCatalog { .. }) {
@@ -84,7 +86,7 @@ pub fn run(
             });
         }
     };
-    let closed = closing(store, index.as_mut(), &mut *env.notice);
+    let closed = closing(store, index.as_mut());
     drop(index);
     Ok(outcome(
         output,

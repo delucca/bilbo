@@ -715,3 +715,51 @@ fn the_terminals_keys_are_listed_after_the_paths() {
         file.stderr
     );
 }
+
+#[test]
+fn the_spinners_keys_are_the_terminals_and_the_setup_one_is_gone() {
+    let scratch = Scratch::new("terminal_spin");
+    let listed = scratch.run(&["config"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let lines: Vec<&str> = listed.stdout.lines().collect();
+    assert!(lines.contains(&"terminal.spin = \"100ms\" (default)"));
+    assert!(lines.contains(&"terminal.spin_after = \"500ms\" (default)"));
+    assert!(lines.iter().all(|line| !line.starts_with("setup.spin")));
+
+    let lookup = scratch.run(&["config", "terminal.spin_after"]);
+    assert_eq!((lookup.code, lookup.stdout.as_str()), (0, "500ms\n"));
+    let variable = scratch.run_with(
+        &["config", "terminal.spin"],
+        &[("BILBO_TERMINAL_SPIN", "250ms")],
+    );
+    assert_eq!((variable.code, variable.stdout.as_str()), (0, "250ms\n"));
+    let set = scratch.run(&["config", "set", "terminal.spin_after", "2s"]);
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    let after = scratch.run(&["config", "terminal.spin_after"]);
+    assert_eq!(after.stdout, "2s\n");
+
+    let named = scratch.run(&["config", "setup.spin"]);
+    assert_eq!(named.code, 2);
+    assert!(
+        named
+            .stderr
+            .starts_with("bilbo: unknown key 'setup.spin'; the keys are "),
+        "{}",
+        named.stderr
+    );
+    let refused = scratch.run(&["config", "set", "setup.spin", "100ms"]);
+    assert_eq!(refused.code, 2, "{}", refused.stderr);
+    assert!(refused.stderr.contains("unknown key"), "{}", refused.stderr);
+    let old = scratch.run_with(&["config", "terminal.spin"], &[("BILBO_SETUP_SPIN", "9s")]);
+    assert_eq!((old.code, old.stdout.as_str()), (0, "100ms\n"));
+    let config = scratch.config("[setup]\nspin = \"100ms\"\n");
+    let file = scratch.run(&["config"]);
+    assert_eq!(file.code, 2);
+    assert!(
+        file.stderr.starts_with(&format!(
+            "bilbo: {config}:2: unknown key setup.spin; the keys are "
+        )),
+        "{}",
+        file.stderr
+    );
+}

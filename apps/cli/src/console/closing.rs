@@ -3,8 +3,7 @@ use bilbo_store::segments::Store;
 
 use crate::console::message::Message;
 
-/// The last argument hears each message as it is said.
-pub type Closer<'a> = dyn Fn(Store, &mut dyn Index, &mut dyn FnMut(&Message)) -> Closing + 'a;
+pub type Closer<'a> = dyn Fn(Store, &mut dyn Index) -> Closing + 'a;
 
 #[derive(Default)]
 pub struct Closing {

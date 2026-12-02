@@ -79,3 +79,34 @@ fn read_gives_the_bytes_none_for_no_file_and_the_reason_check_gives() {
     symlink(&config, &link).expect("link");
     assert_eq!(edit::read(&link), Err("it is a symbolic link".to_owned()));
 }
+
+struct Restored(PathBuf, u32);
+
+impl Drop for Restored {
+    fn drop(&mut self) {
+        chmod(&self.0, self.1);
+    }
+}
+
+#[test]
+fn a_config_that_cannot_be_looked_at_is_said_in_words() {
+    let scratch = Scratch::new("looked-at");
+    let under_a_file = scratch.path("a-file/config.toml");
+    fs::write(scratch.path("a-file"), b"x").expect("a file");
+    assert_eq!(
+        edit::check(&under_a_file),
+        Err("it is not a folder".to_owned())
+    );
+    assert_eq!(
+        edit::read(&under_a_file),
+        Err("it is not a folder".to_owned())
+    );
+    let write_only = scratch.path("config.toml");
+    fs::write(&write_only, b"x").expect("a file");
+    chmod(&write_only, 0o200);
+    let _restored = Restored(write_only.clone(), 0o600);
+    if fs::read(&write_only).is_ok() {
+        return;
+    }
+    assert_eq!(edit::read(&write_only), Err("permission denied".to_owned()));
+}

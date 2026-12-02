@@ -76,7 +76,10 @@ bilbo_rust_test(
 
 bilbo_rust_test(
     name = "snapshot",
-    srcs = ["tests/snapshot.rs"],
+    srcs = [
+        "tests/outside/mod.rs",
+        "tests/snapshot.rs",
+    ],
     compile_data = glob(["tests/snapshots/*"]) + [
         "//libs/entries/rust:markdown_fixtures",
         "//libs/entries/rust:note_fixtures",
@@ -99,7 +102,10 @@ bilbo_rust_test(
 
 bilbo_rust_test(
     name = "look",
-    srcs = ["tests/look.rs"],
+    srcs = [
+        "tests/look.rs",
+        "tests/outside/mod.rs",
+    ],
     data = glob(["tests/snapshots/*"]),
     env = {"SNAPSHOTS": "$(rlocationpath tests/snapshots/overview.human.ansi)"},
     layer = "snapshot",
@@ -126,6 +132,7 @@ bilbo_rust_test(
     deps = [
         ":bilbo_cli",
         "//libs/entries:rust",
+        "//libs/search:rust",
         "//libs/store:rust",
     ],
 )
@@ -153,6 +160,7 @@ bilbo_rust_test(
         "tests/scripted/mod.rs",
         "tests/setup.rs",
     ],
+    compile_data = ["tests/snapshots/setup-failed.txt"],
     crate_root = "tests/setup.rs",
     layer = "integration",
     lint_config = ":lints",

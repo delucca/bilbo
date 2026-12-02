@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use bilbo_settings::fault::Fault;
 
-use crate::id::{Id, Short};
+use crate::id::{Id, MintError, Short};
 use crate::labels::{CaptureLabel, StoredLabels, Tags};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,7 +230,7 @@ pub enum StoreError {
     /// A folder that group or others can write: bilbo will not use it.
     Unsafe(PathBuf),
     /// An id could not be made: the clock or `/dev/urandom` failed.
-    Id(Fault),
+    Id(MintError),
     /// The state folder was first opened for another store root.
     OtherRoot {
         state: PathBuf,
@@ -284,7 +284,7 @@ impl fmt::Display for StoreError {
                 "{} can be written by others; bilbo will not use it",
                 path.display()
             ),
-            Self::Id(fault) => write!(f, "cannot make an id: {fault}"),
+            Self::Id(error) => write!(f, "cannot make an id: {error}"),
             Self::Poisoned => f.write_str("the store stopped on an error; open it again"),
             Self::TooManyGenerations(id) => write!(f, "entry {id} has too many generations"),
             Self::MetaTooLarge => f.write_str("a meta field is larger than 4 GiB"),
@@ -313,7 +313,8 @@ impl fmt::Display for StoreError {
 impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io { fault, .. } | Self::Id(fault) => Some(fault),
+            Self::Io { fault, .. } => Some(fault),
+            Self::Id(error) => Some(error),
             _ => None,
         }
     }
@@ -351,6 +352,8 @@ mod tests {
     use xxhash_rust::xxh3;
 
     use bilbo_settings::fault::Fault;
+
+    use crate::id::MintError;
 
     use super::{CaptureError, Cursor, Mark, StoreError};
     use crate::id::Id;
@@ -465,8 +468,8 @@ mod tests {
                 "/s can be written by others; bilbo will not use it",
             ),
             (
-                StoreError::Id(Fault::new(io::Error::other("the clock is behind"))).to_string(),
-                "cannot make an id: the clock is behind",
+                StoreError::Id(MintError::Clock).to_string(),
+                "cannot make an id: the clock is before 1970",
             ),
             (
                 StoreError::Poisoned.to_string(),
@@ -543,10 +546,10 @@ mod tests {
             io_error.source().map(ToString::to_string),
             Some("busy".into())
         );
-        let id_error = StoreError::Id(Fault::new(io::Error::other("clock")));
+        let id_error = StoreError::Id(MintError::Exhausted);
         assert_eq!(
             id_error.source().map(ToString::to_string),
-            Some("clock".into())
+            Some("no id is greater than the greatest id".into())
         );
         assert!(StoreError::ReadOnly.source().is_none());
         let wrapped = CaptureError::Store(StoreError::ReadOnly);
@@ -570,8 +573,8 @@ mod tests {
             "cannot create /s/open.seg: permission denied"
         );
         assert_eq!(
-            StoreError::Id(os(2)).to_string(),
-            "cannot make an id: no such file or folder"
+            StoreError::Id(MintError::Random(os(13))).to_string(),
+            "cannot make an id: cannot read /dev/urandom: permission denied"
         );
     }
 }

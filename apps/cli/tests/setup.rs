@@ -517,6 +517,33 @@ fn a_folder_check_that_cannot_look_ends_setup_with_exit_2() {
     assert_eq!(only_line(&run), format!("bilbo: {text}"));
 }
 
+#[test]
+fn a_failed_step_of_setup_says_its_error_in_words() {
+    let sandbox = Sandbox::new("failed-step-words");
+    if sandbox.writes_though_read_only() {
+        return;
+    }
+    let locked = sandbox.dir.join("locked");
+    fs::create_dir_all(&locked).expect("a folder");
+    let notes = locked.join("notes");
+    sandbox.put("# a config\n");
+    let mut vars = sandbox.vars();
+    vars.insert(
+        "BILBO_SETUP_NOTES".to_owned(),
+        notes.clone().into_os_string(),
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("a mode");
+    let run = bilbo(vars, &["setup"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("a mode");
+    let row = run
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("notes\t"))
+        .unwrap_or_else(|| panic!("the notes row: {:?} {}", run.stdout, run.stderr.join("\n")));
+    let shown = format!("{row}\n").replace(sandbox.dir.to_str().expect("UTF-8"), "/home/me");
+    assert_eq!(shown, include_str!("snapshots/setup-failed.txt"));
+}
+
 fn first_row(run: &Run) -> (String, String, String) {
     let line = run
         .stdout

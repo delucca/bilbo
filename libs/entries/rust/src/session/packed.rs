@@ -37,15 +37,29 @@ fn window_log(limit: u64, ceiling: u32) -> u32 {
 
 pub fn unpack(bytes: &[u8], limit: u64, ceiling: u32) -> Result<Vec<u8>, Refusal> {
     let mut unpacked = Vec::new();
-    let mut decoder =
-        Decoder::with_buffer(bytes).map_err(|error| Refusal(format!("cannot unpack: {error}")))?;
+    let mut decoder = Decoder::with_buffer(bytes).map_err(|error| {
+        Refusal(format!(
+            "cannot unpack: {}",
+            bilbo_settings::fault::words(&error)
+        ))
+    })?;
     decoder
         .window_log_max(window_log(limit, ceiling))
-        .map_err(|error| Refusal(format!("cannot unpack: {error}")))?;
+        .map_err(|error| {
+            Refusal(format!(
+                "cannot unpack: {}",
+                bilbo_settings::fault::words(&error)
+            ))
+        })?;
     decoder
         .take(limit.saturating_add(1))
         .read_to_end(&mut unpacked)
-        .map_err(|error| Refusal(format!("cannot unpack: {error}")))?;
+        .map_err(|error| {
+            Refusal(format!(
+                "cannot unpack: {}",
+                bilbo_settings::fault::words(&error)
+            ))
+        })?;
     if held(&unpacked) > limit {
         return Err(Refusal(format!(
             "would hold more than {limit} bytes unpacked"

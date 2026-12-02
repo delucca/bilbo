@@ -1,0 +1,5 @@
+[36m◈[39m  Which account should bilbo use for the model?
+[36m│[39m  [32m◉[39m Your Claude Code login (uses your Claude plan)
+[36m│[39m  [2m○ Anthropic API key (billed to your Anthropic account)[22m
+[36m│[39m  [2m○ OpenAI API key (billed to your OpenAI account)[22m
+[36m└[39m  [36m↑↓[39m [2mchoose[22m[2m · [22m[36menter[39m [2mcontinue[22m

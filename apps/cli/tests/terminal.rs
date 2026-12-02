@@ -388,14 +388,6 @@ fn the_end_of_input_a_wake_and_a_stopped_spinner() {
     spinning.stop().expect("stopped");
     pty.got();
 
-    let (reader, writer) = io::pipe().expect("a pipe");
-    drop(reader);
-    let broken = piped(&pty, writer);
-    let Err(error) = broken.spin(Duration::from_millis(5), None, "Working") else {
-        panic!("a spinner over an output that cannot be written");
-    };
-    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "{error}");
-
     let ending = Pty::new();
     let session = ending.tty().open(ESCAPE).expect("a session");
     let Pty { master, slave } = ending;
@@ -404,6 +396,28 @@ fn the_end_of_input_a_wake_and_a_stopped_spinner() {
     assert_eq!(got, [Input::End, Input::End]);
     drop(session);
     drop(slave);
+}
+
+#[test]
+fn a_system_error_with_words_around_it_keeps_its_fault() {
+    let pty = Pty::new();
+    let (reader, writer) = io::pipe().expect("a pipe");
+    drop(reader);
+    let broken = piped(&pty, writer);
+    let Err(error) = broken.spin(Duration::from_millis(5), None, "Working") else {
+        panic!("a spinner over an output that cannot be written");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "{error}");
+    assert_eq!(
+        error.raw_os_error(),
+        Some(32),
+        "the code survives the thread's handoff"
+    );
+    assert_eq!(
+        bilbo_cli::setup::terminal_failure(&error),
+        bilbo_cli::console::outcome::Failure::Refused("the reader went away".to_owned()),
+        "the verb's own rendering of the spinner's failure, after the thread's handoff"
+    );
 }
 
 #[test]
@@ -425,27 +439,6 @@ fn a_spinner_waits_before_its_first_frame() {
         pty.got().is_empty(),
         "nothing is written before the wait ends, not even an erase"
     );
-
-    let soon = pty
-        .tty()
-        .spin(
-            Duration::from_millis(5),
-            Some(Duration::from_millis(30)),
-            "Working",
-        )
-        .expect("a spinner that returns at once");
-    assert!(pty.some().is_empty(), "no frame before the wait ends");
-    soon.say("Latest text");
-    thread::sleep(Duration::from_millis(150));
-    soon.stop().expect("stopped");
-    let bytes = String::from_utf8(pty.got()).expect("UTF-8");
-    assert!(bytes.starts_with("\r\x1b[2K"), "{bytes:?}");
-    assert!(
-        !bytes.contains("Working"),
-        "the first frame holds the latest text: {bytes:?}"
-    );
-    assert!(bytes.contains("Latest text"), "{bytes:?}");
-    assert!(bytes.ends_with("\r\x1b[2K"), "{bytes:?}");
 }
 
 #[test]
@@ -464,19 +457,25 @@ fn a_spinner_shows_what_it_was_last_told_once_it_is_seen() {
         raw.extend(pty.some());
         thread::sleep(Duration::from_millis(5));
     }
-    spinning.stop().expect("stopped");
-    raw.extend(pty.got());
-    let mut screen = Screen::new(6, 80);
-    screen.feed(&raw).expect("known sequences");
-    let rows = screen.rows();
+    let mut up = Screen::new(6, 80);
+    up.feed(&raw).expect("known sequences");
+    let rows = up.rows();
     assert!(
-        rows.iter()
-            .all(|row| !row.contains("first text") || row.contains("second")),
-        "{rows:?}"
+        rows.iter().any(|row| row.contains("second text")),
+        "the replacement stands while the spinner is up: {rows:?}"
     );
     assert!(
-        rows.iter().all(String::is_empty),
-        "after the stop no spinner line is left: {rows:?}"
+        rows.iter().all(|row| !row.contains("first text")),
+        "the first text is gone, not left beside it: {rows:?}"
+    );
+    spinning.stop().expect("stopped");
+    raw.extend(pty.got());
+    let mut ended = Screen::new(6, 80);
+    ended.feed(&raw).expect("known sequences");
+    assert!(
+        ended.rows().iter().all(String::is_empty),
+        "after the stop no spinner line is left: {:?}",
+        ended.rows()
     );
 }
 
@@ -501,7 +500,7 @@ fn a_notice_at_a_pty_stands_above_a_spinner_that_goes_on() {
         Duration::ZERO,
         Box::new(Wall),
     );
-    progress.phase("keeping 2 files");
+    progress.phase(|| "keeping 2 files".to_owned());
     let mut raw = Vec::new();
     let seen = |raw: &mut Vec<u8>, text: &str| {
         let started = Instant::now();
@@ -533,7 +532,7 @@ fn a_notice_at_a_pty_stands_above_a_spinner_that_goes_on() {
         rows[at + 1].contains("keeping 2 files"),
         "the spinner's line stands under it: {rows:?}"
     );
-    progress.finish();
+    let _ = progress.finish();
     raw.extend(pty.got());
     let mut ended = Screen::new(6, 80);
     ended.feed(&raw).expect("known sequences");

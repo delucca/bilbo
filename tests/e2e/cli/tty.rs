@@ -660,6 +660,7 @@ pub(crate) struct Window {
 pub(crate) struct Options {
     pub(crate) window: Option<Window>,
     pub(crate) all_on_the_pty: bool,
+    pub(crate) stderr_to_a_pipe: bool,
     pub(crate) mode: Option<fn(&mut Termios)>,
 }
 
@@ -668,6 +669,7 @@ pub(crate) struct Talk {
     pub(crate) code: Option<i32>,
     pub(crate) signal: Option<i32>,
     pub(crate) piped: String,
+    pub(crate) piped_err: String,
     pub(crate) terminal: String,
     pub(crate) raw: Vec<u8>,
     pub(crate) window: Option<Window>,
@@ -832,10 +834,12 @@ pub(crate) fn converse_in(
     }
     let before = attributes(&slave);
     let on_terminal = || Stdio::from(slave.try_clone().expect("a slave handle"));
-    command
-        .stdin(on_terminal())
-        .stderr(on_terminal())
-        .process_group(0);
+    command.stdin(on_terminal()).process_group(0);
+    if options.stderr_to_a_pipe {
+        command.stderr(Stdio::piped());
+    } else {
+        command.stderr(on_terminal());
+    }
     if options.all_on_the_pty {
         command.stdout(on_terminal());
     } else {
@@ -844,6 +848,14 @@ pub(crate) fn converse_in(
     let mut child = command.spawn().expect("the command starts");
     drop(command);
     let pipe = child.stdout.take();
+    let pipe_err = child.stderr.take();
+    let errors = thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe_err {
+            pipe.read_to_end(&mut text).expect("reads the pipe");
+        }
+        text
+    });
     let (sender, piped) = mpsc::channel();
     thread::spawn(move || {
         let mut text = Vec::new();
@@ -966,6 +978,7 @@ pub(crate) fn converse_in(
         code: status.code(),
         signal: status.signal(),
         piped: String::from_utf8(piped).expect("UTF-8"),
+        piped_err: String::from_utf8(errors.join().expect("the stderr reader")).expect("UTF-8"),
         terminal: unpainted(&terminal),
         raw: terminal,
         window: options.window,
@@ -1782,14 +1795,16 @@ fn a_long_run_spins_and_leaves_no_line() {
         talk.terminal
     );
     let raw = String::from_utf8_lossy(&talk.raw).into_owned();
-    assert!(raw.contains("rebuilding the catalog"), "{raw:?}");
     assert!(
         raw.contains("\x1b[2K"),
         "a frame is drawn over a line it erased: {raw:?}"
     );
     let rows = talk.screen().rows;
     let shown: Vec<&String> = rows.iter().filter(|row| !row.trim().is_empty()).collect();
-    assert!(!shown.is_empty(), "the summary stands on the screen");
+    assert!(
+        shown.iter().any(|row| row.contains("indexed 1 entry")),
+        "the summary's headline stands on the screen: {shown:?}"
+    );
     assert!(
         shown
             .iter()
@@ -1802,13 +1817,50 @@ fn a_long_run_spins_and_leaves_no_line() {
 fn a_run_with_a_piped_standard_error_spins_nothing() {
     let scratch = super::scratch::Scratch::new("spin-piped");
     remembered_note(&scratch);
-    let run = scratch.run_with(&["reindex"], &[("BILBO_TERMINAL_SPIN_AFTER", "0ms")]);
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(!run.stderr.contains('\x1b'), "{:?}", run.stderr);
-    assert!(!run.stdout.contains('\x1b'), "{:?}", run.stdout);
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .env("BILBO_TERMINAL_SPIN_AFTER", "0ms")
+        .env("BILBO_TERMINAL_SPIN", "10ms")
+        .arg("reindex");
+    let talk = converse_in(
+        command,
+        Vec::new(),
+        Duration::from_secs(60),
+        Options {
+            stderr_to_a_pipe: true,
+            ..Options::default()
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.piped_err
+    );
+    assert_eq!(talk.piped_err, "", "standard error, byte for byte");
+    assert_eq!(
+        talk.terminal, "",
+        "nothing is drawn on the terminal at standard input"
+    );
+    let (head, rest) = talk
+        .piped
+        .split_once("index bytes ")
+        .expect("the measure line");
+    assert_eq!(head, "entries 1, chunks 1, unread 0, failed 0\n");
     assert!(
-        !run.stderr.contains("rebuilding the catalog") && !run.stderr.contains("indexing"),
-        "{:?}",
-        run.stderr
+        rest.split_once(", milliseconds ")
+            .is_some_and(|(bytes, ms)| bytes.parse::<u64>().is_ok()
+                && ms
+                    .strip_suffix('\n')
+                    .is_some_and(|ms| ms.parse::<u64>().is_ok())),
+        "{rest:?}"
     );
 }

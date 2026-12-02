@@ -1,0 +1,7 @@
+[34m●[39m  An AI model can read your finished sessions and write notes about them for
+[2m│[22m  later sessions. If you say yes, bilbo sends the text of all your finished
+[2m│[22m  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.
+[2m│[22m
+[36m◈[39m  Should a model write notes about your sessions?
+[36m│[39m  [2m○[22m Yes / [32m◉[39m No
+[36m└[39m  [36m←→[39m [2mchoose[22m[2m · [22m[36menter[39m [2mcontinue[22m

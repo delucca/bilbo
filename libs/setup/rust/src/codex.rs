@@ -755,8 +755,14 @@ struct Launched {
 impl Launched {
     fn start(&mut self, declared: Vec<u8>) -> Result<(), String> {
         if self.over.is_none() {
-            let talk = Talk::start(&self.program, &["app-server"], self.bounds)
-                .map_err(|error| format!("cannot start {}: {error}", self.program.display()))?;
+            let talk =
+                Talk::start(&self.program, &["app-server"], self.bounds).map_err(|error| {
+                    format!(
+                        "cannot start {}: {}",
+                        self.program.display(),
+                        bilbo_settings::fault::words(&error)
+                    )
+                })?;
             self.over = Some(Over::new(
                 talk,
                 declared,

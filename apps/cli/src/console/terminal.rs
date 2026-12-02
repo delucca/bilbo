@@ -5,8 +5,8 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -64,15 +64,17 @@ pub trait Session: Send {
     fn draw(&mut self, frame: &Frame) -> io::Result<()>;
     fn waker(&self) -> Waker;
     fn pending(&mut self, _waiting: bool) {}
-    /// The terminal hung up: what is queued after this is the end, and a draw cannot succeed.
     fn hung_up(&self) -> bool {
         false
     }
     fn close(&mut self) -> io::Result<()>;
 }
 
+pub type Source = Arc<dyn Fn() -> String + Send + Sync>;
+
 pub trait Spinning {
     fn say(&self, text: &str);
+    fn follow(&self, _source: Source) {}
     fn stop(self: Box<Self>) -> io::Result<()>;
 }
 
@@ -228,18 +230,19 @@ impl Terminal for Tty {
         let wait_end = Instant::now() + wait.unwrap_or(Duration::ZERO);
         let view = self.view;
         let (send, receive) = mpsc::channel::<Turn>();
+        let handshake = wait.is_none();
         let (ready, started) = mpsc::channel::<Option<io::Error>>();
-        let first = text.to_owned();
+        let latest = Arc::new(Mutex::new(text.to_owned()));
+        let shared = Arc::clone(&latest);
+        let source: Arc<Mutex<Option<Source>>> = Arc::default();
+        let followed = Arc::clone(&source);
         let thread = thread::Builder::new()
             .name("spinner".to_owned())
             .spawn(move || {
                 let mut failed: Option<io::Error> = None;
                 let mut drawn = false;
-                let (mut turn, mut text) = (0usize, first);
+                let mut turn = 0usize;
                 let mut draw = |text: &str, turn: &mut usize, failed: &mut Option<io::Error>| {
-                    if failed.is_some() {
-                        return;
-                    }
                     let width = tcgetwinsize(&output)
                         .ok()
                         .map(|size| usize::from(size.ws_col))
@@ -257,42 +260,57 @@ impl Terminal for Tty {
                     };
                     *failed = output.write_all(line.as_bytes()).err();
                 };
-                let first = spinner_turn(Instant::now(), wait_end, every, &text);
-                if first.draw.is_some() {
-                    draw(&text, &mut turn, &mut failed);
-                    drawn = true;
+                let mut stopped = pending_stop(&receive);
+                let mut first = true;
+                while !stopped {
+                    let next = spinner_turn(Instant::now(), wait_end, every);
+                    if next.draws && failed.is_none() {
+                        if pending_stop(&receive) {
+                            stopped = true;
+                            continue;
+                        }
+                        let source = followed.lock().ok().and_then(|held| held.clone());
+                        let text = match source {
+                            Some(source) => source(),
+                            None => shared.lock().map(|text| text.clone()).unwrap_or_default(),
+                        };
+                        if !text.is_empty() {
+                            draw(&text, &mut turn, &mut failed);
+                            drawn = failed.is_none();
+                        }
+                    }
+                    if first && handshake {
+                        let _ = ready.send(failed.as_ref().map(copied));
+                    }
+                    first = false;
+                    if failed.is_some() && !handshake {
+                        break;
+                    }
+                    stopped = match receive.recv_timeout(next.sleep) {
+                        Ok(Turn::Stop) | Err(RecvTimeoutError::Disconnected) => true,
+                        Ok(Turn::Wake) | Err(RecvTimeoutError::Timeout) => pending_stop(&receive),
+                    };
                 }
-                let mut sleep = first.sleep;
-                let _ = ready.send(failed.as_ref().map(|error| match error.raw_os_error() {
-                    Some(code) => io::Error::from_raw_os_error(code),
-                    None => io::Error::new(error.kind(), error.to_string()),
-                }));
-                loop {
-                    match receive.recv_timeout(sleep) {
-                        Ok(Turn::Say(said)) => text = said,
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Ok(Turn::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-                    }
-                    let next = spinner_turn(Instant::now(), wait_end, every, &text);
-                    if next.draw.is_some() {
-                        draw(&text, &mut turn, &mut failed);
-                        drawn = true;
-                    }
-                    sleep = next.sleep;
+                if first && handshake {
+                    let _ = ready.send(None);
                 }
                 (output, failed, drawn)
             })?;
-        match started.recv() {
-            Ok(None) => {}
-            Ok(Some(error)) => {
-                let _ = send.send(Turn::Stop);
-                let _ = thread.join();
-                return Err(error);
+        if handshake {
+            match started.recv() {
+                Ok(None) => {}
+                Ok(Some(error)) => {
+                    let _ = send.send(Turn::Stop);
+                    let _ = thread.join();
+                    return Err(error);
+                }
+                Err(_) => return Err(io::Error::other("the spinner stopped by itself")),
             }
-            Err(_) => return Err(io::Error::other("the spinner stopped by itself")),
         }
         Ok(Box::new(Spinner {
             send,
+            latest,
+            source,
             thread: Some(thread),
         }))
     }
@@ -303,44 +321,65 @@ impl Terminal for Tty {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Beat<'a> {
-    pub draw: Option<&'a str>,
+pub struct Beat {
+    pub draws: bool,
     pub sleep: Duration,
 }
 
-/// What the spinner's thread does at an instant: nothing is drawn before the wait's end, and from
-/// then on the latest text is drawn at once and the mark turns at the pace.
-pub fn spinner_turn<'a>(
-    now: Instant,
-    wait_end: Instant,
-    pace: Duration,
-    latest: &'a str,
-) -> Beat<'a> {
+pub fn spinner_turn(now: Instant, wait_end: Instant, pace: Duration) -> Beat {
     if now < wait_end {
         return Beat {
-            draw: None,
+            draws: false,
             sleep: wait_end - now,
         };
     }
     Beat {
-        draw: Some(latest).filter(|text| !text.is_empty()),
+        draws: true,
         sleep: pace,
     }
 }
 
 enum Turn {
-    Say(String),
+    Wake,
     Stop,
+}
+
+fn pending_stop(receive: &mpsc::Receiver<Turn>) -> bool {
+    loop {
+        match receive.try_recv() {
+            Ok(Turn::Wake) => {}
+            Ok(Turn::Stop) | Err(mpsc::TryRecvError::Disconnected) => return true,
+            Err(mpsc::TryRecvError::Empty) => return false,
+        }
+    }
+}
+
+fn copied(error: &io::Error) -> io::Error {
+    match error.raw_os_error() {
+        Some(code) => io::Error::from_raw_os_error(code),
+        None => io::Error::new(error.kind(), error.to_string()),
+    }
 }
 
 struct Spinner {
     send: mpsc::Sender<Turn>,
+    latest: Arc<Mutex<String>>,
+    source: Arc<Mutex<Option<Source>>>,
     thread: Option<JoinHandle<(File, Option<io::Error>, bool)>>,
 }
 
 impl Spinning for Spinner {
     fn say(&self, text: &str) {
-        let _ = self.send.send(Turn::Say(text.to_owned()));
+        if let Ok(mut latest) = self.latest.lock() {
+            text.clone_into(&mut latest);
+        }
+        let _ = self.send.send(Turn::Wake);
+    }
+
+    fn follow(&self, source: Source) {
+        if let Ok(mut held) = self.source.lock() {
+            *held = Some(source);
+        }
     }
 
     fn stop(mut self: Box<Self>) -> io::Result<()> {
@@ -613,18 +652,33 @@ impl Drop for TtySession {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::{is_persons, not_back};
+    use super::{Turn, is_persons, not_back, pending_stop};
 
     #[test]
-    fn a_terminal_that_could_not_be_put_back_is_said_in_words() {
+    fn a_pending_stop_wins_over_the_updates_queued_before_it() {
+        let (send, receive) = std::sync::mpsc::channel();
+        assert!(!pending_stop(&receive));
+        send.send(Turn::Wake).expect("sent");
+        send.send(Turn::Wake).expect("sent");
+        assert!(!pending_stop(&receive), "updates alone stop nothing");
+        send.send(Turn::Wake).expect("sent");
+        send.send(Turn::Stop).expect("sent");
+        send.send(Turn::Wake).expect("sent");
+        assert!(pending_stop(&receive));
+        drop(send);
+        assert!(pending_stop(&receive), "a dropped handle is a stop");
+    }
+
+    #[test]
+    fn a_reason_inside_a_sentence_takes_its_words_and_the_sentence_keeps_its_own() {
         assert_eq!(
-            not_back(&std::io::Error::from_raw_os_error(13)),
-            "the terminal could not be put back as it was: permission denied; run stty sane"
+            not_back(&std::io::Error::from_raw_os_error(5)),
+            "the terminal could not be put back as it was: input/output error; run stty sane"
         );
     }
 
     #[test]
-    fn the_first_frame_is_the_latest_text_at_the_waits_end() {
+    fn nothing_is_drawn_before_the_waits_end_and_a_frame_is_due_from_then_on() {
         use std::time::{Duration, Instant};
 
         use super::{Beat, spinner_turn};
@@ -632,33 +686,26 @@ mod tests {
         let after = |millis: u64| start + Duration::from_millis(millis);
         let pace = Duration::from_millis(100);
         let end = after(500);
-        assert_eq!(
-            spinner_turn(after(0), end, pace, "A"),
-            Beat {
-                draw: None,
-                sleep: Duration::from_millis(500)
-            }
-        );
-        for (at, left) in [(100, 400), (300, 200), (499, 1)] {
+        for (at, left) in [(0, 500), (100, 400), (300, 200), (499, 1)] {
             assert_eq!(
-                spinner_turn(after(at), end, pace, "B"),
+                spinner_turn(after(at), end, pace),
                 Beat {
-                    draw: None,
+                    draws: false,
                     sleep: Duration::from_millis(left)
                 },
                 "{at}"
             );
         }
-        assert_eq!(
-            spinner_turn(after(500), end, pace, "B"),
-            Beat {
-                draw: Some("B"),
-                sleep: pace
-            }
-        );
-        assert_eq!(spinner_turn(after(530), end, pace, "C").draw, Some("C"));
-        assert_eq!(spinner_turn(after(600), end, pace, "C").sleep, pace);
-        assert_eq!(spinner_turn(after(600), end, pace, "").draw, None);
+        for at in [500, 530, 600] {
+            assert_eq!(
+                spinner_turn(after(at), end, pace),
+                Beat {
+                    draws: true,
+                    sleep: pace
+                },
+                "{at}"
+            );
+        }
     }
 
     #[test]

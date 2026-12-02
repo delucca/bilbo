@@ -1,0 +1,10 @@
+[33m▲[39m  [33mSetup skipped ~/Documents/vault.[39m
+[2m│[22m  [2mmacOS can block background access to folders in ~/Documents.[22m
+[2m│[22m
+[36m◈[39m  Which folders should bilbo search?
+[36m│[39m  [32m◼[39m [2m~/vault[22m
+[36m│[39m  [2m◻[22m [2m~/Notes[22m
+[36m│[39m  [36m+[39m ~/Fi[2meld Notes/[22m
+[36m│[39m      Field Notes/
+[36m│[39m      [2mField Trips/[22m
+[36m└[39m  [36mtab[39m [2mcomplete[22m[2m · [22m[36m↑↓[39m [2mchoose[22m[2m · [22m[36menter[39m [2madd typed path[22m[2m · [22m[36mesc[39m [2mclear the path[22m

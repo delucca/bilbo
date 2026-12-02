@@ -1875,6 +1875,7 @@ fn fit(line: &str) -> String {
 const PERSON: Options = Options {
     window: Some(WINDOW),
     all_on_the_pty: false,
+    stderr_to_a_pipe: false,
     mode: None,
 };
 
@@ -2058,6 +2059,7 @@ fn on_the_pty(window: Window) -> Options {
     Options {
         window: Some(window),
         all_on_the_pty: true,
+        stderr_to_a_pipe: false,
         mode: None,
     }
 }
@@ -2468,6 +2470,7 @@ fn the_terminal_is_as_it_was_at_every_end() {
         Options {
             window: Some(WINDOW),
             all_on_the_pty: false,
+            stderr_to_a_pipe: false,
             mode: Some(odd),
         },
     );
@@ -2826,6 +2829,7 @@ fn a_linked_config_gets_the_lines_to_set_by_hand_and_with_them_the_next_run_chan
                 cols: 600,
             }),
             all_on_the_pty: false,
+            stderr_to_a_pipe: false,
             mode: None,
         },
     );
@@ -3269,6 +3273,7 @@ fn a_block_taller_than_the_window_is_a_window_of_its_rows() {
             cols: 100,
         }),
         all_on_the_pty: false,
+        stderr_to_a_pipe: false,
         mode: None,
     };
     let world = World::new("setup-pty-short");
@@ -3369,6 +3374,7 @@ fn a_block_taller_than_the_window_is_a_window_of_its_rows() {
                 cols: 100,
             }),
             all_on_the_pty: false,
+            stderr_to_a_pipe: false,
             mode: None,
         },
     );

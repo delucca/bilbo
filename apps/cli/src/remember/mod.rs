@@ -325,6 +325,7 @@ fn keep_files(
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
+    indexing.progress.begin();
     indexing
         .progress
         .phase_at("looking for files under", &request.target);
@@ -335,10 +336,12 @@ fn keep_files(
         remember::Error::Target { .. } | remember::Error::Store(_) => refused(&error),
     })?;
     plan.labelled = Some(way.labelled);
-    indexing.progress.phase(&format!(
-        "keeping {}",
-        crate::console::text::count(plan.claims.len() as u64, "file", "files")
-    ));
+    indexing.progress.phase(|| {
+        format!(
+            "keeping {}",
+            crate::console::text::count(plan.claims.len() as u64, "file", "files")
+        )
+    });
 
     let layout = settings.layout();
     Store::check(&layout)?;
@@ -361,14 +364,7 @@ fn keep_files(
         }
         notes = tagged(&output, &fresh);
         let kept = view::Totals::of(std::slice::from_ref(&output)).kept();
-        let closing = follows::finish(
-            store,
-            &settings.follow.value,
-            kinds,
-            indexing,
-            &mut *env.notice,
-            kept,
-        );
+        let closing = follows::finish(store, &settings.follow.value, kinds, indexing, kept);
         (output, closing)
     };
     let mut config = false;

@@ -1,0 +1,6 @@
+i  Your agents can search Markdown notes you already keep, such as an Obsidian
+|  vault. bilbo reads the folders you choose and never writes there.
+|
+?  Search your own notes too?
+|  ( ) Yes / (*) No
++  left/right choose | enter continue

@@ -25,8 +25,8 @@ pub fn update(
     tries: u8,
     kept: u64,
     indexing: &Indexing<'_>,
-    notice: &mut dyn FnMut(&Message),
 ) -> Updated {
+    indexing.progress.indexing();
     let manifest = Manifest::new(
         indexing.request.chunk,
         indexing.tokenizer_id,
@@ -37,16 +37,15 @@ pub fn update(
         Ok(Plan::Work(work)) => work,
         Err(error) => return failed(&describe(&error)),
     };
-    indexing.progress.indexing();
     let mut updated = Updated::default();
     match work.rebuilds() {
         Some(Reason::Unmade) if work.entries() as u64 > kept => {
-            notice(&building(work.entries() as u64));
+            indexing.progress.said(&building(work.entries() as u64));
         }
-        Some(Reason::Manifest) => notice(&Message::info(
+        Some(Reason::Manifest) => indexing.progress.said(&Message::info(
             "rebuilding the search index: its settings or this bilbo's rules changed",
         )),
-        Some(Reason::Catalog) => notice(&Message::info(
+        Some(Reason::Catalog) => indexing.progress.said(&Message::info(
             "rebuilding the search index: the store's catalog is not the one it was made from",
         )),
         _ => {}

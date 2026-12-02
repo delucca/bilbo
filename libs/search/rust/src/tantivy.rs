@@ -6,6 +6,7 @@ use std::ops::Bound;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::index::{Doc, Extent, Index, IndexError, Stats, millis};
 use crate::lookup::{self, Edits, Filter, Found, Lookup, Near, Posting, Totals};
@@ -336,9 +337,35 @@ impl Said for io::Error {
 
 impl Said for tantivy::TantivyError {
     fn said(&self) -> String {
-        match self {
-            tantivy::TantivyError::IoError(error) => bilbo_settings::fault::words(error),
-            other => other.to_string(),
+        use tantivy::TantivyError as T;
+        use tantivy::directory::error::{
+            LockError, OpenDirectoryError, OpenReadError, OpenWriteError,
+        };
+        let nested: Option<&Arc<io::Error>> = match self {
+            T::IoError(error)
+            | T::OpenDirectoryError(
+                OpenDirectoryError::IoError {
+                    io_error: error, ..
+                }
+                | OpenDirectoryError::FailedToCreateTempDir(error),
+            )
+            | T::OpenWriteError(OpenWriteError::IoError {
+                io_error: error, ..
+            })
+            | T::OpenReadError(OpenReadError::IoError {
+                io_error: error, ..
+            })
+            | T::LockFailure(LockError::IoError(error), _) => Some(error),
+            _ => None,
+        };
+        let text = self.to_string();
+        match nested {
+            Some(error) if error.raw_os_error().is_some() => {
+                let said = bilbo_settings::fault::words(error);
+                text.replace(&format!("{error:?}"), &said)
+                    .replace(&error.to_string(), &said)
+            }
+            _ => text,
         }
     }
 }
@@ -1426,16 +1453,49 @@ mod tests {
     use super::{Said, is_managed_list, is_tantivy_name};
 
     #[test]
-    fn an_error_of_the_system_is_said_in_words_also_inside_tantivys() {
-        let denied = || io::Error::from_raw_os_error(13);
-        assert_eq!(denied().said(), "permission denied");
-        assert_eq!(
-            tantivy::TantivyError::IoError(Arc::new(denied())).said(),
-            "permission denied"
-        );
+    fn an_error_of_the_system_is_said_in_words_inside_tantivys_own_text() {
+        use std::path::PathBuf;
+
+        use tantivy::TantivyError as T;
+        use tantivy::directory::error::{OpenDirectoryError, OpenReadError, OpenWriteError};
+        let denied = || Arc::new(io::Error::from_raw_os_error(13));
+        let made = || Arc::new(io::Error::other("the disk is full"));
+        assert_eq!(io::Error::from_raw_os_error(13).said(), "permission denied");
         assert_eq!(
             io::Error::other("the disk is full").said(),
             "the disk is full"
+        );
+        assert_eq!(
+            T::IoError(denied()).said(),
+            "An IO error occurred: 'permission denied'"
+        );
+        assert_eq!(
+            T::IoError(made()).said(),
+            "An IO error occurred: 'the disk is full'"
+        );
+        assert_eq!(
+            T::OpenReadError(OpenReadError::IoError {
+                io_error: denied(),
+                filepath: PathBuf::from("/i/a.idx"),
+            })
+            .said(),
+            "Failed to open file for read: 'IoError { io_error: permission denied, filepath: \"/i/a.idx\" }'"
+        );
+        assert_eq!(
+            T::OpenWriteError(OpenWriteError::IoError {
+                io_error: made(),
+                filepath: PathBuf::from("/i/b.idx"),
+            })
+            .said(),
+            "Failed to open file for write: 'IoError { io_error: Custom { kind: Other, error: \"the disk is full\" }, filepath: \"/i/b.idx\" }'"
+        );
+        assert_eq!(
+            T::OpenDirectoryError(OpenDirectoryError::IoError {
+                io_error: denied(),
+                directory_path: PathBuf::from("/i"),
+            })
+            .said(),
+            "Failed to open the directory: 'IoError { io_error: permission denied, directory_path: \"/i\" }'"
         );
     }
 

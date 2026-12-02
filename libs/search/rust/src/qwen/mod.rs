@@ -30,8 +30,8 @@ impl std::error::Error for Unloaded {}
 
 impl Qwen {
     pub fn load() -> Result<Qwen, Unloaded> {
-        let file =
-            zstd::bulk::decompress(PACKED, SIZE).map_err(|error| Unloaded(error.to_string()))?;
+        let file = zstd::bulk::decompress(PACKED, SIZE)
+            .map_err(|error| Unloaded(bilbo_settings::fault::words(&error)))?;
         let mut tokenizer =
             Tokenizer::from_bytes(file).map_err(|error| Unloaded(error.to_string()))?;
         // llama.cpp reads the text as it is; the file asks for NFC.
