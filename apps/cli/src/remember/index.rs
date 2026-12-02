@@ -6,6 +6,7 @@ use bilbo_store::segments::Store;
 
 use crate::console::indexing::Indexing;
 use crate::console::message::{Message, sanitize, then_command_escaped};
+use crate::console::text::count;
 use crate::console::theme::Mark;
 
 #[derive(Default)]
@@ -38,10 +39,9 @@ pub fn update(
     };
     let mut updated = Updated::default();
     match work.rebuilds() {
-        Some(Reason::Unmade) if work.entries() as u64 > kept => notice(&Message::info(&format!(
-            "building the search index: {} entries",
-            work.entries()
-        ))),
+        Some(Reason::Unmade) if work.entries() as u64 > kept => {
+            notice(&building(work.entries() as u64));
+        }
         Some(Reason::Manifest) => notice(&Message::info(
             "rebuilding the search index: its settings or this bilbo's rules changed",
         )),
@@ -88,6 +88,13 @@ pub fn update(
     updated
 }
 
+fn building(entries: u64) -> Message {
+    Message::info(&format!(
+        "building the search index: {}",
+        count(entries, "entry", "entries")
+    ))
+}
+
 /// Only the index's own failure is something `bilbo reindex` repairs: a folder that is not
 /// bilbo's is left alone by everything.
 fn describe(error: &Error) -> Message {
@@ -119,7 +126,16 @@ mod tests {
     use bilbo_search::index::IndexError;
     use bilbo_search::work::Error;
 
-    use super::describe;
+    use super::{building, describe};
+
+    #[test]
+    fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
+        assert_eq!(building(1).text, "building the search index: 1 entry");
+        assert_eq!(
+            building(1240).text,
+            "building the search index: 1,240 entries"
+        );
+    }
 
     #[test]
     fn remember_names_reindex_for_an_index_that_does_not_agree_with_itself() {

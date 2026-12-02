@@ -14,7 +14,7 @@ use bilbo_store::segments::{Cache, Notice, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{Misuse, usage, usage_misuse};
 use crate::console::env::Env;
 use crate::console::message::{
     Message, not_a_tag, notice_message, sanitize, then_command, unnamed_value, unsearched,
@@ -22,7 +22,7 @@ use crate::console::message::{
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::reading::Reading;
 use crate::console::settings::Settings;
-use crate::console::text::group;
+use crate::console::text::{count, group};
 use crate::console::theme::Mark;
 
 const SUMMARY: &str = "Search everything bilbo keeps and print the best chunks and notes";
@@ -105,12 +105,12 @@ pub fn run(
         .iter()
         .find(|kind| !known.contains(&kind.as_str()))
     {
-        return Err(usage(
+        return Err(usage_misuse(
             root,
-            sanitize(&format!(
-                "unknown kind '{unknown}'; kinds: {}",
-                known.join(", ")
-            )),
+            &Misuse::quoting(
+                format!("unknown kind '{unknown}'; kinds: {}", known.join(", ")),
+                &[unknown],
+            ),
             Some("recall"),
         ));
     }
@@ -122,7 +122,11 @@ pub fn run(
             ),
             Err(scope::NoValue::NotATag(_)) => not_a_tag(&format!("--in '{given}'")),
         };
-        return Err(usage(root, sanitize(&reason), Some("recall")));
+        return Err(usage_misuse(
+            root,
+            &Misuse::quoting(reason, &[given]),
+            Some("recall"),
+        ));
     }
     let page = match args.page.as_deref() {
         None => 1,
@@ -238,18 +242,11 @@ fn say(mark: Mark, text: String) -> Message {
     }
 }
 
-fn entries(count: u64) -> String {
-    format!(
-        "{} {}",
-        group(count),
-        if count == 1 { "entry" } else { "entries" }
-    )
+fn entries(number: u64) -> String {
+    count(number, "entry", "entries")
 }
 
 fn passed_over(skipped: Skipped) -> Option<Message> {
-    let plural = |count: u64, one: &str, many: &str| {
-        format!("{} {}", group(count), if count == 1 { one } else { many })
-    };
     let items: Vec<String> = [
         (skipped.copies, "copy", "copies"),
         (
@@ -260,7 +257,7 @@ fn passed_over(skipped: Skipped) -> Option<Message> {
     ]
     .into_iter()
     .filter(|(count, ..)| *count > 0)
-    .map(|(count, one, many)| plural(count, one, many))
+    .map(|(number, one, many)| count(number, one, many))
     .chain((skipped.capped > 0).then(|| format!("{} over the entry cap", group(skipped.capped))))
     .collect();
     (!items.is_empty()).then(|| say(Mark::Info, format!("passed over: {}", items.join(", "))))

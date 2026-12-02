@@ -5,7 +5,7 @@ use bilbo_settings::folder::typed;
 
 use crate::console::answer::{Line, line};
 use crate::console::env::Env;
-use crate::console::message::{Detail, Message};
+use crate::console::message::{Detail, Message, Piece};
 use crate::console::outcome::{Failure, Outcome};
 use crate::console::theme::Mark;
 
@@ -86,7 +86,13 @@ pub fn ask(
             Answer::Editor => return ways.editor(env),
             Answer::File => return file(env, input, ways),
             Answer::Wrong(text) => {
-                (env.notice)(&Message::warning(&format!("'{text}' is not 1, 2 or 3")));
+                (env.notice)(&Message::escaped_of(
+                    Mark::Warning,
+                    &[
+                        Piece::Data(&format!("'{text}'")),
+                        Piece::Words(" is not 1, 2 or 3"),
+                    ],
+                ));
             }
             Answer::NotText => (env.notice)(&Message::warning("that answer is not text")),
         }

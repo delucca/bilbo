@@ -36,7 +36,7 @@ use bilbo_store::segments::{Cache, Notice, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{Misuse, usage};
 use crate::console::closing::Closing;
 use crate::console::env::{Env, Var};
 use crate::console::message::{
@@ -44,6 +44,7 @@ use crate::console::message::{
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
+use crate::console::text::count;
 use crate::console::theme::Mark;
 use disk::{Blocks, Failed, Folder, Held, Summaries, Tagged};
 use scope::Labelled;
@@ -290,7 +291,8 @@ pub fn run(
         .map(|reader| reader.kind())
         .filter(|kind| *kind != notes_kind)
         .collect();
-    all_kinds(&section.all.value, &kinds, notes_kind).map_err(Failure::Config)?;
+    all_kinds(&section.all.value, &kinds, notes_kind)
+        .map_err(|misuse| Failure::Misconfigured(misuse.message()))?;
     if !args.dry_run
         && let Err(text) = section.gate(&settings.llm.provider.value)
     {
@@ -717,22 +719,29 @@ fn replay(
     said.committed.replayed(&replayed);
     said.lines
         .extend(replayed.notices.iter().map(|text| Message::warning(text)));
-    if replayed.tagged > 0 {
-        said.lines.push(Message::info(&format!(
-            "tagged {} entries",
-            replayed.tagged
-        )));
-    }
-    if replayed.summarised > 0 {
-        said.lines.push(Message::info(&format!(
-            "summarised {} entries",
-            replayed.summarised
-        )));
-    }
+    said.lines
+        .extend(replayed_lines(replayed.tagged, replayed.summarised));
     let closing = (hand.finish)(store, replayed.written(), &mut *env.notice);
     *failed |= closing.failed || closing.refused;
     said.lines.extend(closing.messages);
     Ok(())
+}
+
+fn replayed_lines(tagged: u64, summarised: u64) -> Vec<Message> {
+    let mut lines = Vec::new();
+    if tagged > 0 {
+        lines.push(Message::info(&format!(
+            "tagged {}",
+            count(tagged, "entry", "entries")
+        )));
+    }
+    if summarised > 0 {
+        lines.push(Message::info(&format!(
+            "summarised {}",
+            count(summarised, "entry", "entries")
+        )));
+    }
+    lines
 }
 
 fn look(
@@ -952,21 +961,27 @@ fn count_by_scope(dry: &mut view::Dry, all: &[String], plan: &bilbo_derive::plan
     }
 }
 
-pub fn all_kinds(named: &[String], kinds: &[&str], notes_kind: &str) -> Result<(), String> {
+pub fn all_kinds(named: &[String], kinds: &[&str], notes_kind: &str) -> Result<(), Misuse> {
     let mut known = kinds.to_vec();
     known.sort_unstable();
     known.dedup();
     for kind in named {
         if kind == notes_kind {
-            return Err(format!(
-                "derive.all: '{kind}' is the kind of the notes derive writes; the kinds are {}",
-                known.join(", ")
+            return Err(Misuse::quoting(
+                format!(
+                    "derive.all: '{kind}' is the kind of the notes derive writes; the kinds are {}",
+                    known.join(", ")
+                ),
+                &[kind],
             ));
         }
         if !known.contains(&kind.as_str()) {
-            return Err(format!(
-                "derive.all: no reader reads the kind '{kind}'; the kinds are {}",
-                known.join(", ")
+            return Err(Misuse::quoting(
+                format!(
+                    "derive.all: no reader reads the kind '{kind}'; the kinds are {}",
+                    known.join(", ")
+                ),
+                &[kind],
             ));
         }
     }
@@ -1313,8 +1328,9 @@ fn event_line(event: &Event, api: bool, charges: &[(Extent, u8)]) -> Message {
                 .find(|(planned, _)| planned == extent)
                 .map_or(0, |(_, held)| *held);
             Message::info(&format!(
-                "passed over {}: refused or failed in {held} runs",
-                view::place(extent)
+                "passed over {}: refused or failed in {}",
+                view::place(extent),
+                count(u64::from(held), "run", "runs")
             ))
         }
         Event::TagsRefused { entry, category } => Message::warning(&format!(
@@ -1334,7 +1350,8 @@ fn event_line(event: &Event, api: bool, charges: &[(Extent, u8)]) -> Message {
             }
         )),
         Event::TagsPassed { entry, charges } => Message::info(&format!(
-            "passed over the tags of {entry}: refused or failed in {charges} runs"
+            "passed over the tags of {entry}: refused or failed in {}",
+            count(u64::from(*charges), "run", "runs")
         )),
         Event::SummariesNotAsked { why } => Message::warning(&format!(
             "no summary is asked in this run: {}",
@@ -1353,7 +1370,8 @@ fn event_line(event: &Event, api: bool, charges: &[(Extent, u8)]) -> Message {
             view::NO_SUMMARY
         )),
         Event::SummaryPassed { entry, charges } => Message::info(&format!(
-            "passed over the summary of {entry}: refused or failed in {charges} runs"
+            "passed over the summary of {entry}: refused or failed in {}",
+            count(u64::from(*charges), "run", "runs")
         )),
     }
 }
@@ -1424,8 +1442,8 @@ fn ended_line(
                 format!(", to the model of {key}")
             });
             Some(line(format!(
-                "stopped: {} calls failed in a row{whose}",
-                section.failures.value
+                "stopped: {} failed in a row{whose}",
+                count(section.failures.value as u64, "call", "calls")
             )))
         }
     }
@@ -1440,7 +1458,7 @@ mod tests {
     use bilbo_store::entries::Generation;
     use bilbo_store::id::Id;
 
-    use super::{Said, ended_line, event_line, finish};
+    use super::{Said, ended_line, event_line, finish, replayed_lines};
     use crate::console::message::Message;
     use crate::console::outcome::Failure;
     use crate::console::theme::Mark;
@@ -1690,6 +1708,97 @@ mod tests {
             ),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
+        let said = |tagged, summarised| -> Vec<String> {
+            replayed_lines(tagged, summarised)
+                .iter()
+                .map(|line| line.text.clone())
+                .collect()
+        };
+        assert_eq!(said(1, 1), ["tagged 1 entry", "summarised 1 entry"]);
+        assert_eq!(
+            said(1240, 1240),
+            ["tagged 1,240 entries", "summarised 1,240 entries"]
+        );
+        assert!(said(0, 0).is_empty());
+    }
+
+    #[test]
+    fn a_bounded_count_is_singular_at_one() {
+        use bilbo_derive::keys::defaults;
+        use bilbo_derive::run::{Ended, Which};
+        let entry = Id::from_bytes([4; 16]);
+        let extent = Extent {
+            parent: entry,
+            generation: Generation(1),
+            first: 1,
+            last: 3,
+        };
+        for (held, runs) in [(1u8, "1 run"), (3, "3 runs")] {
+            let window = event_line(&Event::Passed { extent }, true, &[(extent, held)]);
+            assert!(
+                window
+                    .text
+                    .ends_with(&format!("refused or failed in {runs}"))
+            );
+            let tags = event_line(
+                &Event::TagsPassed {
+                    entry,
+                    charges: held,
+                },
+                true,
+                &[],
+            );
+            assert_eq!(
+                tags.text,
+                format!("passed over the tags of {entry}: refused or failed in {runs}")
+            );
+            let summary = event_line(
+                &Event::SummaryPassed {
+                    entry,
+                    charges: held,
+                },
+                true,
+                &[],
+            );
+            assert_eq!(
+                summary.text,
+                format!("passed over the summary of {entry}: refused or failed in {runs}")
+            );
+        }
+        let no_why = |_: Which| None;
+        let keys = (
+            "llm.anthropic.model".to_owned(),
+            "derive.tags.model".to_owned(),
+        );
+        for (failures, calls) in [(1, "1 call"), (3, "3 calls")] {
+            let mut section = defaults();
+            section.failures.value = failures;
+            let one = ended_line(
+                &Ended::Failures(Which::Writer),
+                true,
+                &section,
+                &no_why,
+                None,
+            )
+            .expect("a line");
+            assert_eq!(one.text, format!("stopped: {calls} failed in a row"));
+            let two = ended_line(
+                &Ended::Failures(Which::Writer),
+                true,
+                &section,
+                &no_why,
+                Some(&keys),
+            )
+            .expect("a line");
+            assert_eq!(
+                two.text,
+                format!("stopped: {calls} failed in a row, to the model of llm.anthropic.model")
+            );
+        }
     }
 
     #[test]

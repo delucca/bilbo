@@ -3714,7 +3714,7 @@ fn a_run_writes_notes_then_tags_and_read_tag_and_recall_show_them() {
         lines[0],
         "entries 1, calls 2, notes 1, dropped 0, refused 0, failed 0"
     );
-    assert_eq!(run.stderr, ["bilbo: tagged 1 entries".to_owned()]);
+    assert_eq!(run.stderr, ["bilbo: tagged 1 entry".to_owned()]);
     let read = sandbox.run(&["read", &first.to_string(), "--budget", "256"]);
     assert!(
         read.stdout
@@ -5027,7 +5027,7 @@ fn a_replay_that_kept_a_summary_alone_brings_the_index_up_to_the_store() {
     assert!(
         run.stderr
             .iter()
-            .any(|line| line == "bilbo: summarised 1 entries"),
+            .any(|line| line == "bilbo: summarised 1 entry"),
         "{:?}",
         run.stderr
     );
@@ -5285,7 +5285,7 @@ fn a_run_writes_notes_then_a_summary_and_keeps_it_beside_the_entry() {
         "{}",
         run.stdout
     );
-    assert_eq!(run.stderr, ["bilbo: summarised 1 entries".to_owned()]);
+    assert_eq!(run.stderr, ["bilbo: summarised 1 entry".to_owned()]);
     let records = summary_records(&sandbox, first);
     assert_eq!(records.len(), 1);
     let held = bilbo_derive::summary::record::read(records[0].as_bytes()).expect("a summary");
@@ -5734,7 +5734,7 @@ fn a_file_named_on_the_command_line_writes_its_summary_and_warns_of_nothing() {
     sandbox.configure(&both(SUMMARY_ON, "\"sessions\", \"notes\""));
     let run = sandbox.run(&["derive", &file.to_string()]);
     assert_eq!(run.code, 0, "{:?}", run.stderr);
-    assert_eq!(run.stderr, ["bilbo: summarised 1 entries".to_owned()]);
+    assert_eq!(run.stderr, ["bilbo: summarised 1 entry".to_owned()]);
     assert_eq!(requests(&provider).len(), 1);
     let again = sandbox.run(&["derive", &file.to_string()]);
     assert_eq!((again.code, again.stderr), (0, Vec::<String>::new()));
@@ -5983,7 +5983,7 @@ fn a_run_that_died_after_the_call_keeps_its_summary_at_the_next_run() {
     let run = sandbox.run(&["derive"]);
     assert_eq!(run.code, 0, "{:?}", run.stderr);
     assert_eq!(requests(&provider).len(), 1);
-    assert_eq!(run.stderr, ["bilbo: summarised 1 entries".to_owned()]);
+    assert_eq!(run.stderr, ["bilbo: summarised 1 entry".to_owned()]);
     let records = summary_records(&sandbox, first);
     assert_eq!(records.len(), 1);
     let held = bilbo_derive::summary::record::read(records[0].as_bytes()).expect("a summary");
@@ -6272,7 +6272,7 @@ fn recall_prints_the_same_bytes_once_a_summary_is_kept_and_no_index_holds_it() {
     let run = sandbox.run(&["derive"]);
     assert_eq!(run.code, 0, "{:?}", run.stderr);
     assert_eq!(requests(&provider).len(), 1);
-    assert_eq!(run.stderr, ["bilbo: summarised 1 entries".to_owned()]);
+    assert_eq!(run.stderr, ["bilbo: summarised 1 entry".to_owned()]);
     let after = four_queries(&sandbox, file);
     assert_eq!(before, after);
     let none = sandbox.run(&["recall", "zucchini", "trellis"]);

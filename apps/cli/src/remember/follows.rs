@@ -177,10 +177,7 @@ pub fn close(
                         lines.extend(withdrawals(&outputs));
                         lines.extend(passed(&outputs));
                         said.push((closing.messages.len(), lines));
-                        closing.messages.push(Message::info(&format!(
-                            "ran the follows again for another bilbo: {}",
-                            view::counts(&totals)
-                        )));
+                        closing.messages.push(again_line(&totals));
                         progress.kept += totals.kept();
                         if !progress.fatal {
                             let mut updated =
@@ -213,6 +210,13 @@ pub fn close(
         }
     }
     closing
+}
+
+fn again_line(totals: &view::Totals) -> Message {
+    Message::info(&format!(
+        "ran the follows again for another bilbo: {}",
+        view::counts(totals)
+    ))
 }
 
 /// Refusals are not here: each follow's output carries them, so they count in the totals.
@@ -281,8 +285,18 @@ mod tests {
     use bilbo_entries::files::{Memory, Node};
     use bilbo_entries::follows::{Follow, plan};
 
-    use super::planned_messages;
+    use super::{again_line, planned_messages};
     use crate::console::theme::Mark;
+
+    #[test]
+    fn the_line_of_a_pass_run_again_keeps_the_plain_counts() {
+        let mut totals = crate::remember::view::Totals::default();
+        totals.tally.unchanged = 1240;
+        assert_eq!(
+            again_line(&totals).text,
+            "ran the follows again for another bilbo: new 0, appended 0, new generation 0, unchanged 1240, refused 0"
+        );
+    }
 
     #[test]
     fn a_follow_that_does_not_run_says_why_in_one_line() {

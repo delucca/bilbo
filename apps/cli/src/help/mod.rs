@@ -5,8 +5,7 @@ use std::ffi::OsString;
 
 use clap::Command;
 
-use crate::console::args::{usage, with_verbs};
-use crate::console::message::sanitize;
+use crate::console::args::{Misuse, usage_misuse, with_verbs};
 use crate::console::outcome::{Failure, Outcome};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,9 +42,9 @@ pub fn run(root: &Command, words: &[OsString]) -> Result<Outcome, Failure> {
         Request::Page(verb) => page::page(root, &verb).ok_or_else(|| no_page(root, &verb))?,
         Request::NoPage(word) => return Err(no_page(root, &word)),
         Request::Extra(word) => {
-            return Err(usage(
+            return Err(usage_misuse(
                 root,
-                format!("unexpected argument '{}'", sanitize(&word)),
+                &Misuse::quoting(format!("unexpected argument '{word}'"), &[&word]),
                 None,
             ));
         }
@@ -54,13 +53,12 @@ pub fn run(root: &Command, words: &[OsString]) -> Result<Outcome, Failure> {
 }
 
 fn no_page(root: &Command, word: &str) -> Failure {
-    let word = sanitize(word);
     let reason = if word.starts_with('-') {
         format!("unknown option '{word}'")
     } else {
         with_verbs(root, &format!("unknown verb '{word}'"))
     };
-    usage(root, reason, None)
+    usage_misuse(root, &Misuse::quoting(reason, &[word]), None)
 }
 
 #[cfg(test)]

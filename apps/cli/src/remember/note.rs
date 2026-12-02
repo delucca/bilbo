@@ -194,7 +194,7 @@ pub fn answered(
             };
             let mut diagnostics = vec![Message::info(&format!("kept the note as {id}"))];
             if tagged {
-                diagnostics.push(Message::info("tagged 1 entries"));
+                diagnostics.push(Message::info("tagged 1 entry"));
                 diagnostics.extend(new_tags(fresh));
             }
             diagnostics.extend(closing.messages);
@@ -276,7 +276,7 @@ mod tests {
             outcome.stderr_lines(&View::PLAIN),
             [
                 format!("bilbo: kept the note as {ID}"),
-                "bilbo: tagged 1 entries".to_owned(),
+                "bilbo: tagged 1 entry".to_owned(),
                 "bilbo: tag:garden is new".to_owned(),
             ]
         );

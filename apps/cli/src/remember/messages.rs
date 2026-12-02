@@ -4,6 +4,7 @@ use bilbo_store::labels::Tag;
 use crate::console::message::{
     Message, Piece, new_tags, renders_as_written, shell_word, then_command_escaped,
 };
+use crate::console::text::count;
 use crate::console::theme::Mark;
 
 pub fn refusals(outputs: &[Output]) -> Vec<Message> {
@@ -129,9 +130,12 @@ pub fn tagged(output: &Output, fresh: &[Tag]) -> Vec<Message> {
     if output.tagged == 0 {
         return Vec::new();
     }
-    std::iter::once(Message::info(&format!("tagged {} entries", output.tagged)))
-        .chain(new_tags(fresh))
-        .collect()
+    std::iter::once(Message::info(&format!(
+        "tagged {}",
+        count(output.tagged, "entry", "entries")
+    )))
+    .chain(new_tags(fresh))
+    .collect()
 }
 
 #[cfg(test)]
@@ -320,6 +324,15 @@ mod tests {
         let mut passed = item(path, Outcome::Unchanged(id), false);
         passed.forgotten = Some(Met::Own { id, bytes: 64 });
         passed
+    }
+
+    #[test]
+    fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
+        for (tagged, text) in [(1, "tagged 1 entry"), (1240, "tagged 1,240 entries")] {
+            let mut out = output(Vec::new());
+            out.tagged = tagged;
+            assert_eq!(super::tagged(&out, &[])[0].text, text);
+        }
     }
 
     #[test]

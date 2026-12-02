@@ -26,8 +26,8 @@ pub fn left_out(output: &Output) -> Vec<Message> {
         runs: Vec::new(),
         mark: Mark::Info,
         text: sanitize(&format!(
-            "left out {entries} {} of kind {kind}: no reader reads it",
-            if *entries == 1 { "entry" } else { "entries" }
+            "left out {} of kind {kind}: no reader reads it",
+            count(*entries, "entry", "entries")
         )),
         details: Vec::new(),
     });
@@ -68,4 +68,31 @@ pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) ->
     let mut text = message.human_lines(view).join("\n");
     text.push('\n');
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use bilbo_search::work::Output;
+
+    use super::left_out;
+
+    #[test]
+    fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
+        for (entries, text) in [
+            (1, "left out 1 entry of kind pdf: no reader reads it"),
+            (
+                1240,
+                "left out 1,240 entries of kind pdf: no reader reads it",
+            ),
+        ] {
+            let output = Output {
+                entries: 0,
+                chunks: 0,
+                unread: [("pdf".to_owned(), entries)].into(),
+                failed: Vec::new(),
+                index_bytes: 0,
+            };
+            assert_eq!(left_out(&output)[0].text, text);
+        }
+    }
 }

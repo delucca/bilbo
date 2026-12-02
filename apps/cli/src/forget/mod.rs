@@ -10,7 +10,7 @@ use bilbo_store::segments::{Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::{usage, usage_said};
+use crate::console::args::{Misuse, usage_misuse, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::Env;
 use crate::console::message::{Message, ambiguous, notice_message, sanitize};
@@ -48,16 +48,17 @@ Docs: https://github.com/delucca/bilbo/wiki/Commands#forget";
 
 pub type Finish<'a> = dyn Fn(Store, &mut dyn FnMut(&Message)) -> Closing + 'a;
 
-fn request(args: &Args, listed: usize) -> Result<Request, String> {
+fn request(args: &Args, listed: usize) -> Result<Request, Misuse> {
     if args.refs.is_empty() {
-        return Err("missing <ref>".to_owned());
+        return Err(Misuse::new("missing <ref>"));
     }
     let mut targets = Vec::new();
     for text in &args.refs {
-        let parsed = Ref::parse(text).map_err(|malformed| malformed.to_string())?;
+        let parsed = Ref::parse(text).map_err(|malformed| Misuse::new(malformed.to_string()))?;
         if parsed.locator != Locator::default() {
-            return Err(format!(
-                "'{text}' names records; an entry is forgotten whole"
+            return Err(Misuse::quoting(
+                format!("'{text}' names records; an entry is forgotten whole"),
+                &[text],
             ));
         }
         targets.push(parsed.target);
@@ -105,7 +106,7 @@ pub fn run(
     labelled: &Labelled<'_>,
 ) -> Result<Outcome, Failure> {
     let request = request(args, settings.read_matches_listed.value)
-        .map_err(|reason| usage(root, sanitize(&reason), Some("forget")))?;
+        .map_err(|misuse| usage_misuse(root, &misuse, Some("forget")))?;
     let layout = settings.layout();
     let waiting = Options {
         wait: Duration::MAX,
@@ -154,7 +155,7 @@ mod tests {
         let args = Args {
             refs: refs.iter().map(|text| (*text).to_owned()).collect(),
         };
-        request(&args, 5).expect_err("a misuse")
+        request(&args, 5).expect_err("a misuse").reason
     }
 
     #[test]

@@ -3,7 +3,7 @@ use bilbo_search::recall::scope::Unnamed;
 use bilbo_store::labels::Tag;
 use bilbo_store::segments::{Cache, Notice};
 
-use crate::console::text::{Part, Piece as Laid, home, wrap};
+use crate::console::text::{Part, Piece as Laid, count, home, wrap};
 use crate::console::theme::{Mark, Style, paint};
 use crate::console::view::View;
 
@@ -155,7 +155,7 @@ impl Message {
                 lines.push(String::new());
                 continue;
             }
-            let wrapped = lay_out(view, &own, view.columns, INDENT.len(), true);
+            let wrapped = lay_out(view, &own, view.columns, INDENT.len(), true, false);
             for (n, row) in wrapped.into_iter().enumerate() {
                 lines.push(match (index, n) {
                     (0, 0) => format!("{mark}  {row}"),
@@ -180,6 +180,7 @@ impl Message {
                             view.columns.saturating_sub(INDENT.len()),
                             margin,
                             true,
+                            false,
                         );
                         for (n, row) in rows.iter().enumerate() {
                             let row = if n == 0 {
@@ -205,8 +206,9 @@ impl Message {
                         view.columns.saturating_sub(INDENT.len()),
                         0,
                         false,
+                        true,
                     ) {
-                        lines.push(format!("{INDENT}{}", paint(view, Style::Note, &row)));
+                        lines.push(format!("{INDENT}{row}"));
                     }
                 }
                 Detail::Literal(text) => {
@@ -289,6 +291,7 @@ fn lay_out(
     width: usize,
     indent: usize,
     shorten: bool,
+    dim: bool,
 ) -> Vec<String> {
     let mut shown: Vec<(String, Option<Kind>)> = Vec::new();
     let mut before = None;
@@ -320,6 +323,7 @@ fn lay_out(
         .map(|row| {
             row.into_iter()
                 .map(|piece| match piece {
+                    Laid::Words(text) if dim => paint(view, Style::Note, &text),
                     Laid::Words(text) => text,
                     Laid::Whole(text) => match wholes.next() {
                         Some(Kind::Command) => paint(view, Style::Command, &text),
@@ -437,10 +441,6 @@ pub fn line(view: &View, text: &str) -> String {
         .collect()
 }
 
-fn plural(count: u64, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
 pub fn notice_message(notice: &Notice) -> Message {
     match notice {
         Notice::Waiting => plain(
@@ -454,7 +454,8 @@ pub fn notice_message(notice: &Notice) -> Message {
         } => plain(
             Mark::Warning,
             &format!(
-                "cut {bytes} bytes of a torn frame at byte {offset} of {}",
+                "cut {} of a torn frame at byte {offset} of {}",
+                count(*bytes, "byte", "bytes"),
                 path.display()
             ),
         ),
@@ -462,8 +463,8 @@ pub fn notice_message(notice: &Notice) -> Message {
             Mark::Info,
             &format!(
                 "rebuilt the catalog from the store: {} in {}",
-                plural(*entries, "entry", "entries"),
-                plural(*segments, "segment", "segments")
+                count(*entries, "entry", "entries"),
+                count(*segments, "segment", "segments")
             ),
         ),
     }
@@ -1094,7 +1095,7 @@ mod tests {
             given: "YB0D".to_owned(),
             entries: vec![
                 (id(a), label("file:/tmp/old /home/me/a.md")),
-                (id(b), label("file:/n/b.md")),
+                (id(b), label("file:/home/me/my notes/b.md")),
             ],
             listed: 2,
         };
@@ -1102,12 +1103,23 @@ mod tests {
         let warned = ambiguous(&two, Mark::Warning).expect("a message");
         assert_eq!(warned.mark, Mark::Warning);
         assert_eq!(warned.plain_lines(), said.plain_lines());
-        assert!(warned.runs.iter().any(|run| run.kind == super::Kind::Data));
+        for message in [&said, &warned] {
+            let data: Vec<&str> = message
+                .runs
+                .iter()
+                .filter(|run| run.kind == super::Kind::Data)
+                .map(|run| &message.text[run.start..run.end])
+                .collect();
+            assert_eq!(
+                data,
+                ["file:/tmp/old /home/me/a.md", "file:/home/me/my notes/b.md"]
+            );
+        }
         assert_eq!(said.plain_lines(), [format!("bilbo: {two}")]);
         assert_eq!(
             said.plain_lines(),
             [format!(
-                "bilbo: YB0D names 2 entries: {a} (file:/tmp/old /home/me/a.md), {b} (file:/n/b.md); give the id of one"
+                "bilbo: YB0D names 2 entries: {a} (file:/tmp/old /home/me/a.md), {b} (file:/home/me/my notes/b.md); give the id of one"
             )]
         );
         let lines = said.human_lines(&View {
@@ -1138,6 +1150,36 @@ mod tests {
                 .text
                 .ends_with(" and 1 more; give the id of one")
         );
+    }
+
+    #[test]
+    fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
+        let torn = |bytes| Notice::CutTornTail {
+            path: PathBuf::from("/s/open.seg"),
+            offset: 4096,
+            bytes,
+        };
+        let rebuilt = |entries, segments| Notice::RebuiltCatalog { entries, segments };
+        for (notice, text) in [
+            (
+                torn(1),
+                "cut 1 byte of a torn frame at byte 4096 of /s/open.seg",
+            ),
+            (
+                torn(1240),
+                "cut 1,240 bytes of a torn frame at byte 4096 of /s/open.seg",
+            ),
+            (
+                rebuilt(1, 1),
+                "rebuilt the catalog from the store: 1 entry in 1 segment",
+            ),
+            (
+                rebuilt(1240, 3),
+                "rebuilt the catalog from the store: 1,240 entries in 3 segments",
+            ),
+        ] {
+            assert_eq!(notice_message(&notice).text, text);
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgMatches, Command, FromArgMatches};
 
-use crate::console::message::{Message, Piece, sanitize};
+use crate::console::message::{Kind, Message, Piece, Run, sanitize};
 use crate::console::outcome::Failure;
 use crate::console::theme::Mark;
 
@@ -68,6 +68,65 @@ pub fn usage(root: &Command, reason: String, verb: Option<&str>) -> Failure {
         runs: Vec::new(),
         usage,
         page,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Misuse {
+    pub reason: String,
+    pub data: Vec<String>,
+}
+
+impl Misuse {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            data: Vec::new(),
+        }
+    }
+
+    pub fn message(&self) -> Message {
+        let mut message = Message::error(self.reason.clone());
+        message.runs = quoted_runs(&self.reason, &self.data);
+        message
+    }
+
+    pub fn quoting(reason: impl Into<String>, values: &[&str]) -> Self {
+        Self {
+            reason: reason.into(),
+            data: values.iter().map(|value| (*value).to_owned()).collect(),
+        }
+    }
+}
+
+pub fn quoted_runs(reason: &str, data: &[String]) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    let mut from = 0;
+    for value in data {
+        let quoted = format!("'{}'", sanitize(value));
+        if let Some(at) = reason[from..].find(&quoted) {
+            let start = from + at;
+            runs.push(Run {
+                start,
+                end: start + quoted.len(),
+                kind: Kind::Data,
+            });
+            from = start + quoted.len();
+        }
+    }
+    runs
+}
+
+pub fn usage_misuse(root: &Command, misuse: &Misuse, verb: Option<&str>) -> Failure {
+    let reason = sanitize(&misuse.reason);
+    match usage(root, reason.clone(), verb) {
+        Failure::Usage { usage, page, .. } => Failure::Usage {
+            runs: quoted_runs(&reason, &misuse.data),
+            reason,
+            usage,
+            page,
+        },
+        other => other,
     }
 }
 
@@ -489,6 +548,51 @@ mod tests {
             "bilbo recall <query>...\n  bilbo recall --library <query>...\nA note\n  indented",
         );
         assert_eq!(usage_lines(&mut with_note), folded);
+    }
+
+    #[test]
+    fn every_quoted_value_is_shown_exact() {
+        use crate::console::view::View;
+        const VALUE: &str = "it's /home/me/x";
+        let wide = View {
+            paint: false,
+            columns: 1000,
+            home: Some("/home/me"),
+            ..View::HUMAN
+        };
+        let shown = |failure: &Failure| failure.stderr_lines(&wide)[0].clone();
+        let root = bilbo();
+        assert_eq!(
+            shown(&crate::config::unknown_key(&root, VALUE, &["a.b"])),
+            "■  unknown key 'it's /home/me/x'; the keys are a.b"
+        );
+        for (words, head) in [
+            (vec![OsString::from(VALUE)], "unknown verb"),
+            (vec![OsString::from("--it's /home/me/x")], "unknown option"),
+        ] {
+            let failure = crate::help::run(&root, &words).expect_err("a usage error");
+            let line = shown(&failure);
+            assert!(
+                line.contains(&format!("{head} '")) && line.contains("/home/me/x'"),
+                "{line}"
+            );
+            assert!(!line.contains('~'), "{line}");
+        }
+        let misuse = crate::derive::all_kinds(&[VALUE.to_owned()], &["markdown"], "note")
+            .expect_err("an unknown kind");
+        let failure = Failure::Misconfigured(misuse.message());
+        assert_eq!(
+            shown(&failure),
+            "■  derive.all: no reader reads the kind 'it's /home/me/x'; the kinds are markdown"
+        );
+        let said = super::Misuse::quoting(format!("a '{VALUE}' and a '{VALUE}'"), &[VALUE, VALUE])
+            .message();
+        let spans: Vec<&str> = said
+            .runs
+            .iter()
+            .map(|run| &said.text[run.start..run.end])
+            .collect();
+        assert_eq!(spans, ["'it's /home/me/x'", "'it's /home/me/x'"]);
     }
 
     #[test]

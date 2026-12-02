@@ -458,7 +458,7 @@ fn a_session_and_a_file_get_summaries_and_digest_and_read_show_them() {
     put(&scratch, &summarising(&provider.url()));
     let kept = derive(&scratch, &["derive", UUID]);
     assert_eq!(kept.code, 0, "{}", kept.stderr);
-    assert_eq!(kept.stderr.trim_end(), "bilbo: summarised 1 entries");
+    assert_eq!(kept.stderr.trim_end(), "bilbo: summarised 1 entry");
     let file = scratch
         .run(&["read", "01JC5Q3V7XKM4P8R2T6W9YB0DG"])
         .stdout
@@ -469,7 +469,7 @@ fn a_session_and_a_file_get_summaries_and_digest_and_read_show_them() {
         .to_owned();
     let kept = derive(&scratch, &["derive", &file]);
     assert_eq!(kept.code, 0, "{}", kept.stderr);
-    assert_eq!(kept.stderr.trim_end(), "bilbo: summarised 1 entries");
+    assert_eq!(kept.stderr.trim_end(), "bilbo: summarised 1 entry");
     let digest = scratch.run_with_input(
         &["digest"],
         br#"{"session_id":"11111111-2222-4333-8444-555555555555","prompt":"garden beds carrots fence"}"#,

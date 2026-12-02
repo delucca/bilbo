@@ -22,7 +22,7 @@ use bilbo_store::segments::Store;
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::{usage, usage_said};
+use crate::console::args::{Misuse, usage, usage_misuse, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::{Env, Who};
 use crate::console::indexing::Indexing;
@@ -157,9 +157,9 @@ pub fn run(
     let mut named = BTreeSet::new();
     for text in &args.tags {
         let Some(name) = Tag::new(text) else {
-            return Err(usage(
+            return Err(usage_misuse(
                 root,
-                sanitize(&not_a_tag(&format!("--tag '{text}'"))),
+                &Misuse::quoting(not_a_tag(&format!("--tag '{text}'")), &[text]),
                 Some("remember"),
             ));
         };

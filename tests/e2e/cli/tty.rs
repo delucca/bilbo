@@ -242,14 +242,22 @@ fn a_word_wider_than_the_window_is_written_whole() {
         .iter()
         .position(|line| line.contains(&target))
         .unwrap_or_else(|| panic!("the path whole: {lines:?}"));
-    let rest = lines[at].trim_start().trim_end_matches(':');
-    assert_eq!(rest, target, "{lines:?}");
-    let words: Vec<&str> = lines
+    assert_eq!(lines[at], format!("   {target}:"), "{lines:?}");
+    let rejoined: Vec<&str> = lines
         .iter()
-        .flat_map(|line| line.split_whitespace())
-        .skip(1)
+        .map(|line| {
+            line.strip_prefix("■  ")
+                .unwrap_or_else(|| line.trim_start())
+        })
         .collect();
-    assert!(words.join(" ").contains(&format!("{target}:")), "{lines:?}");
+    let piped = scratch.run(&["remember", &target]);
+    assert_eq!(piped.stderr.lines().count(), 1, "{:?}", piped.stderr);
+    let base = piped
+        .stderr
+        .trim_end()
+        .strip_prefix("bilbo: ")
+        .expect("the prefix");
+    assert_eq!(rejoined.join(" "), base);
 }
 
 #[test]

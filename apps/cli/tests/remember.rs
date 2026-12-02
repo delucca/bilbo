@@ -777,7 +777,7 @@ fn a_note_takes_tags_and_stands_with_neither_kind_nor_follow() {
     let run = sandbox.piped(&["-", "--tag", "garden"], b"Mulch the beds.\n");
     assert_eq!(run.code, 0, "{:?}", run.stderr);
     assert!(
-        run.stderr.contains(&"bilbo: tagged 1 entries".to_owned()),
+        run.stderr.contains(&"bilbo: tagged 1 entry".to_owned()),
         "{:?}",
         run.stderr
     );
@@ -1539,7 +1539,7 @@ fn remember_with_a_tag_says_tagged_and_new_and_the_entry_carries_the_tag() {
     assert_eq!(run.stdout.lines().count(), 2);
     assert_eq!(
         run.stderr,
-        ["bilbo: tagged 1 entries", "bilbo: tag:rust is new"]
+        ["bilbo: tagged 1 entry", "bilbo: tag:rust is new"]
     );
     assert_eq!(sandbox.tags(&file), ["tag:rust"]);
 
@@ -1554,7 +1554,7 @@ fn remember_with_a_tag_says_tagged_and_new_and_the_entry_carries_the_tag() {
     sandbox.write("c.md", "three\n");
     let mixed = sandbox.remember_tagged(&["rust", "garden"]);
     assert_eq!(mixed.code, 0, "{:?}", mixed.stderr);
-    assert_eq!(mixed.stderr, ["bilbo: tagged 1 entries"]);
+    assert_eq!(mixed.stderr, ["bilbo: tagged 1 entry"]);
 }
 
 #[test]

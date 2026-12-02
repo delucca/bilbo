@@ -4,7 +4,7 @@ pub mod view;
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{Misuse, usage_misuse};
 use crate::console::message::sanitize;
 use crate::console::outcome::{Failure, Outcome};
 use crate::console::settings::Settings;
@@ -76,12 +76,11 @@ pub fn run(root: &Command, args: Args, settings: &Settings) -> Result<Outcome, F
 }
 
 pub fn unknown_key(root: &Command, name: &str, names: &[&str]) -> Failure {
-    usage(
+    usage_misuse(
         root,
-        format!(
-            "unknown key '{}'; the keys are {}",
-            sanitize(name),
-            names.join(", ")
+        &Misuse::quoting(
+            format!("unknown key '{name}'; the keys are {}", names.join(", ")),
+            &[name],
         ),
         Some("config"),
     )

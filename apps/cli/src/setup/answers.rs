@@ -1512,42 +1512,6 @@ mod tests {
 
     #[test]
     fn a_refusal_gives_the_lines_to_set_by_hand() {
-        {
-            use crate::console::view::View;
-            let long = format!("path = \"/home/me/{}\"", "a".repeat(50));
-            let lines = vec![
-                "add these lines to it:".to_owned(),
-                long.clone(),
-                crate::setup::texts::BY_HAND_NOT_SAVED.to_owned(),
-            ];
-            let said = crate::setup::texts::refused(
-                std::path::Path::new("/c/config.toml"),
-                "it is locked",
-                &lines,
-                &[false, true],
-            );
-            let narrow = View {
-                columns: 40,
-                ..View::HUMAN
-            };
-            let shown = said.human_lines(&narrow);
-            assert!(
-                shown.contains(&format!("   \x1b[2m{long}\x1b[22m")),
-                "{shown:?}"
-            );
-            assert!(
-                shown
-                    .iter()
-                    .any(|line| line.contains("\x1b[36mbilbo setup --ask\x1b[39m")),
-                "{shown:?}"
-            );
-            let plain = said.plain_lines();
-            assert_eq!(plain[2], format!("bilbo: {long}"));
-            assert_eq!(
-                plain[3],
-                format!("bilbo: {}", crate::setup::texts::BY_HAND_NOT_SAVED)
-            );
-        }
         let read = "[[follow]]\npath = \"/home/me/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/home/me/.codex/sessions\"\nkind = \"session\"\n";
         let mut now = now();
         now.follow = file(1);
@@ -1567,6 +1531,58 @@ mod tests {
                 "[[follow]]\npath = \"/home/me/vault\"\nkind = \"markdown\"",
             ]
         );
+        {
+            use crate::console::view::View;
+            let long_path = format!("/home/me/{}", "a".repeat(50));
+            let answers = Answers {
+                follow: edit(&now, &[1], &[follow_of(&long_path, "markdown")]),
+                switches: vec![("setup.agy.enabled", false)],
+                ..asked()
+            };
+            let made = built(read, &now, &answers).expect("built");
+            let mut lines = made.lines.clone();
+            lines.push(crate::setup::texts::BY_HAND_NOT_SAVED.to_owned());
+            let said = crate::setup::texts::refused(
+                std::path::Path::new("/c/config.toml"),
+                "it is locked",
+                &lines,
+                &made.toml,
+            );
+            let narrow = View {
+                columns: 40,
+                ..View::HUMAN
+            };
+            let shown = said.human_lines(&narrow);
+            let whole = format!("path = \"{long_path}\"");
+            assert!(
+                shown.contains(&format!("   \x1b[2m{whole}\x1b[22m")),
+                "{shown:?}"
+            );
+            let ask = shown
+                .iter()
+                .find(|line| line.contains("bilbo setup --ask"))
+                .expect("the retry line");
+            let before = ask.split("\x1b[36m").next().unwrap_or_default();
+            assert_eq!(
+                before.matches("\x1b[2m").count(),
+                before.matches("\x1b[22m").count(),
+                "{ask:?}"
+            );
+            assert!(ask.contains("\x1b[36mbilbo setup --ask\x1b[39m"), "{ask:?}");
+            let roomy = said.human_lines(&View::HUMAN);
+            assert!(
+                roomy
+                    .iter()
+                    .any(|line| line.contains("\x1b[22m\x1b[36mbilbo setup --ask\x1b[39m\x1b[2m")),
+                "{roomy:?}"
+            );
+            let plain = said.plain_lines();
+            assert!(plain.contains(&format!("bilbo: {whole}")));
+            assert_eq!(
+                plain.last().map(String::as_str),
+                Some(format!("bilbo: {}", crate::setup::texts::BY_HAND_NOT_SAVED).as_str())
+            );
+        }
         let mut fresh = now.clone();
         fresh.follow = Origin::Default;
         let ends_empty = Answers {

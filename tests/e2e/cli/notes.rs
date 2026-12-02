@@ -636,7 +636,7 @@ printf 'The quince blooms early.\n' > "$1""#,
     assert_eq!(first(&run), counts(1, 0, 0, 0, 0));
     let id = kept_note(&run);
     assert!(
-        run.stderr.contains("bilbo: tagged 1 entries\n"),
+        run.stderr.contains("bilbo: tagged 1 entry\n"),
         "{}",
         run.stderr
     );

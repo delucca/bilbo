@@ -1055,7 +1055,7 @@ fn dispatch(
                             .map(|reader| reader.kind())
                             .filter(|kind| *kind != notes_kind)
                             .collect();
-                        derive::all_kinds(named, &kinds, notes_kind)
+                        derive::all_kinds(named, &kinds, notes_kind).map_err(|misuse| misuse.reason)
                     };
                     let hand = setup::Hand {
                         kind: follow_kind,

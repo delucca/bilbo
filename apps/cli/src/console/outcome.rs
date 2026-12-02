@@ -125,7 +125,7 @@ impl Outcome {
     ) -> Outcome {
         diagnostics.push(failure.message());
         let exit = match failure {
-            Failure::Usage { .. } | Failure::Config(_) => Exit::Config,
+            Failure::Usage { .. } | Failure::Config(_) | Failure::Misconfigured(_) => Exit::Config,
             Failure::Refused(_) | Failure::Output(_) | Failure::Said(_) => Exit::Refused,
         };
         Outcome::new(plain)
@@ -143,6 +143,7 @@ pub enum Failure {
         page: String,
     },
     Said(Message),
+    Misconfigured(Message),
     Config(String),
     Refused(String),
     Output(String),
@@ -222,7 +223,7 @@ impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Refused(_) | Self::Output(_) | Self::Said(_) => 1,
-            Self::Usage { .. } | Self::Config(_) => 2,
+            Self::Usage { .. } | Self::Config(_) | Self::Misconfigured(_) => 2,
         }
     }
 
@@ -243,7 +244,7 @@ impl Failure {
                 });
                 message
             }
-            Self::Said(message) => message.clone(),
+            Self::Said(message) | Self::Misconfigured(message) => message.clone(),
             Self::Config(text) | Self::Refused(text) | Self::Output(text) => {
                 Message::error(text.clone())
             }

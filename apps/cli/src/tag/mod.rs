@@ -11,7 +11,7 @@ use bilbo_store::segments::{Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::{usage, usage_said};
+use crate::console::args::{Misuse, usage_misuse, usage_said};
 use crate::console::closing::Closer;
 use crate::console::env::Env;
 use crate::console::indexing::Indexing;
@@ -81,7 +81,7 @@ pub fn run(
     indexing: &Indexing<'_>,
     closing: &Closer<'_>,
 ) -> Result<Outcome, Failure> {
-    let misuse = |reason: String| usage(root, sanitize(&reason), Some("tag"));
+    let misuse = |misuse: Misuse| usage_misuse(root, &misuse, Some("tag"));
     match form(args, settings.read_matches_listed.value).map_err(misuse)? {
         Form::Tags => {
             let store = open_read_only(env, settings, settings.store.options())?;
@@ -156,14 +156,17 @@ fn open_read_only(env: &mut Env, settings: &Settings, options: Options) -> Resul
     )?)
 }
 
-fn names(option: &str, texts: &[String]) -> Result<BTreeSet<Tag>, String> {
+fn names(option: &str, texts: &[String]) -> Result<BTreeSet<Tag>, Misuse> {
     texts
         .iter()
-        .map(|text| Tag::new(text).ok_or_else(|| not_a_tag(&format!("{option} '{text}'"))))
+        .map(|text| {
+            Tag::new(text)
+                .ok_or_else(|| Misuse::quoting(not_a_tag(&format!("{option} '{text}'")), &[text]))
+        })
         .collect()
 }
 
-fn form(args: &Args, listed: usize) -> Result<Form, String> {
+fn form(args: &Args, listed: usize) -> Result<Form, Misuse> {
     let options = !args.add.is_empty() || !args.remove.is_empty();
     if args.refs.is_empty() && !options {
         return Ok(Form::Tags);
@@ -174,32 +177,38 @@ fn form(args: &Args, listed: usize) -> Result<Form, String> {
         .find_map(|text| Tag::written(text).map(|tag| (text, tag)))
     {
         let (text, tag) = written;
-        let tag = tag.map_err(|_| not_a_tag(&format!("'{text}'")))?;
+        let tag = tag.map_err(|_| Misuse::quoting(not_a_tag(&format!("'{text}'")), &[text]))?;
         if args.refs.len() > 1 || options {
-            return Err(format!(
+            return Err(Misuse::new(format!(
                 "{text} lists the entries of a tag and takes no other argument"
-            ));
+            )));
         }
         return Ok(Form::Entries(tag));
     }
     let Some(first) = args.refs.first() else {
-        return Err("--add and --remove need an entry: give its ref".to_owned());
+        return Err(Misuse::new(
+            "--add and --remove need an entry: give its ref",
+        ));
     };
     if !options {
-        return Err(format!(
-            "give --add or --remove to change the tags of '{first}'"
+        return Err(Misuse::quoting(
+            format!("give --add or --remove to change the tags of '{first}'"),
+            &[first],
         ));
     }
     let add = names("--add", &args.add)?;
     let remove = names("--remove", &args.remove)?;
     if let Some(both) = add.intersection(&remove).next() {
-        return Err(format!("{both} is both added and removed"));
+        return Err(Misuse::new(format!("{both} is both added and removed")));
     }
     let mut targets = Vec::new();
     for text in &args.refs {
-        let parsed = Ref::parse(text).map_err(|malformed| malformed.to_string())?;
+        let parsed = Ref::parse(text).map_err(|malformed| Misuse::new(malformed.to_string()))?;
         if parsed.locator != Locator::default() {
-            return Err(format!("'{text}' names records; a tag is on an entry"));
+            return Err(Misuse::quoting(
+                format!("'{text}' names records; a tag is on an entry"),
+                &[text],
+            ));
         }
         targets.push(parsed.target);
     }
@@ -243,7 +252,7 @@ mod tests {
 
     fn reason(given: &Args) -> String {
         match form(given, 5) {
-            Err(reason) => reason,
+            Err(misuse) => misuse.reason,
             Ok(Form::Tags | Form::Entries(_) | Form::Change(_)) => panic!("{given:?} is no misuse"),
         }
     }
