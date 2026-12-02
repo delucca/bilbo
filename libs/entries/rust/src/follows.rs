@@ -57,11 +57,25 @@ pub fn keep(
     files: &dyn Files,
     entries: &mut dyn Entries,
 ) -> Result<Vec<Output>, Error> {
-    let mut plans = Vec::new();
     let mut outputs = Vec::new();
+    keep_into(planned, files, entries, &mut outputs)?;
+    Ok(outputs)
+}
+
+/// What was kept before an error stays in `outputs`.
+pub fn keep_into(
+    planned: &[Planned<'_>],
+    files: &dyn Files,
+    entries: &mut dyn Entries,
+    outputs: &mut Vec<Output>,
+) -> Result<(), Error> {
+    let mut plans = Vec::new();
     for planned in planned {
         if let Planned::Ready(_, plan) = planned {
-            outputs.push(remember::keep(plan, files, entries)?);
+            let mut output = Output::unkept(plan);
+            let result = remember::keep_into(plan, files, entries, &mut output);
+            outputs.push(output);
+            result?;
             plans.push(plan);
         }
     }
@@ -70,10 +84,10 @@ pub fn keep(
         .flat_map(|output| &output.items)
         .filter_map(|item| item.carried)
         .collect();
-    for (plan, output) in plans.into_iter().zip(&mut outputs) {
+    for (plan, output) in plans.into_iter().zip(outputs.iter_mut()) {
         withdraw_gone(plan, output, &protected, files, entries)?;
     }
-    Ok(outputs)
+    Ok(())
 }
 
 fn withdraw_gone(

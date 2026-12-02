@@ -1732,6 +1732,35 @@ fn a_replay_counts_the_notes_it_wrote() {
 }
 
 #[test]
+fn a_group_of_two_notes_counts_two_and_a_block_already_applied_counts_none() {
+    let mut world = World::new();
+    world.entry("plain", &["alpha", "beta", "gamma"]);
+    let mut script = Script::new().then(answer("r1-2\nThe user asked.\n\nr3\nDone."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    let files = world.spooled.files.clone();
+    let replayed = world.replay();
+    assert_eq!((replayed.captured, replayed.notes), (1, 2));
+    world.spooled.files = files;
+    let again = world.replay();
+    assert_eq!((again.captured, again.notes), (0, 0));
+}
+
+#[test]
+fn a_replay_that_stops_after_two_notes_hands_back_both() {
+    let mut world = World::new();
+    world.entry("plain", &["alpha", "beta", "gamma"]);
+    let mut script = Script::new().then(answer("r1-2\nThe user asked.\n\nr3\nDone."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    world.spooled.fail_removal = Some(1);
+    let Err(interrupted) = world.try_replay() else {
+        panic!("the removal fails");
+    };
+    assert_eq!((interrupted.written, interrupted.notes), (1, 2));
+}
+
+#[test]
 fn a_replay_that_stops_part_way_hands_back_its_counts() {
     let mut world = World::new();
     world.entry("plain", &["alpha", "beta", "gamma"]);

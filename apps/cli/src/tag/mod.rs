@@ -73,6 +73,18 @@ enum Form {
     Change(Request),
 }
 
+pub fn tags_outcome(found: Vec<bilbo_store::labels::Tagged>) -> Outcome {
+    let outcome = Outcome::new(view::tags(&found, &View::PLAIN));
+    let outcome = if found.is_empty() {
+        outcome.with_diagnostics(vec![Message::nothing("no entry carries a tag")])
+    } else {
+        outcome
+    };
+    outcome
+        .with_human(move |view| view::tags(&found, view))
+        .on_every_terminal()
+}
+
 pub fn run(
     root: &Command,
     args: &Args,
@@ -86,15 +98,7 @@ pub fn run(
         Form::Tags => {
             let store = open_read_only(env, settings, settings.store.options())?;
             let found = store.tags().map_err(|error| Failure::from(&error))?;
-            let outcome = Outcome::new(view::tags(&found, &View::PLAIN));
-            let outcome = if found.is_empty() {
-                outcome.with_diagnostics(vec![Message::nothing("no entry carries a tag")])
-            } else {
-                outcome
-            };
-            Ok(outcome
-                .with_human(move |view| view::tags(&found, view))
-                .on_every_terminal())
+            Ok(tags_outcome(found))
         }
         Form::Entries(tag) => {
             let store = open_read_only(env, settings, settings.store.options())?;

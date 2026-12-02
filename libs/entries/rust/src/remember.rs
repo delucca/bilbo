@@ -311,8 +311,20 @@ pub fn keep(
     entries: &mut dyn Entries,
 ) -> Result<Output, Error> {
     let mut output = Output::unkept(plan);
+    keep_into(plan, files, entries, &mut output)?;
+    Ok(output)
+}
+
+/// What was kept before an error stays in `output`.
+pub fn keep_into(
+    plan: &Plan<'_>,
+    files: &dyn Files,
+    entries: &mut dyn Entries,
+    output: &mut Output,
+) -> Result<(), Error> {
+    *output = Output::unkept(plan);
     let Some(kind) = plan.kind else {
-        return Ok(output);
+        return Ok(());
     };
     output.claimed = u64::try_from(plan.claims.len()).unwrap_or(u64::MAX);
     let mut slot = None;
@@ -363,7 +375,7 @@ pub fn keep(
             recorded,
         });
     }
-    Ok(output)
+    Ok(())
 }
 
 #[derive(Default)]

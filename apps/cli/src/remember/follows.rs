@@ -49,6 +49,14 @@ impl<'k> Pass<'k> {
     pub fn keep(&self, entries: &mut dyn Entries) -> Result<Vec<Output>, remember::Error> {
         follows::keep(&self.planned, &Disk, entries)
     }
+
+    pub fn keep_into(
+        &self,
+        entries: &mut dyn Entries,
+        outputs: &mut Vec<Output>,
+    ) -> Result<(), remember::Error> {
+        follows::keep_into(&self.planned, &Disk, entries, outputs)
+    }
 }
 
 /// The store is opened even when nothing is claimed, so the timer's pass seals and rebuilds; a
@@ -78,16 +86,23 @@ pub fn run(
         }
         Err(error) => return Ok(Outcome::stopped(diagnostics, &Failure::from(error), "")),
     };
-    let outputs = match pass.keep(&mut store) {
-        Ok(outputs) => outputs,
-        Err(error) => {
-            return Ok(Outcome::stopped(
-                diagnostics,
-                &Failure::Refused(sanitize(&error.to_string())),
-                "",
-            ));
+    let mut outputs = Vec::new();
+    if let Err(error) = pass.keep_into(&mut store, &mut outputs) {
+        let outcome = Outcome::stopped(
+            diagnostics,
+            &Failure::Refused(sanitize(&error.to_string())),
+            "",
+        );
+        let totals = view::Totals::of(&outputs);
+        if totals.kept() + totals.updated == 0 {
+            return Ok(outcome);
         }
-    };
+        let run = view::Run {
+            by_hand: false,
+            trouble: true,
+        };
+        return Ok(outcome.with_human(move |out| view::human_totals(&totals, &run, out)));
+    }
     let kept = view::Totals::of(&outputs).kept();
     let closing = finish(
         store,
@@ -256,7 +271,7 @@ fn planned_messages(planned: &[Planned<'_>]) -> Vec<Message> {
     messages
 }
 
-fn outcome(
+pub fn outcome(
     outputs: &[bilbo_entries::remember::Output],
     diagnostics: Vec<Message>,
     failed: bool,

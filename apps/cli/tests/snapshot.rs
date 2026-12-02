@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use bilbo_cli::console::env::Env;
+use bilbo_cli::console::message::Message;
 use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings::{self, Settings};
 use bilbo_cli::console::view::View;
@@ -2114,14 +2115,22 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/refresh-done.human.ansi")
     );
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
+    let skipped = Message::nothing("skipped /notes/gone: no such file or folder");
+    let quiet = bilbo_cli::remember::follows::outcome(&[], vec![skipped.clone()], false);
     assert_eq!(
-        remembered_as(std::slice::from_ref(&nothing), false, false),
+        quiet.stdout(&View::HUMAN),
         include_str!("snapshots/refresh-nothing.human.ansi")
     );
+    assert_eq!(quiet.exit_code(), 0);
+    let unplanned =
+        Message::warning("follow /notes/odd: unknown kind 'pdf'; kinds: markdown, session");
+    let troubled = bilbo_cli::remember::follows::outcome(&[], vec![skipped, unplanned], true);
     assert_eq!(
-        remembered_as(std::slice::from_ref(&nothing), false, true),
+        troubled.stdout(&View::HUMAN),
         include_str!("snapshots/refresh-trouble.human.ansi")
     );
+    assert_eq!(troubled.exit_code(), 1);
+    assert_eq!(troubled.stdout(&View::PLAIN), quiet.stdout(&View::PLAIN));
     assert_eq!(
         remembered_as(std::slice::from_ref(&nothing), true, true),
         ""
@@ -2165,13 +2174,16 @@ fn the_summaries_of_reindex_on_a_terminal() {
 #[test]
 fn the_summaries_of_derive_on_a_terminal() {
     use bilbo_cli::derive::view::{Committed, Ran, human};
-    let counts = |entries, calls, notes, refused, failed| bilbo_derive::run::Counts {
+    let counts = |entries, calls, notes, dropped, failed| bilbo_derive::run::Counts {
         entries,
         calls,
         notes,
-        refused,
+        dropped,
+        refused: 0,
         failed,
-        ..derived()
+        passed: 0,
+        tokens_in: 91_806,
+        tokens_out: 7_340,
     };
     let none = Committed::default();
     let ran = |totals: &bilbo_derive::run::Counts, millis, committed: &Committed, trouble| {
@@ -2212,7 +2224,15 @@ fn the_summaries_of_derive_on_a_terminal() {
         include_str!("snapshots/derive-ended-early.human.ansi")
     );
     assert_eq!(
-        ran(&counts(1, 1, 3, 0, 0), 2_000, &none, true),
+        format!(
+            "{}{}\n",
+            ran(&counts(1, 1, 3, 3, 0), 2_000, &none, true),
+            Message::warning(
+                "dropped a run kept for 01JC5Q3V7XKM4P8R2T6W9YB0DE: the store holds other notes for it now"
+            )
+            .human_lines(&View::HUMAN)
+            .join("\n")
+        ),
         include_str!("snapshots/derive-dropped.human.ansi")
     );
     assert_eq!(
@@ -2274,5 +2294,77 @@ fn recall_says_nothing_matched_in_both_views() {
     assert_eq!(
         both(&outcome.stderr_lines(&View::HUMAN)),
         include_str!("snapshots/recall-nothing.human.ansi")
+    );
+}
+
+fn lines_of(outcome: &bilbo_cli::console::outcome::Outcome, view: &View) -> String {
+    both(&outcome.stderr_lines(view))
+}
+
+#[test]
+fn the_empty_note_says_only_its_diagnostic() {
+    let outcome = bilbo_cli::remember::note::nothing_to_keep(None);
+    assert_eq!(outcome.stdout(&View::HUMAN), "");
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        lines_of(&outcome, &View::PLAIN),
+        include_str!("snapshots/remember-empty-note.txt")
+    );
+    assert_eq!(
+        lines_of(&outcome, &View::HUMAN),
+        include_str!("snapshots/remember-empty-note.human.ansi")
+    );
+}
+
+#[test]
+fn no_tag_says_nothing_there() {
+    let outcome = bilbo_cli::tag::tags_outcome(Vec::new());
+    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(
+        lines_of(&outcome, &View::PLAIN),
+        include_str!("snapshots/tag-none.txt")
+    );
+    assert_eq!(
+        lines_of(&outcome, &View::HUMAN),
+        include_str!("snapshots/tag-none.human.ansi")
+    );
+}
+
+#[test]
+fn derive_off_says_why_in_both_views() {
+    let outcome = bilbo_cli::derive::off("derive.enabled is false");
+    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(
+        lines_of(&outcome, &View::PLAIN),
+        include_str!("snapshots/derive-off.txt")
+    );
+    assert_eq!(
+        lines_of(&outcome, &View::HUMAN),
+        include_str!("snapshots/derive-off.human.ansi")
+    );
+}
+
+#[test]
+fn a_set_key_says_done() {
+    let lines = bilbo_cli::config::set::set_lines(
+        "derive.enabled",
+        "/home/me/.config/bilbo/config.toml",
+        None,
+    );
+    let both_views = |view: &View| {
+        both(
+            &lines
+                .iter()
+                .flat_map(|line| line.lines(view))
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        both_views(&View::PLAIN),
+        include_str!("snapshots/config-set.txt")
+    );
+    assert_eq!(
+        both_views(&View::HUMAN),
+        include_str!("snapshots/config-set.human.ansi")
     );
 }

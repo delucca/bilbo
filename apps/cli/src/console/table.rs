@@ -1,5 +1,5 @@
 use crate::console::message::line;
-use crate::console::text::group;
+use crate::console::text::{group, noun};
 use crate::console::theme::{Style, paint};
 use crate::console::view::View;
 
@@ -32,7 +32,7 @@ impl Cell {
         Self {
             role: Role::Count,
             text: group(number),
-            noun: (if number == 1 { one } else { many }).to_owned(),
+            noun: noun(number, one, many).to_owned(),
         }
     }
 }

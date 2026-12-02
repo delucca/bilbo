@@ -440,6 +440,7 @@ fn a_file_says_when_its_entry_was_given_the_one_it_belongs_to() {
         .file("/t/a.sub.fake", "sub|")
         .modified("/t/a.sub.fake", at(10));
     run(FakeKind::new(), &alone, &mut entries, &request("/t")).expect("the child alone");
+    entries = entries.on("file:/t/a.sub.fake", Script::Unchanged);
     let with_session = Memory::new()
         .file("/t/a.fake", "main|")
         .file("/t/a.sub.fake", "sub|")
@@ -451,6 +452,7 @@ fn a_file_says_when_its_entry_was_given_the_one_it_belongs_to() {
         .iter()
         .find(|item| item.path.ends_with("a.sub.fake"))
         .expect("the child");
+    assert!(matches!(child.outcome, Outcome::Unchanged(_)));
     assert!(child.recorded);
     let touched = Memory::new()
         .file("/t/a.fake", "main|")
@@ -1470,6 +1472,33 @@ fn a_refusal_for_a_held_id_hands_the_label_it_names() {
             ("/t/d-records.fake".to_owned(), None),
         ]
     );
+}
+
+#[test]
+fn a_run_that_stops_hands_back_what_it_kept_before_it_stopped() {
+    let files = Memory::new()
+        .file("/t/a.fake", "x|")
+        .file("/t/b.fake", "y|");
+    let mut entries = FakeEntries::new().on("file:/t/b.fake", Script::Failure);
+    let registry = kinds(FakeKind::new());
+    let plan = bilbo_entries::remember::plan(&request("/t"), &registry, &files).expect("a plan");
+    let mut kept = Output::unkept(&plan);
+    let stopped = bilbo_entries::remember::keep_into(&plan, &files, &mut entries, &mut kept);
+    assert!(stopped.is_err());
+    assert_eq!(kept.tally().new, 1);
+    assert_eq!(kept.items.len(), 1);
+    assert_eq!(kept.claimed, 2);
+
+    let follow = [Follow {
+        path: PathBuf::from("/t"),
+        kind: None,
+    }];
+    let planned = follows::plan(&follow, &registry, &files);
+    let mut entries = FakeEntries::new().on("file:/t/b.fake", Script::Failure);
+    let mut outputs = Vec::new();
+    assert!(follows::keep_into(&planned, &files, &mut entries, &mut outputs).is_err());
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].tally().new, 1);
 }
 
 #[test]

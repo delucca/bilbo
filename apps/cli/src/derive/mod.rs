@@ -296,8 +296,7 @@ pub fn run(
     if !args.dry_run
         && let Err(text) = section.gate(&settings.llm.provider.value)
     {
-        return Ok(Outcome::new("")
-            .with_diagnostics(vec![Message::nothing(&format!("derive is off: {text}"))]));
+        return Ok(off(text));
     }
     let shipped = instruction::shipped();
     let instructions = instruction::in_force(
@@ -341,33 +340,67 @@ pub fn run(
     let mut said = Said::default();
     match go(env, &job, &mut built, &held, &given, &mut said, started) {
         Ok(outcome) => Ok(outcome),
-        Err(failure) => {
-            let Said {
-                lines,
-                plain,
-                committed,
-                ran,
-            } = said;
-            let outcome = Outcome::stopped(lines, &failure, plain);
-            Ok(match ran {
-                Some((totals, millis)) => outcome.with_human(move |out| {
-                    view::human(
-                        &view::Ran {
-                            totals: &totals,
-                            millis,
-                            committed: &committed,
-                            trouble: true,
-                        },
-                        out,
-                    )
-                }),
-                None if committed.changed() => {
-                    outcome.with_human(move |out| view::committed_only(&committed, out))
-                }
-                None => outcome,
-            })
-        }
+        Err(failure) => Ok(stopped_outcome(said, &failure)),
     }
+}
+
+pub fn off(why: &str) -> Outcome {
+    Outcome::new("").with_diagnostics(vec![Message::nothing(&format!("derive is off: {why}"))])
+}
+
+fn stopped_outcome(said: Said, failure: &Failure) -> Outcome {
+    let Said {
+        lines,
+        plain,
+        committed,
+        ran,
+    } = said;
+    let outcome = Outcome::stopped(lines, failure, plain);
+    match ran {
+        Some((totals, millis)) => outcome.with_human(move |out| {
+            view::human(
+                &view::Ran {
+                    totals: &totals,
+                    millis,
+                    committed: &committed,
+                    trouble: true,
+                },
+                out,
+            )
+        }),
+        None if committed.changed() => {
+            outcome.with_human(move |out| view::committed_only(&committed, out))
+        }
+        None => outcome,
+    }
+}
+
+fn ended_outcome(
+    said: &mut Said,
+    (totals, seconds, millis): (Counts, u64, u64),
+    exit: Exit,
+    failed: bool,
+) -> Outcome {
+    let trouble = failed
+        || said
+            .lines
+            .iter()
+            .any(|line| matches!(line.mark, Mark::Warning | Mark::Error));
+    let committed = std::mem::take(&mut said.committed);
+    Outcome::new(view::plain(&totals, seconds))
+        .with_human(move |out| {
+            view::human(
+                &view::Ran {
+                    totals: &totals,
+                    millis,
+                    committed: &committed,
+                    trouble,
+                },
+                out,
+            )
+        })
+        .with_diagnostics(std::mem::take(&mut said.lines))
+        .with_exit(exit)
 }
 
 fn state_of(env: &mut Env, settings: &Settings) -> Result<(PathBuf, fs::File), Failure> {
@@ -547,8 +580,9 @@ fn go(
         return Err(Failure::Config(text.clone()));
     }
     let totals = report.counts;
-    let seconds = started.elapsed().as_secs();
-    let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let elapsed = started.elapsed();
+    let seconds = elapsed.as_secs();
+    let millis = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
     said.plain = view::plain(&totals, seconds);
     said.ran = Some((totals, millis));
     let mut tail: Vec<Message> = report
@@ -619,26 +653,7 @@ fn go(
     if report.counts.failed > 0 || hard || failed {
         exit = Exit::Refused;
     }
-    let trouble = failed
-        || said
-            .lines
-            .iter()
-            .any(|line| matches!(line.mark, Mark::Warning | Mark::Error));
-    let committed = std::mem::take(&mut said.committed);
-    Ok(Outcome::new(view::plain(&totals, seconds))
-        .with_human(move |out| {
-            view::human(
-                &view::Ran {
-                    totals: &totals,
-                    millis,
-                    committed: &committed,
-                    trouble,
-                },
-                out,
-            )
-        })
-        .with_diagnostics(std::mem::take(&mut said.lines))
-        .with_exit(exit))
+    Ok(ended_outcome(said, (totals, seconds, millis), exit, failed))
 }
 
 fn finish(
@@ -1462,6 +1477,7 @@ mod tests {
     use crate::console::message::Message;
     use crate::console::outcome::Failure;
     use crate::console::theme::Mark;
+    use crate::console::view::View;
 
     #[test]
     fn the_dry_runs_scope_line_carries_the_planners_counts() {
@@ -1708,6 +1724,273 @@ mod tests {
             ),
             Vec::<String>::new()
         );
+    }
+
+    fn totals(entries: u64, calls: u64, notes: u64) -> bilbo_derive::run::Counts {
+        bilbo_derive::run::Counts {
+            entries,
+            calls,
+            notes,
+            tokens_in: 120,
+            tokens_out: 40,
+            ..bilbo_derive::run::Counts::default()
+        }
+    }
+
+    fn committed(notes: u64, summaries: u64, retired: u64) -> super::view::Committed {
+        super::view::Committed {
+            notes,
+            summaries,
+            retired,
+            ..super::view::Committed::default()
+        }
+    }
+
+    fn said(
+        lines: Vec<Message>,
+        committed: super::view::Committed,
+        ran: Option<(bilbo_derive::run::Counts, u64)>,
+    ) -> Said {
+        Said {
+            lines,
+            plain: String::new(),
+            committed,
+            ran,
+        }
+    }
+
+    fn person(outcome: &crate::console::outcome::Outcome) -> String {
+        outcome.stdout(&View::HUMAN)
+    }
+
+    #[test]
+    fn every_branch_that_prints_the_plain_summary_prints_the_persons_too() {
+        use super::{ended_outcome, stopped_outcome};
+        use crate::console::outcome::Exit;
+        let counts = totals(1, 1, 2);
+        let early = ended_outcome(
+            &mut said(
+                vec![Message::error("stopped: 3 calls failed in a row")],
+                committed(2, 0, 0),
+                None,
+            ),
+            (counts, 3, 3000),
+            Exit::Refused,
+            false,
+        );
+        assert!(person(&early).starts_with("\x1b[33m▲\x1b[39m  wrote 2 notes\n"));
+        assert_eq!(early.stdout(&View::PLAIN), super::view::plain(&counts, 3));
+        let retired = ended_outcome(
+            &mut said(Vec::new(), committed(0, 0, 1), None),
+            (totals(0, 0, 0), 0, 0),
+            Exit::Success,
+            false,
+        );
+        assert!(person(&retired).starts_with("\x1b[32m◆\x1b[39m  retired 1 summary\n"));
+        let closed = stopped_outcome(
+            said(Vec::new(), committed(3, 0, 0), Some((counts, 2000))),
+            &Failure::Refused("the close failed".to_owned()),
+        );
+        assert!(person(&closed).starts_with("\x1b[33m▲\x1b[39m  wrote 3 notes\n"));
+        assert_eq!(closed.exit_code(), 1);
+        let nothing = stopped_outcome(
+            said(Vec::new(), committed(0, 0, 0), None),
+            &Failure::Refused("the scope cannot be trusted".to_owned()),
+        );
+        assert_eq!(person(&nothing), "");
+        let unlogged = ended_outcome(
+            &mut said(
+                vec![Message::warning("the calls were not logged: full")],
+                committed(2, 0, 0),
+                None,
+            ),
+            (counts, 1, 1000),
+            Exit::Success,
+            false,
+        );
+        assert!(person(&unlogged).starts_with("\x1b[33m▲\x1b[39m  wrote 2 notes\n"));
+        assert_eq!(unlogged.exit_code(), 0);
+    }
+
+    #[test]
+    fn each_outcome_has_its_mark_and_its_first_line() {
+        use super::view::{Ran, human};
+        let run = |counts: &bilbo_derive::run::Counts,
+                   millis,
+                   committed: &super::view::Committed,
+                   trouble| {
+            human(
+                &Ran {
+                    totals: counts,
+                    millis,
+                    committed,
+                    trouble,
+                },
+                &View::HUMAN,
+            )
+        };
+        let wrote = committed(31, 0, 0);
+        let done = run(&totals(3, 4, 31), 48_000, &wrote, false);
+        assert!(done.starts_with("\x1b[32m◆\x1b[39m  wrote 31 notes\n"));
+        assert!(done.contains("in 48s"), "{done:?}");
+        let none = committed(0, 0, 0);
+        let quiet = run(&totals(0, 0, 0), 0, &none, false);
+        assert_eq!(quiet, "\x1b[2m◇\x1b[22m  wrote no notes\n");
+        let failed = run(&totals(1, 1, 0), 125_000, &none, true);
+        assert!(failed.starts_with("\x1b[33m▲\x1b[39m  wrote no notes\n"));
+        assert!(failed.contains("in 2m 5s"), "{failed:?}");
+    }
+
+    #[test]
+    fn a_span_is_shown_from_its_milliseconds_and_the_pipe_keeps_whole_seconds() {
+        use super::view::{Ran, human, plain};
+        let counts = totals(1, 1, 1);
+        let none = committed(0, 0, 0);
+        for (millis, seconds, shown) in [(800u64, 0u64, "in 0.8s"), (48_200, 48, "in 48s")] {
+            let text = human(
+                &Ran {
+                    totals: &counts,
+                    millis,
+                    committed: &none,
+                    trouble: false,
+                },
+                &View::HUMAN,
+            );
+            assert!(text.contains(shown), "{text:?}");
+            assert!(plain(&counts, seconds).contains(&format!("seconds {seconds}")));
+        }
+    }
+
+    #[test]
+    fn the_first_line_names_what_the_replays_committed() {
+        let first = |wrote: super::view::Committed| {
+            let counts = totals(1, 0, 0);
+            let text = super::view::human(
+                &super::view::Ran {
+                    totals: &counts,
+                    millis: 0,
+                    committed: &wrote,
+                    trouble: false,
+                },
+                &View::HUMAN,
+            );
+            text.lines().next().unwrap_or_default().to_owned()
+        };
+        assert_eq!(
+            first(committed(2, 1, 0)),
+            "\x1b[32m◆\x1b[39m  wrote 2 notes"
+        );
+        assert_eq!(
+            first(committed(0, 1, 0)),
+            "\x1b[32m◆\x1b[39m  wrote 1 summary"
+        );
+        assert_eq!(
+            first(committed(0, 0, 2)),
+            "\x1b[32m◆\x1b[39m  retired 2 summaries"
+        );
+        let mut tagged = committed(0, 0, 0);
+        tagged.tagged.insert(Id::from_bytes([1; 16]));
+        assert_eq!(first(tagged.clone()), "\x1b[32m◆\x1b[39m  updated 1 entry");
+        let twice = bilbo_derive::run::Replayed {
+            tagged_ids: vec![Id::from_bytes([1; 16])],
+            ..Default::default()
+        };
+        let both = bilbo_derive::run::Replayed {
+            tagged_ids: vec![Id::from_bytes([1; 16]), Id::from_bytes([2; 16])],
+            ..Default::default()
+        };
+        let mut across = committed(0, 0, 0);
+        across.replayed(&twice);
+        across.replayed(&both);
+        assert_eq!(first(across), "\x1b[32m◆\x1b[39m  updated 2 entries");
+        assert_eq!(
+            first(committed(0, 0, 0)),
+            "\x1b[2m◇\x1b[22m  wrote no notes"
+        );
+    }
+
+    #[test]
+    fn the_first_line_counts_the_store_and_not_the_answers() {
+        use super::view::{Ran, counts as plain_counts, human, plain};
+        let answered = bilbo_derive::run::Counts {
+            entries: 1,
+            calls: 1,
+            notes: 3,
+            tokens_in: 120,
+            tokens_out: 40,
+            ..bilbo_derive::run::Counts::default()
+        };
+        let dropped = human(
+            &Ran {
+                totals: &answered,
+                millis: 2000,
+                committed: &committed(0, 0, 0),
+                trouble: true,
+            },
+            &View::HUMAN,
+        );
+        assert!(dropped.starts_with("\x1b[33m▲\x1b[39m  wrote no notes\n"));
+        assert_eq!(
+            plain_counts(&answered),
+            "entries 1, calls 1, notes 3, dropped 0, refused 0, failed 0"
+        );
+        assert!(plain(&answered, 2).ends_with("tokens in 120, tokens out 40, seconds 2\n"));
+        let idle = bilbo_derive::run::Counts::default();
+        let earlier = human(
+            &Ran {
+                totals: &idle,
+                millis: 0,
+                committed: &committed(2, 0, 0),
+                trouble: false,
+            },
+            &View::HUMAN,
+        );
+        assert!(earlier.starts_with("\x1b[32m◆\x1b[39m  wrote 2 notes\n"));
+        assert_eq!(
+            plain(&idle, 0),
+            "entries 0, calls 0, notes 0, dropped 0, refused 0, failed 0\ntokens in 0, tokens out 0, seconds 0\n"
+        );
+        let found = human(
+            &Ran {
+                totals: &answered,
+                millis: 0,
+                committed: &committed(0, 0, 0),
+                trouble: false,
+            },
+            &View::HUMAN,
+        );
+        assert!(found.starts_with("\x1b[2m◇\x1b[22m  wrote no notes\n"));
+        let part = human(
+            &Ran {
+                totals: &answered,
+                millis: 0,
+                committed: &committed(1, 0, 0),
+                trouble: true,
+            },
+            &View::HUMAN,
+        );
+        assert!(part.starts_with("\x1b[33m▲\x1b[39m  wrote 1 note\n"));
+    }
+
+    #[test]
+    fn a_run_that_stops_after_its_first_replay_wrote_says_what_it_wrote() {
+        use super::stopped_outcome;
+        for failure in [
+            "a later capture failed",
+            "the tokenizer could not be loaded",
+        ] {
+            let outcome = stopped_outcome(
+                said(Vec::new(), committed(1, 0, 0), None),
+                &Failure::Refused(failure.to_owned()),
+            );
+            assert_eq!(person(&outcome), "\x1b[33m▲\x1b[39m  wrote 1 note\n");
+            assert_eq!(outcome.stdout(&View::PLAIN), "");
+            assert_eq!(outcome.exit_code(), 1);
+            assert_eq!(
+                outcome.stderr_lines(&View::PLAIN),
+                [format!("bilbo: {failure}")]
+            );
+        }
     }
 
     #[test]

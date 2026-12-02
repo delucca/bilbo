@@ -833,6 +833,30 @@ fn a_replay_declares_the_picks_as_a_models_and_ends_the_asking_in_one_write() {
     );
 }
 
+#[test]
+fn two_entries_tagged_hand_back_both_ids_and_an_interruption_the_one_written() {
+    for stop in [false, true] {
+        let mut world = tagging(&["garden"]);
+        let first = noted(&mut world, &["aaaa"]);
+        let second = noted(&mut world, &["bbbb"]);
+        picked(&mut world, first, &["garden"], false);
+        picked(&mut world, second, &["garden"], false);
+        if stop {
+            world.memo.fail_answer = Some(1);
+            let Err(interrupted) = world.try_replay() else {
+                panic!("the answer fails");
+            };
+            assert_eq!((interrupted.tagged, interrupted.tagged_ids.len()), (1, 1));
+        } else {
+            let replayed = world.replay();
+            assert_eq!(replayed.tagged, 2);
+            assert_eq!(replayed.tagged_ids.len(), 2);
+            assert!(replayed.tagged_ids.contains(&first));
+            assert!(replayed.tagged_ids.contains(&second));
+        }
+    }
+}
+
 fn picked(world: &mut World, parent: Id, picks: &[&str], takes_back: bool) {
     let block = tags::block::Block {
         entry: parent,

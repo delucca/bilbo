@@ -74,7 +74,8 @@ pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) ->
 mod tests {
     use bilbo_search::work::Output;
 
-    use super::left_out;
+    use super::{human, left_out};
+    use crate::console::view::View;
 
     #[test]
     fn the_count_is_singular_at_one_and_grouped_at_a_thousand() {
@@ -94,5 +95,67 @@ mod tests {
             };
             assert_eq!(left_out(&output)[0].text, text);
         }
+    }
+
+    fn indexed(entries: u64, chunks: u64, unread: u64, failed: bool, bytes: u64) -> Output {
+        Output {
+            entries,
+            chunks,
+            unread: if unread > 0 {
+                [("pdf".to_owned(), unread)].into()
+            } else {
+                Default::default()
+            },
+            failed: if failed {
+                vec![(
+                    bilbo_store::id::Id::from_bytes([7; 16]),
+                    "damaged".to_owned(),
+                )]
+            } else {
+                Vec::new()
+            },
+            index_bytes: bytes,
+        }
+    }
+
+    fn first(text: &str) -> &str {
+        text.lines().next().unwrap_or_default()
+    }
+
+    #[test]
+    fn each_outcome_has_its_mark_and_its_first_line() {
+        let done = human(&indexed(2, 1, 0, false, 4933), 700, false, &View::HUMAN);
+        assert_eq!(
+            done,
+            "\x1b[32m◆\x1b[39m  indexed 2 entries\n   \x1b[2m1 chunk\x1b[22m\n   \x1b[2m4.8 KiB index in 0.7s\x1b[22m\n"
+        );
+        let one = human(&indexed(1, 3, 0, false, 10), 0, false, &View::HUMAN);
+        assert_eq!(first(&one), "\x1b[32m◆\x1b[39m  indexed 1 entry");
+        let failed = human(&indexed(2, 1, 0, true, 10), 0, false, &View::HUMAN);
+        assert_eq!(first(&failed), "\x1b[33m▲\x1b[39m  indexed 2 entries");
+        assert!(failed.contains("1 failed"));
+        let empty = human(&indexed(0, 0, 0, false, 10), 0, false, &View::HUMAN);
+        assert_eq!(first(&empty), "\x1b[2m○\x1b[22m  nothing to index");
+    }
+
+    #[test]
+    fn the_measure_line_is_whole_or_absent() {
+        let none = human(&indexed(0, 0, 0, false, 0), 0, false, &View::HUMAN);
+        assert!(
+            none.ends_with("   \x1b[2m0 bytes index in 0.0s\x1b[22m\n"),
+            "{none:?}"
+        );
+        let some = human(&indexed(1, 1, 0, false, 1), 1, false, &View::HUMAN);
+        assert!(some.contains("1 byte index in 0.0s"), "{some:?}");
+    }
+
+    #[test]
+    fn nothing_indexed_is_not_an_empty_store() {
+        let unread = human(&indexed(0, 0, 2, false, 10), 5, false, &View::HUMAN);
+        assert_eq!(first(&unread), "\x1b[2m○\x1b[22m  nothing to index");
+        assert!(unread.contains("2 unread"));
+        let refused = human(&indexed(2, 1, 0, false, 10), 5, true, &View::HUMAN);
+        assert_eq!(first(&refused), "\x1b[33m▲\x1b[39m  indexed 2 entries");
+        assert!(!unread.contains("kept yet"));
     }
 }

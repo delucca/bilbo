@@ -349,7 +349,10 @@ fn keep_files(
         } else {
             tag::unused(&plan.tags.tags, &store).map_err(|error| refused(&error))?
         };
-        let output = remember::keep(&plan, &Disk, &mut store).map_err(|error| refused(&error))?;
+        let mut output = Output::unkept(&plan);
+        if let Err(error) = remember::keep_into(&plan, &Disk, &mut store, &mut output) {
+            return Ok(stopped(output, &refused(&error)));
+        }
         notes = tagged(&output, &fresh);
         let kept = view::Totals::of(std::slice::from_ref(&output)).kept();
         let closing = follows::finish(
@@ -377,6 +380,19 @@ fn keep_files(
         }
     }
     Ok(outcome(output, notes, closing, config))
+}
+
+fn stopped(output: Output, failure: &Failure) -> Outcome {
+    let outcome = Outcome::stopped(Vec::new(), failure, "");
+    let totals = view::Totals::of(std::slice::from_ref(&output));
+    if totals.kept() + totals.updated == 0 {
+        return outcome;
+    }
+    let run = view::Run {
+        by_hand: true,
+        trouble: true,
+    };
+    outcome.with_human(move |view| view::human(&output, &run, view))
 }
 
 fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) -> Outcome {
@@ -481,5 +497,80 @@ mod tests {
                 "bilbo: the close failed",
             ]
         );
+    }
+
+    fn unchanged_item() -> Output {
+        let mut out = refused_after_the_way_back();
+        out.items[0].outcome =
+            Outcome::Unchanged(Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id"));
+        out.items[0].forgotten = None;
+        out
+    }
+
+    #[test]
+    fn a_follow_whose_folder_could_not_be_synced_is_trouble_through_the_caller() {
+        let synced = Closing {
+            messages: vec![Message::warning(
+                "saved the follow in /c/config.toml; its folder could not be synced: no sync",
+            )],
+            failed: false,
+            refused: false,
+        };
+        let said = outcome(unchanged_item(), Vec::new(), synced, false);
+        assert_eq!(said.exit_code(), 0);
+        assert!(
+            said.stdout(&View::HUMAN)
+                .starts_with("\x1b[33m▲\x1b[39m  nothing new to remember\n")
+        );
+        assert_eq!(
+            said.stderr_lines(&View::PLAIN),
+            ["bilbo: saved the follow in /c/config.toml; its folder could not be synced: no sync"]
+        );
+        let mut refused = refused_after_the_way_back();
+        refused.items.push(unchanged_item().items.remove(0));
+        refused.claimed = 2;
+        let synced = Closing {
+            messages: vec![Message::warning(
+                "saved the follow in /c/config.toml; its folder could not be synced: no sync",
+            )],
+            failed: false,
+            refused: false,
+        };
+        let both = outcome(refused, Vec::new(), synced, false);
+        assert_eq!(both.exit_code(), 1);
+        assert!(both.stdout(&View::HUMAN).starts_with("\x1b[33m▲\x1b[39m  "));
+        let lines = both.stderr_lines(&View::PLAIN);
+        assert!(lines[0].starts_with("bilbo: refused /home/me/notes/a.md"));
+        assert!(
+            lines
+                .last()
+                .is_some_and(|line| line.contains("could not be synced"))
+        );
+    }
+
+    #[test]
+    fn a_run_that_stops_after_it_kept_something_keeps_its_summary() {
+        use super::stopped;
+        use crate::console::outcome::Failure;
+        let mut kept = refused_after_the_way_back();
+        kept.items[0].outcome =
+            Outcome::New(Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id"));
+        kept.items[0].forgotten = None;
+        let said = stopped(kept, &Failure::Refused("the store stopped".to_owned()));
+        assert_eq!(said.exit_code(), 1);
+        assert!(
+            said.stdout(&View::HUMAN)
+                .starts_with("\x1b[33m▲\x1b[39m  remembered 1 entry\n")
+        );
+        assert_eq!(said.stdout(&View::PLAIN), "");
+        assert_eq!(
+            said.stderr_lines(&View::PLAIN),
+            ["bilbo: the store stopped"]
+        );
+        let none = stopped(
+            unchanged_item(),
+            &Failure::Refused("the store stopped".to_owned()),
+        );
+        assert_eq!(none.stdout(&View::HUMAN), "");
     }
 }

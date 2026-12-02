@@ -12,8 +12,12 @@ pub fn group(number: u64) -> String {
     grouped
 }
 
+pub fn noun<'a>(number: u64, one: &'a str, many: &'a str) -> &'a str {
+    if number == 1 { one } else { many }
+}
+
 pub fn count(number: u64, one: &str, many: &str) -> String {
-    format!("{} {}", group(number), if number == 1 { one } else { many })
+    format!("{} {}", group(number), noun(number, one, many))
 }
 
 pub fn size(bytes: u64) -> String {

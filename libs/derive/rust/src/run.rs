@@ -1,7 +1,7 @@
 use bilbo_store::labels::{CaptureLabel, Tags};
 use std::time::{Duration, SystemTime};
 
-use bilbo_store::entries::{Capture, Entries};
+use bilbo_store::entries::{Capture, Captured, Entries};
 use bilbo_store::id::Id;
 use bilbo_store::opaque;
 
@@ -2108,7 +2108,7 @@ fn replay_group(
             bytes.push(b'\n');
             ends.push(bytes.len());
         }
-        entries.capture(&Capture {
+        let captured = entries.capture(&Capture {
             label: &label,
             kind: format.kind,
             id: None,
@@ -2118,8 +2118,15 @@ fn replay_group(
             ends: &ends,
             tags: &Tags::default(),
         })?;
-        let notes = ours
+        let written = match captured {
+            Captured::Unchanged(_) => 0,
+            Captured::New(kept) | Captured::Appended(kept) | Captured::NewGeneration(kept) => {
+                usize::try_from(kept.records.count).unwrap_or(usize::MAX)
+            }
+        };
+        let notes = kept
             .iter()
+            .skip(kept.len().saturating_sub(written))
             .filter(|record| (format.read)(record).is_some())
             .count();
         return Ok(Group::Captured(u64::try_from(notes).unwrap_or(u64::MAX)));

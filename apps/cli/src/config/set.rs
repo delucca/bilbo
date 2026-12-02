@@ -45,6 +45,16 @@ fn names_a_folder(name: &str) -> bool {
     folder_variables().contains(&name)
 }
 
+pub fn set_lines(key: &str, shown: &str, unsynced: Option<&str>) -> Vec<Message> {
+    let mut diagnostics = vec![Message::done(&format!("set {key} in {shown}"))];
+    if let Some(failed) = unsynced {
+        diagnostics.push(Message::warning(&format!(
+            "{shown}'s folder could not be synced: {failed}"
+        )));
+    }
+    diagnostics
+}
+
 fn refused(place: &Place<'_>, why: &Why<'_>) -> Outcome {
     let (text, line) = place.said(why);
     Outcome::new(line)
@@ -115,12 +125,7 @@ pub fn run(
         Ok(unsynced) => unsynced,
         Err(error) => return stop(Why::Refused(&error.to_string())),
     };
-    let mut diagnostics = vec![Message::done(&format!("set {key} in {shown}"))];
-    if let Some(failed) = unsynced {
-        diagnostics.push(Message::warning(&format!(
-            "{shown}'s folder could not be synced: {failed}"
-        )));
-    }
+    let mut diagnostics = set_lines(key, &shown, unsynced.as_deref());
     let folders = |name: &str| {
         if names_a_folder(name) {
             var(name)
