@@ -1,7 +1,8 @@
-use bilbo_entries::remember::{Output, Tally};
+use bilbo_entries::remember::{Item, Met, Outcome, Output, Tally};
 
-use crate::console::message::{Detail, Message};
-use crate::console::text::group;
+use crate::console::message::Message;
+use crate::console::summary::Summary;
+use crate::console::text::{count, size};
 use crate::console::theme::Mark;
 use crate::console::view::View;
 
@@ -12,6 +13,7 @@ pub struct Totals {
     pub records: u64,
     pub raw_bytes: u64,
     pub stored_bytes: u64,
+    pub updated: u64,
 }
 
 impl Totals {
@@ -28,6 +30,7 @@ impl Totals {
             totals.records += output.records;
             totals.raw_bytes += output.raw_bytes;
             totals.stored_bytes += output.stored_bytes;
+            totals.updated += output.items.iter().filter(|item| updated(item)).count() as u64;
         }
         totals
     }
@@ -37,12 +40,32 @@ impl Totals {
     }
 }
 
+pub struct Run {
+    pub by_hand: bool,
+    pub trouble: bool,
+}
+
+pub fn troubled(lines: &[Message], close: bool) -> bool {
+    close
+        || lines
+            .iter()
+            .any(|line| matches!(line.mark, Mark::Warning | Mark::Error))
+}
+
+fn updated(item: &Item) -> bool {
+    matches!(item.outcome, Outcome::Unchanged(_) | Outcome::Refused(_))
+        && (item.moved.is_some()
+            || matches!(item.forgotten, Some(Met::Again { .. }))
+            || item.tagged
+            || item.recorded)
+}
+
 pub fn plain(output: &Output) -> String {
     plain_totals(&Totals::of(std::slice::from_ref(output)))
 }
 
-pub fn human(output: &Output, view: &View) -> String {
-    human_totals(&Totals::of(std::slice::from_ref(output)), view)
+pub fn human(output: &Output, run: &Run, view: &View) -> String {
+    human_totals(&Totals::of(std::slice::from_ref(output)), run, view)
 }
 
 pub fn counts(totals: &Totals) -> String {
@@ -63,46 +86,47 @@ pub fn plain_totals(totals: &Totals) -> String {
     )
 }
 
-pub fn human_totals(totals: &Totals, view: &View) -> String {
-    let tally = &totals.tally;
+pub fn human_totals(totals: &Totals, run: &Run, view: &View) -> String {
+    if run.by_hand && totals.claimed == 0 {
+        return String::new();
+    }
     let kept = totals.kept();
-    let mark = if totals.claimed == 0 || tally.refused > 0 {
+    let changed = kept > 0 || totals.updated > 0;
+    let mark = if run.trouble {
         Mark::Warning
-    } else if kept > 0 {
+    } else if changed {
         Mark::Done
+    } else if totals.claimed > 0 {
+        Mark::Same
     } else {
-        Mark::Info
+        Mark::Nothing
     };
-    let text = if totals.claimed == 0 {
-        "Nothing to keep".to_owned()
-    } else if kept > 0 {
-        let noun = if kept == 1 { "entry" } else { "entries" };
-        format!("Remembered {} {noun}", group(kept))
+    let clause = if kept > 0 {
+        format!("remembered {}", count(kept, "entry", "entries"))
+    } else if totals.updated > 0 {
+        format!("updated {}", count(totals.updated, "entry", "entries"))
+    } else if totals.claimed > 0 {
+        "nothing new to remember".to_owned()
     } else {
-        "Nothing new to remember".to_owned()
+        "nothing to keep".to_owned()
     };
-    let message = Message {
-        runs: Vec::new(),
-        mark,
-        text,
-        details: vec![
-            Detail::Text(format!(
-                "{} new, {} appended, {} new generation, {} unchanged, {} refused",
-                group(tally.new),
-                group(tally.appended),
-                group(tally.new_generation),
-                group(tally.unchanged),
-                group(tally.refused),
-            )),
-            Detail::Text(format!(
-                "{} records, {} raw bytes, {} stored bytes",
-                group(totals.records),
-                group(totals.raw_bytes),
-                group(totals.stored_bytes),
-            )),
-        ],
-    };
-    let mut text = message.human_lines(view).join("\n");
+    let tally = &totals.tally;
+    let mut summary = Summary::new(mark, clause).counts(&[
+        (tally.new, "new", "new"),
+        (tally.appended, "appended", "appended"),
+        (tally.new_generation, "new generation", "new generation"),
+        (tally.unchanged, "unchanged", "unchanged"),
+        (tally.refused, "refused", "refused"),
+    ]);
+    if totals.records > 0 {
+        summary = summary.measure(format!(
+            "{}, {} raw, {} stored",
+            count(totals.records, "record", "records"),
+            size(totals.raw_bytes),
+            size(totals.stored_bytes)
+        ));
+    }
+    let mut text = summary.message().human_lines(view).join("\n");
     text.push('\n');
     text
 }
@@ -114,7 +138,7 @@ mod tests {
     use bilbo_entries::remember::{Item, Outcome, Output};
     use bilbo_store::id::Id;
 
-    use super::{Totals, human, plain, plain_totals};
+    use super::{Run, Totals, human, plain, plain_totals};
     use crate::console::view::View;
 
     fn output(claimed: u64, outcomes: Vec<Outcome>) -> Output {
@@ -132,6 +156,8 @@ mod tests {
                     withdrew: None,
                     forgotten: None,
                     held_by: None,
+                    tagged: false,
+                    recorded: false,
                 })
                 .collect(),
             records: 3,
@@ -162,27 +188,127 @@ mod tests {
         );
     }
 
+    fn said(output: &Output, by_hand: bool, trouble: bool) -> String {
+        let run = Run { by_hand, trouble };
+        human(output, &run, &View::HUMAN)
+    }
+
     #[test]
-    fn the_headline_and_mark_follow_what_was_kept() {
+    fn each_outcome_has_its_mark_and_its_first_line() {
         let cases = [
-            (output(0, vec![]), "\x1b[33m▲\x1b[39m  Nothing to keep\n"),
             (
-                output(2, vec![Outcome::New(id()), Outcome::Refused("x".into())]),
-                "\x1b[33m▲\x1b[39m  Remembered 1 entry\n",
+                output(2, vec![Outcome::New(id()), Outcome::Appended(id())]),
+                false,
+                "\x1b[32m◆\x1b[39m  remembered 2 entries\n   \x1b[2m1 new, 1 appended\x1b[22m\n   \x1b[2m3 records, 40 bytes raw, 50 bytes stored\x1b[22m\n",
+            ),
+            (
+                output(1, vec![Outcome::New(id())]),
+                false,
+                "\x1b[32m◆\x1b[39m  remembered 1 entry\n   \x1b[2m1 new\x1b[22m\n   \x1b[2m3 records, 40 bytes raw, 50 bytes stored\x1b[22m\n",
+            ),
+            (
+                output(2, vec![Outcome::Unchanged(id()), Outcome::Unchanged(id())]),
+                true,
+                "\x1b[2m◇\x1b[22m  nothing new to remember\n   \x1b[2m2 unchanged\x1b[22m\n   \x1b[2m3 records, 40 bytes raw, 50 bytes stored\x1b[22m\n",
+            ),
+        ];
+        for (output, _, expected) in cases {
+            assert_eq!(said(&output, true, false), expected.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_run_by_hand_that_claimed_nothing_prints_no_summary_and_a_pass_says_so() {
+        let nothing = output(0, vec![]);
+        assert_eq!(said(&nothing, true, false), "");
+        assert_eq!(said(&nothing, true, true), "");
+        assert!(said(&nothing, false, false).starts_with("\x1b[2m○\x1b[22m  nothing to keep\n"));
+    }
+
+    #[test]
+    fn the_mark_is_the_first_of_trouble_change_nothing_to_do_nothing_there() {
+        let mark = |text: String| text.lines().next().unwrap_or_default().to_owned();
+        let tagged = |outcome| {
+            let mut out = output(1, vec![outcome]);
+            out.items[0].tagged = true;
+            out
+        };
+        let rows = [
+            (
+                output(0, vec![]),
+                false,
+                true,
+                "\x1b[33m▲\x1b[39m  nothing to keep",
             ),
             (
                 output(2, vec![Outcome::New(id()), Outcome::Appended(id())]),
-                "\x1b[32m◆\x1b[39m  Remembered 2 entries\n",
+                true,
+                true,
+                "\x1b[33m▲\x1b[39m  remembered 2 entries",
+            ),
+            (
+                tagged(Outcome::Unchanged(id())),
+                true,
+                false,
+                "\x1b[32m◆\x1b[39m  updated 1 entry",
             ),
             (
                 output(1, vec![Outcome::Unchanged(id())]),
-                "\x1b[34m●\x1b[39m  Nothing new to remember\n",
+                true,
+                true,
+                "\x1b[33m▲\x1b[39m  nothing new to remember",
+            ),
+            (
+                output(1, vec![Outcome::Unchanged(id())]),
+                true,
+                false,
+                "\x1b[2m◇\x1b[22m  nothing new to remember",
             ),
         ];
-        for (output, headline) in cases {
-            let text = human(&output, &View::HUMAN);
-            assert!(text.starts_with(headline), "{text:?} vs {headline:?}");
+        for (output, by_hand, trouble, first) in rows {
+            let by_hand = by_hand && output.claimed > 0;
+            assert_eq!(mark(said(&output, by_hand, trouble)), first);
         }
+        assert!(!mark(said(&tagged(Outcome::Unchanged(id())), true, false)).contains("nothing"));
+    }
+
+    #[test]
+    fn an_entry_updated_is_counted_once() {
+        let mut out = output(4, vec![Outcome::Unchanged(id()); 4]);
+        out.items[0].moved = Some(bilbo_entries::remember::Moved {
+            id: id(),
+            from: bilbo_store::labels::CaptureLabel::new("file:/n/old.md".to_owned())
+                .expect("a label"),
+            bytes: 1,
+        });
+        out.items[0].tagged = true;
+        out.items[1].tagged = true;
+        out.items[2].forgotten = Some(bilbo_entries::remember::Met::Again { id: id(), bytes: 1 });
+        out.items[3].recorded = true;
+        assert_eq!(Totals::of(std::slice::from_ref(&out)).updated, 4);
+        assert!(said(&out, true, false).starts_with("\x1b[32m◆\x1b[39m  updated 4 entries"));
+        let mut kept = output(1, vec![Outcome::New(id())]);
+        kept.items[0].tagged = true;
+        assert_eq!(Totals::of(std::slice::from_ref(&kept)).updated, 0);
+        let mut refused = output(1, vec![Outcome::Refused("x".into())]);
+        refused.items[0].forgotten =
+            Some(bilbo_entries::remember::Met::Again { id: id(), bytes: 1 });
+        assert_eq!(Totals::of(std::slice::from_ref(&refused)).updated, 1);
+        let mut only = output(1, vec![Outcome::Unchanged(id())]);
+        only.items[0].recorded = true;
+        assert!(said(&only, true, false).starts_with("\x1b[32m◆\x1b[39m  updated 1 entry"));
+    }
+
+    #[test]
+    fn the_measure_line_is_whole_or_absent() {
+        let mut none = output(1, vec![Outcome::Unchanged(id())]);
+        none.records = 0;
+        assert!(!said(&none, true, false).contains("raw"));
+        let mut empty = output(1, vec![Outcome::New(id())]);
+        empty.records = 1;
+        empty.raw_bytes = 0;
+        empty.stored_bytes = 0;
+        assert!(said(&empty, true, false).contains("1 record, 0 bytes raw, 0 bytes stored"));
     }
 
     #[test]

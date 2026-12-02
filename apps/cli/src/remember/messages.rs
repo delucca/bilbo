@@ -176,6 +176,8 @@ mod tests {
             withdrew: None,
             forgotten: None,
             held_by: None,
+            tagged: false,
+            recorded: false,
         }
     }
 

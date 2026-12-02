@@ -1718,6 +1718,44 @@ fn the_runs_totals_do_not_overflow() {
 }
 
 #[test]
+fn a_replay_counts_the_notes_it_wrote() {
+    let mut world = World::new();
+    let parent = world.entry("plain", &["alpha", "beta", "gamma"]);
+    let mut script = Script::new().then(answer("r3\nThe user asked about a topic."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    let replayed = world.replay();
+    assert_eq!((replayed.captured, replayed.notes), (1, 1), "{parent}");
+    assert!(replayed.tagged_ids.is_empty());
+    let again = world.replay();
+    assert_eq!((again.captured, again.notes), (0, 0));
+}
+
+#[test]
+fn a_replay_that_stops_part_way_hands_back_its_counts() {
+    let mut world = World::new();
+    world.entry("plain", &["alpha", "beta", "gamma"]);
+    let mut script = Script::new().then(answer("r3\nThe user asked about a topic."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    world.spooled.fail_removal = Some(1);
+    let Err(interrupted) = world.try_replay() else {
+        panic!("the removal fails");
+    };
+    assert_eq!(interrupted.written, 1);
+    assert_eq!(interrupted.notes, 1);
+    assert_eq!(
+        (
+            interrupted.tagged,
+            interrupted.summarised,
+            interrupted.retired
+        ),
+        (0, 0, 0)
+    );
+    assert!(interrupted.tagged_ids.is_empty());
+}
+
+#[test]
 fn a_replay_that_removed_a_file_and_then_fails_still_says_so() {
     let mut world = World::new();
     let parent = world.entry("plain", &["alpha", "beta", "gamma"]);

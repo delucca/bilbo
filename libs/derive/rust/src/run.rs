@@ -300,6 +300,11 @@ pub struct Interrupted {
     pub error: Error,
     pub notices: Vec<String>,
     pub written: u64,
+    pub notes: u64,
+    pub tagged: u64,
+    pub tagged_ids: Vec<Id>,
+    pub summarised: u64,
+    pub retired: u64,
 }
 
 impl std::fmt::Display for Interrupted {
@@ -1619,7 +1624,9 @@ impl Machine<'_> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Replayed {
     pub captured: u64,
+    pub notes: u64,
     pub tagged: u64,
+    pub tagged_ids: Vec<Id>,
     pub summarised: u64,
     pub retired: u64,
     pub found: u64,
@@ -1661,6 +1668,11 @@ pub fn replay(
         Err(error) => Err(Box::new(Interrupted {
             error,
             written: replayed.written(),
+            notes: replayed.notes,
+            tagged: replayed.tagged,
+            tagged_ids: replayed.tagged_ids,
+            summarised: replayed.summarised,
+            retired: replayed.retired,
             notices: replayed.notices,
         })),
     }
@@ -1759,7 +1771,10 @@ fn replay_into(
                 replay_group(entries, format, &live)?
             };
             match outcome {
-                Group::Captured => replayed.captured += 1,
+                Group::Captured(notes) => {
+                    replayed.captured += 1;
+                    replayed.notes += notes;
+                }
                 Group::Held => {}
                 Group::Moved => {
                     replayed.notices.push(format!(
@@ -2034,6 +2049,9 @@ fn replay_tags(
     };
     if declared.wrote {
         replayed.tagged += 1;
+        if !replayed.tagged_ids.contains(&id) {
+            replayed.tagged_ids.push(id);
+        }
     }
     if declared.applied.left_off > 0 {
         replayed.notices.push(format!(
@@ -2056,7 +2074,7 @@ fn replay_tags(
 }
 
 enum Group {
-    Captured,
+    Captured(u64),
     Held,
     Moved,
 }
@@ -2082,7 +2100,7 @@ fn replay_group(
             Some(head) if !first.opens => plan::records_of(entries, head)?,
             _ => Vec::new(),
         };
-        kept.extend(ours);
+        kept.extend(ours.iter().cloned());
         let mut bytes = Vec::new();
         let mut ends = Vec::new();
         for record in &kept {
@@ -2100,7 +2118,11 @@ fn replay_group(
             ends: &ends,
             tags: &Tags::default(),
         })?;
-        return Ok(Group::Captured);
+        let notes = ours
+            .iter()
+            .filter(|record| (format.read)(record).is_some())
+            .count();
+        return Ok(Group::Captured(u64::try_from(notes).unwrap_or(u64::MAX)));
     }
     let Some(head) = head else {
         return Ok(Group::Moved);

@@ -1523,6 +1523,8 @@ fn a_replay_that_fails_after_a_capture_says_how_much_it_wrote() {
         summarised: 4,
         retired: 8,
         found: 16,
+        notes: 0,
+        tagged_ids: Vec::new(),
         notices: Vec::new(),
     };
     assert_eq!(sum.written(), 31);

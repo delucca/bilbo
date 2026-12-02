@@ -221,7 +221,7 @@ fn planned_messages(planned: &[Planned<'_>]) -> Vec<Message> {
     for planned in planned {
         match planned {
             Planned::Missing(follow) => {
-                messages.push(Message::info(&format!(
+                messages.push(Message::nothing(&format!(
                     "skipped {}: no such file or folder",
                     follow.path.display()
                 )));
@@ -234,7 +234,7 @@ fn planned_messages(planned: &[Planned<'_>]) -> Vec<Message> {
             }
             Planned::Ready(follow, plan) => {
                 if plan.claims.is_empty() {
-                    messages.push(Message::info(&match plan.kind {
+                    messages.push(Message::nothing(&match plan.kind {
                         Some(kind) => format!(
                             "nothing to keep: {} claims no file under {}",
                             kind.name(),
@@ -260,8 +260,12 @@ fn outcome(
     let totals = view::Totals::of(outputs);
     let refused = totals.tally.refused > 0;
     let human = totals.clone();
+    let run = view::Run {
+        by_hand: false,
+        trouble: view::troubled(&diagnostics, failed),
+    };
     Outcome::new(view::plain_totals(&totals))
-        .with_human(move |out| view::human_totals(&human, out))
+        .with_human(move |out| view::human_totals(&human, &run, out))
         .with_diagnostics(diagnostics)
         .with_exit(if failed || refused {
             Exit::Refused
@@ -310,7 +314,7 @@ mod tests {
             lines,
             [
                 (
-                    Mark::Info,
+                    Mark::Nothing,
                     "skipped /gone: no such file or folder".to_owned()
                 ),
                 (
@@ -318,11 +322,11 @@ mod tests {
                     "follow /notes: unknown kind 'pdf'; kinds: markdown, session".to_owned()
                 ),
                 (
-                    Mark::Info,
+                    Mark::Nothing,
                     "nothing to keep: session claims no file under /empty".to_owned()
                 ),
                 (
-                    Mark::Info,
+                    Mark::Nothing,
                     "nothing to keep: markdown claims no file under /locked".to_owned()
                 ),
             ]

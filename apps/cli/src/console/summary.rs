@@ -1,5 +1,5 @@
 use crate::console::message::{Detail, Message, Piece};
-use crate::console::text::group;
+use crate::console::text::count as count_of;
 use crate::console::theme::Mark;
 
 pub struct Summary {
@@ -18,11 +18,11 @@ impl Summary {
     }
 
     #[must_use]
-    pub fn counts(mut self, counts: &[(u64, &str)]) -> Self {
+    pub fn counts(mut self, counts: &[(u64, &str, &str)]) -> Self {
         let kept: Vec<String> = counts
             .iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, label)| format!("{} {label}", group(*count)))
+            .filter(|(count, _, _)| *count > 0)
+            .map(|(count, one, many)| count_of(*count, one, many))
             .collect();
         if !kept.is_empty() {
             self.details.push(kept.join(", "));
@@ -52,8 +52,12 @@ mod tests {
     #[test]
     fn a_zero_count_is_left_out_and_an_empty_line_with_it() {
         let said = Summary::new(Mark::Done, "remembered 2 entries")
-            .counts(&[(2, "new"), (0, "appended"), (0, "new generation")])
-            .counts(&[(0, "unchanged"), (0, "refused")])
+            .counts(&[
+                (2, "new", "new"),
+                (0, "appended", "appended"),
+                (0, "new generation", "new generation"),
+            ])
+            .counts(&[(0, "unchanged", "unchanged"), (0, "refused", "refused")])
             .message();
         assert_eq!(said.details.len(), 1);
         assert_eq!(
@@ -65,7 +69,9 @@ mod tests {
     #[test]
     fn a_summary_is_its_mark_its_clause_and_dim_counts() {
         let said = Summary::new(Mark::Done, "remembered 1,412 entries")
-            .counts(&[(1_400, "new"), (12, "appended")])
+            .counts(&[(1_400, "new", "new"), (12, "appended", "appended")])
+            .counts(&[(1, "entry", "entries")])
+            .counts(&[(1_412, "entry", "entries")])
             .measure("12 records, 4.8 KiB raw")
             .message();
         assert_eq!(
@@ -73,6 +79,8 @@ mod tests {
             [
                 "\x1b[32m◆\x1b[39m  remembered 1,412 entries",
                 "   \x1b[2m1,400 new, 12 appended\x1b[22m",
+                "   \x1b[2m1 entry\x1b[22m",
+                "   \x1b[2m1,412 entries\x1b[22m",
                 "   \x1b[2m12 records, 4.8 KiB raw\x1b[22m"
             ]
         );

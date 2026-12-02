@@ -1,7 +1,8 @@
 use bilbo_search::work::Output;
 
-use crate::console::message::{Detail, Message, sanitize};
-use crate::console::text::group;
+use crate::console::message::{Message, sanitize};
+use crate::console::summary::Summary;
+use crate::console::text::{count, size, span};
 use crate::console::theme::Mark;
 use crate::console::view::View;
 
@@ -39,35 +40,31 @@ pub fn left_out(output: &Output) -> Vec<Message> {
     kinds.chain(failed).collect()
 }
 
-pub fn human(output: &Output, milliseconds: u128, view: &View) -> String {
-    let noun = if output.entries == 1 {
-        "entry"
+pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) -> String {
+    let mark = if trouble || !output.failed.is_empty() {
+        Mark::Warning
+    } else if output.entries > 0 {
+        Mark::Done
     } else {
-        "entries"
+        Mark::Nothing
     };
-    let seconds = milliseconds / 1000;
-    let tenths = milliseconds % 1000 / 100;
-    let message = Message {
-        runs: Vec::new(),
-        mark: if output.failed.is_empty() {
-            Mark::Done
-        } else {
-            Mark::Warning
-        },
-        text: format!("Indexed {} {noun}", group(output.entries)),
-        details: vec![
-            Detail::Text(format!(
-                "{} chunks, {} unread, {} failed",
-                group(output.chunks),
-                group(unread(output)),
-                group(output.failed.len() as u64),
-            )),
-            Detail::Text(format!(
-                "{} index bytes in {seconds}.{tenths} s",
-                group(output.index_bytes),
-            )),
-        ],
+    let clause = if output.entries > 0 {
+        format!("indexed {}", count(output.entries, "entry", "entries"))
+    } else {
+        "nothing to index".to_owned()
     };
+    let message = Summary::new(mark, clause)
+        .counts(&[
+            (output.chunks, "chunk", "chunks"),
+            (unread(output), "unread", "unread"),
+            (output.failed.len() as u64, "failed", "failed"),
+        ])
+        .measure(format!(
+            "{} index in {}",
+            size(output.index_bytes),
+            span(u64::try_from(milliseconds).unwrap_or(u64::MAX))
+        ))
+        .message();
     let mut text = message.human_lines(view).join("\n");
     text.push('\n');
     text

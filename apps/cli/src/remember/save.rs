@@ -39,11 +39,11 @@ impl Saved {
                     Some(error) => Message::warning(&format!(
                         "{text}; its folder could not be synced: {error}"
                     )),
-                    None => Message::info(&text),
+                    None => Message::done(&text),
                 }
             }
             Self::Already(path) => {
-                Message::info(&format!("{} is followed already", path.display()))
+                Message::same(&format!("{} is followed already", path.display()))
             }
         }
     }
@@ -435,7 +435,7 @@ mod tests {
                 defaults: false,
                 unsynced: None
             }),
-            (Mark::Info, "saved the follow in /c/config.toml".to_owned())
+            (Mark::Done, "saved the follow in /c/config.toml".to_owned())
         );
         assert_eq!(
             said(Saved::Added {
@@ -444,14 +444,14 @@ mod tests {
                 unsynced: None
             }),
             (
-                Mark::Info,
+                Mark::Done,
                 "saved the follow in /c/config.toml, after the default follows it would replace"
                     .to_owned()
             )
         );
         assert_eq!(
             said(Saved::Already(PathBuf::from("/h/notes"))),
-            (Mark::Info, "/h/notes is followed already".to_owned())
+            (Mark::Same, "/h/notes is followed already".to_owned())
         );
     }
 

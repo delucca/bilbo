@@ -82,6 +82,8 @@ pub struct Item {
     pub withdrew: Option<Generation>,
     pub forgotten: Option<Met>,
     pub held_by: Option<CaptureLabel>,
+    pub tagged: bool,
+    pub recorded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +117,8 @@ impl Output {
                     withdrew: None,
                     forgotten: None,
                     held_by: None,
+                    tagged: false,
+                    recorded: false,
                 })
                 .collect(),
             records: 0,
@@ -296,6 +300,7 @@ enum Done {
         captured: Captured,
         adopted: u64,
         tagged: bool,
+        recorded: bool,
     },
     Refused(String),
 }
@@ -319,13 +324,17 @@ pub fn keep(
         if let Some(Met::Again { bytes, .. }) = &trail.forgotten {
             output.stored_bytes += bytes;
         }
+        let (mut was_tagged, mut recorded) = (false, false);
         let outcome = match done {
             Done::Refused(reason) => Outcome::Refused(reason),
             Done::Kept {
                 captured,
                 adopted,
                 tagged,
+                recorded: adopted_entry,
             } => {
+                was_tagged = tagged;
+                recorded = adopted_entry;
                 output.stored_bytes += adopted;
                 output.tagged += u64::from(tagged);
                 let (outcome, kept) = match captured {
@@ -350,6 +359,8 @@ pub fn keep(
             withdrew: None,
             forgotten: trail.forgotten,
             held_by: trail.held_by,
+            tagged: was_tagged,
+            recorded,
         });
     }
     Ok(output)
@@ -486,6 +497,7 @@ fn look(
             captured: Captured::Unchanged(id),
             adopted: 0,
             tagged: false,
+            recorded: false,
         }));
     }
     if let Some(head) = entry.head
@@ -497,6 +509,7 @@ fn look(
                 captured: Captured::Unchanged(head.id),
                 adopted: bytes,
                 tagged,
+                recorded: false,
             }),
             Err(reason) => refused(reason),
         });
@@ -592,23 +605,25 @@ fn look(
     };
     match entries.capture(&input) {
         Ok(captured) => {
-            let (adopted, tagged) = match head {
+            let (adopted, tagged, recorded) = match head {
                 Some(head) => {
                     let adopted = adopt(kind, claim.label(), records, head.id, entries)?;
                     match declared(entry.tags, head.id, entries)? {
-                        Ok((tagged, bytes)) => (adopted + bytes, tagged),
+                        Ok((tagged, bytes)) => (adopted + bytes, tagged, adopted > 0),
                         Err(reason) => return Ok(refused(reason)),
                     }
                 }
                 None => (
                     0,
                     matches!(captured, Captured::New(_)) && !entry.tags.tags.is_empty(),
+                    false,
                 ),
             };
             Ok(Step::Done(Done::Kept {
                 captured,
                 adopted,
                 tagged,
+                recorded,
             }))
         }
         Err(CaptureError::Store(error)) => Err(error.into()),
@@ -831,6 +846,7 @@ fn passed_over(
         captured: Captured::Unchanged(forgotten.id),
         adopted: bytes,
         tagged: false,
+        recorded: false,
     }))))
 }
 

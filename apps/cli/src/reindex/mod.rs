@@ -92,10 +92,11 @@ fn outcome(output: Output, closing: Closing, milliseconds: u128) -> Outcome {
     } else {
         Exit::Refused
     };
+    let trouble = closing.failed || closing.refused;
     let mut diagnostics = view::left_out(&output);
     diagnostics.extend(closing.messages);
     Outcome::new(view::plain(&output, milliseconds))
-        .with_human(move |view| view::human(&output, milliseconds, view))
+        .with_human(move |view| view::human(&output, milliseconds, trouble, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)
 }

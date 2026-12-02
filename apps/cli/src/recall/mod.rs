@@ -383,7 +383,7 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
     diagnostics.extend(unlogged);
     if ran && output.hits.is_empty() && output.apart.is_empty() {
         diagnostics.push(say(
-            Mark::Info,
+            Mark::Nothing,
             match output.ended {
                 Some(last) => format!(
                     "nothing on page {}: the list ended on page {last}",

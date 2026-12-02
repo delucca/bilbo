@@ -115,7 +115,7 @@ pub fn run(
         Ok(unsynced) => unsynced,
         Err(error) => return stop(Why::Refused(&error.to_string())),
     };
-    let mut diagnostics = vec![Message::info(&format!("set {key} in {shown}"))];
+    let mut diagnostics = vec![Message::done(&format!("set {key} in {shown}"))];
     if let Some(failed) = unsynced {
         diagnostics.push(Message::warning(&format!(
             "{shown}'s folder could not be synced: {failed}"

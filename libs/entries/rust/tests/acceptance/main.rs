@@ -219,6 +219,8 @@ fn a_file_is_refused_for_its_reason_and_the_run_goes_on() {
             withdrew: None,
             forgotten: None,
             held_by: None,
+            tagged: false,
+            recorded: false,
         } if path == Path::new("/t/z-fine.fake")
     )));
 }
@@ -428,6 +430,71 @@ fn a_subagent_kept_before_its_session_gets_its_id_label_when_it_is_next_read() {
         .file("/t/a.sub.fake", "sub|more|again|");
     run(FakeKind::new(), &more, &mut entries, &request("/t")).expect("a sweep");
     assert_eq!(entries.adopted.len(), 1, "an id label once given is kept");
+}
+
+#[test]
+fn a_file_says_when_its_entry_was_given_the_one_it_belongs_to() {
+    let mut entries = FakeEntries::new();
+    let at = |seconds| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    let alone = Memory::new()
+        .file("/t/a.sub.fake", "sub|")
+        .modified("/t/a.sub.fake", at(10));
+    run(FakeKind::new(), &alone, &mut entries, &request("/t")).expect("the child alone");
+    let with_session = Memory::new()
+        .file("/t/a.fake", "main|")
+        .file("/t/a.sub.fake", "sub|")
+        .modified("/t/a.sub.fake", at(20));
+    let adopted =
+        run(FakeKind::new(), &with_session, &mut entries, &request("/t")).expect("a sweep");
+    let child = adopted
+        .items
+        .iter()
+        .find(|item| item.path.ends_with("a.sub.fake"))
+        .expect("the child");
+    assert!(child.recorded);
+    let touched = Memory::new()
+        .file("/t/a.fake", "main|")
+        .file("/t/a.sub.fake", "sub|")
+        .modified("/t/a.sub.fake", at(30));
+    let again = run(FakeKind::new(), &touched, &mut entries, &request("/t")).expect("again");
+    assert!(again.items.iter().all(|item| !item.recorded));
+}
+
+#[test]
+fn a_file_says_whether_a_tag_was_declared_for_its_entry() {
+    let files = Memory::new()
+        .file("/t/a.fake", "x|")
+        .file("/t/b.fake", "y|");
+    let mut entries = FakeEntries::new();
+    run(FakeKind::new(), &files, &mut entries, &request("/t")).expect("first run");
+    let carrying = Memory::new().file("/t/a.fake", "x|");
+    run(
+        FakeKind::new(),
+        &carrying,
+        &mut entries,
+        &tagged_request("/t/a.fake", &["a"], 32),
+    )
+    .expect("the first tagged");
+    let output = run(
+        FakeKind::new(),
+        &files,
+        &mut entries,
+        &tagged_request("/t", &["a"], 32),
+    )
+    .expect("both");
+    let said: Vec<(String, bool)> = output
+        .items
+        .iter()
+        .map(|item| (item.path.display().to_string(), item.tagged))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("/t/a.fake".to_owned(), false),
+            ("/t/b.fake".to_owned(), true)
+        ]
+    );
+    assert_eq!(output.tagged, 1);
 }
 
 #[test]

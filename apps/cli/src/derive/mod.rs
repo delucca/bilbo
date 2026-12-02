@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bilbo_derive::instruction::{self, Instruction};
 use bilbo_derive::keys::{CALLS, Section};
 use bilbo_derive::plan::{self, Asked, Plan, Ports, Rules, State, SummaryState};
-use bilbo_derive::run::{self, Clock, Context, Ended, Event, Sinks, Which};
+use bilbo_derive::run::{self, Clock, Context, Counts, Ended, Event, Sinks, Which};
 use bilbo_derive::scope::Untrusted;
 use bilbo_derive::spool::bare;
 use bilbo_derive::summary;
@@ -223,6 +223,8 @@ fn tags_rules<'a>(
 struct Said {
     lines: Vec<Message>,
     plain: String,
+    committed: view::Committed,
+    ran: Option<(Counts, u64)>,
 }
 
 fn refs(root: &Command, texts: &[String]) -> Result<Vec<Given>, Failure> {
@@ -293,7 +295,7 @@ pub fn run(
         && let Err(text) = section.gate(&settings.llm.provider.value)
     {
         return Ok(Outcome::new("")
-            .with_diagnostics(vec![Message::info(&format!("derive is off: {text}"))]));
+            .with_diagnostics(vec![Message::nothing(&format!("derive is off: {text}"))]));
     }
     let shipped = instruction::shipped();
     let instructions = instruction::in_force(
@@ -337,7 +339,32 @@ pub fn run(
     let mut said = Said::default();
     match go(env, &job, &mut built, &held, &given, &mut said, started) {
         Ok(outcome) => Ok(outcome),
-        Err(failure) => Ok(Outcome::stopped(said.lines, &failure, said.plain)),
+        Err(failure) => {
+            let Said {
+                lines,
+                plain,
+                committed,
+                ran,
+            } = said;
+            let outcome = Outcome::stopped(lines, &failure, plain);
+            Ok(match ran {
+                Some((totals, millis)) => outcome.with_human(move |out| {
+                    view::human(
+                        &view::Ran {
+                            totals: &totals,
+                            millis,
+                            committed: &committed,
+                            trouble: true,
+                        },
+                        out,
+                    )
+                }),
+                None if committed.changed() => {
+                    outcome.with_human(move |out| view::committed_only(&committed, out))
+                }
+                None => outcome,
+            })
+        }
     }
 }
 
@@ -423,9 +450,15 @@ fn go(
     };
     if let Some(why) = looked.plan.untrusted {
         said.lines.push(untrusted(why));
-        return Ok(Outcome::new("")
+        let committed = std::mem::take(&mut said.committed);
+        let outcome = Outcome::new("")
             .with_diagnostics(std::mem::take(&mut said.lines))
-            .with_exit(Exit::Refused));
+            .with_exit(Exit::Refused);
+        return Ok(if committed.changed() {
+            outcome.with_human(move |out| view::committed_only(&committed, out))
+        } else {
+            outcome
+        });
     }
     for (text, id) in &looked.ids {
         let state = looked
@@ -513,7 +546,9 @@ fn go(
     }
     let totals = report.counts;
     let seconds = started.elapsed().as_secs();
+    let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     said.plain = view::plain(&totals, seconds);
+    said.ran = Some((totals, millis));
     let mut tail: Vec<Message> = report
         .events
         .iter()
@@ -582,8 +617,24 @@ fn go(
     if report.counts.failed > 0 || hard || failed {
         exit = Exit::Refused;
     }
+    let trouble = failed
+        || said
+            .lines
+            .iter()
+            .any(|line| matches!(line.mark, Mark::Warning | Mark::Error));
+    let committed = std::mem::take(&mut said.committed);
     Ok(Outcome::new(view::plain(&totals, seconds))
-        .with_human(move |out| view::human(&totals, seconds, out))
+        .with_human(move |out| {
+            view::human(
+                &view::Ran {
+                    totals: &totals,
+                    millis,
+                    committed: &committed,
+                    trouble,
+                },
+                out,
+            )
+        })
         .with_diagnostics(std::mem::take(&mut said.lines))
         .with_exit(exit))
 }
@@ -647,6 +698,7 @@ fn replay(
     ) {
         Ok(replayed) => replayed,
         Err(interrupted) => {
+            said.committed.interrupted(&interrupted);
             said.lines.extend(
                 interrupted
                     .notices
@@ -662,6 +714,7 @@ fn replay(
             return Err(refused(&interrupted));
         }
     };
+    said.committed.replayed(&replayed);
     said.lines
         .extend(replayed.notices.iter().map(|text| Message::warning(text)));
     if replayed.tagged > 0 {

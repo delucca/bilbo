@@ -11,7 +11,7 @@ use bilbo_store::segments::Store;
 
 use super::follows;
 use super::refused;
-use super::view::{Totals, human_totals, plain_totals};
+use super::view::{Run, Totals, human_totals, plain_totals, troubled};
 use crate::console::closing::Closing;
 use crate::console::env::Env;
 use crate::console::indexing::Indexing;
@@ -190,6 +190,7 @@ pub fn answered(
                 records,
                 raw_bytes,
                 stored_bytes,
+                updated: 0,
             };
             let mut diagnostics = vec![Message::info(&format!("kept the note as {id}"))];
             if tagged {
@@ -229,8 +230,12 @@ pub fn answered(
 
 fn outcome(totals: &Totals, diagnostics: Vec<Message>, exit: Exit) -> Outcome {
     let human = totals.clone();
+    let run = Run {
+        by_hand: true,
+        trouble: troubled(&diagnostics, exit == Exit::Refused),
+    };
     Outcome::new(plain_totals(totals))
-        .with_human(move |view| human_totals(&human, view))
+        .with_human(move |view| human_totals(&human, &run, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)
 }

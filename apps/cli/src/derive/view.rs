@@ -4,8 +4,9 @@ use bilbo_derive::run::{Counts, Ended};
 use bilbo_llm::model::{Cause, What};
 use bilbo_store::id::Id;
 
-use crate::console::message::{Detail, Message};
-use crate::console::text::group;
+use crate::console::message::{Message, Piece};
+use crate::console::summary::Summary;
+use crate::console::text::{count, span};
 use crate::console::theme::Mark;
 use crate::console::view::View;
 
@@ -25,42 +26,97 @@ pub fn plain(totals: &Counts, seconds: u64) -> String {
     )
 }
 
-pub fn human(totals: &Counts, seconds: u64, view: &View) -> String {
-    let mark = if totals.failed > 0 || totals.refused > 0 {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Committed {
+    pub notes: u64,
+    pub summaries: u64,
+    pub retired: u64,
+    pub tagged: std::collections::BTreeSet<Id>,
+}
+
+impl Committed {
+    pub fn replayed(&mut self, replayed: &bilbo_derive::run::Replayed) {
+        self.notes += replayed.notes;
+        self.summaries += replayed.summarised;
+        self.retired += replayed.retired;
+        self.tagged.extend(replayed.tagged_ids.iter().copied());
+    }
+
+    pub fn interrupted(&mut self, interrupted: &bilbo_derive::run::Interrupted) {
+        self.notes += interrupted.notes;
+        self.summaries += interrupted.summarised;
+        self.retired += interrupted.retired;
+        self.tagged.extend(interrupted.tagged_ids.iter().copied());
+    }
+
+    pub fn changed(&self) -> bool {
+        self.notes + self.summaries + self.retired > 0 || !self.tagged.is_empty()
+    }
+
+    fn clause(&self) -> String {
+        if self.notes > 0 {
+            format!("wrote {}", count(self.notes, "note", "notes"))
+        } else if self.summaries > 0 {
+            format!("wrote {}", count(self.summaries, "summary", "summaries"))
+        } else if self.retired > 0 {
+            format!("retired {}", count(self.retired, "summary", "summaries"))
+        } else if !self.tagged.is_empty() {
+            format!(
+                "updated {}",
+                count(self.tagged.len() as u64, "entry", "entries")
+            )
+        } else {
+            "wrote no notes".to_owned()
+        }
+    }
+}
+
+pub struct Ran<'a> {
+    pub totals: &'a Counts,
+    pub millis: u64,
+    pub committed: &'a Committed,
+    pub trouble: bool,
+}
+
+fn mark_of(committed: &Committed, trouble: bool) -> Mark {
+    if trouble {
         Mark::Warning
-    } else if totals.notes > 0 {
+    } else if committed.changed() {
         Mark::Done
     } else {
-        Mark::Info
-    };
-    let text = if totals.notes > 0 {
-        let noun = if totals.notes == 1 { "note" } else { "notes" };
-        format!("Wrote {} {noun}", group(totals.notes))
-    } else {
-        "Wrote no notes".to_owned()
-    };
-    let message = Message {
-        runs: Vec::new(),
-        mark,
-        text,
-        details: vec![
-            Detail::Text(format!(
-                "{} entries, {} calls, {} dropped, {} refused, {} failed",
-                group(totals.entries),
-                group(totals.calls),
-                group(totals.dropped),
-                group(totals.refused),
-                group(totals.failed),
-            )),
-            Detail::Text(format!(
-                "{} tokens in, {} tokens out, {} seconds",
-                group(totals.tokens_in),
-                group(totals.tokens_out),
-                group(seconds),
-            )),
-        ],
-    };
+        Mark::Same
+    }
+}
+
+pub fn committed_only(committed: &Committed, view: &View) -> String {
+    let message = Message::made_of(
+        mark_of(committed, true),
+        &[Piece::Words(&committed.clause())],
+    );
     let mut text = message.human_lines(view).join("\n");
+    text.push('\n');
+    text
+}
+
+pub fn human(ran: &Ran<'_>, view: &View) -> String {
+    let totals = ran.totals;
+    let mut summary = Summary::new(mark_of(ran.committed, ran.trouble), ran.committed.clause())
+        .counts(&[
+            (totals.entries, "entry", "entries"),
+            (totals.calls, "call", "calls"),
+            (totals.dropped, "dropped", "dropped"),
+            (totals.refused, "refused", "refused"),
+            (totals.failed, "failed", "failed"),
+        ]);
+    if totals.calls > 0 {
+        summary = summary.measure(format!(
+            "{} in, {} out in {}",
+            count(totals.tokens_in, "token", "tokens"),
+            count(totals.tokens_out, "token", "tokens"),
+            span(ran.millis)
+        ));
+    }
+    let mut text = summary.message().human_lines(view).join("\n");
     text.push('\n');
     text
 }

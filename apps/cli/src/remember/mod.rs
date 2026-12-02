@@ -395,6 +395,7 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
             Some(kind) => format!("nothing to keep: {kind} claims no file under {target}"),
         }));
     }
+    let closing_bad = closing.failed || closing.refused;
     diagnostics.extend(closing.messages);
     let refused = output.tally().refused > 0 || closing.refused;
     let exit = if config {
@@ -404,8 +405,12 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
     } else {
         Exit::Success
     };
+    let run = view::Run {
+        by_hand: true,
+        trouble: view::troubled(&diagnostics, closing_bad || config),
+    };
     Outcome::new(view::plain(&output))
-        .with_human(move |view| view::human(&output, view))
+        .with_human(move |view| view::human(&output, &run, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)
 }
@@ -440,6 +445,8 @@ mod tests {
                 withdrew: None,
                 forgotten: Some(Met::Again { id, bytes: 64 }),
                 held_by: None,
+                tagged: false,
+                recorded: false,
             }],
             records: 0,
             raw_bytes: 0,

@@ -221,6 +221,8 @@ fn remembered() -> Output {
         withdrew: None,
         forgotten: None,
         held_by: None,
+        tagged: false,
+        recorded: false,
     };
     let id = |byte: u8| Id::from_bytes([byte; 16]);
     Output {
@@ -255,7 +257,14 @@ fn the_remember_output_in_the_plain_view() {
 #[test]
 fn the_remember_output_on_a_terminal() {
     assert_eq!(
-        view::human(&remembered(), &View::HUMAN),
+        view::human(
+            &remembered(),
+            &view::Run {
+                by_hand: true,
+                trouble: true,
+            },
+            &View::HUMAN
+        ),
         include_str!("snapshots/remember-output.human.ansi")
     );
 }
@@ -817,7 +826,7 @@ fn the_reindex_output_in_the_plain_view() {
 #[test]
 fn the_reindex_output_on_a_terminal() {
     assert_eq!(
-        bilbo_cli::reindex::view::human(&reindexed(), 811_190, &View::HUMAN),
+        bilbo_cli::reindex::view::human(&reindexed(), 811_190, false, &View::HUMAN),
         include_str!("snapshots/reindex-output.human.ansi")
     );
 }
@@ -1236,7 +1245,18 @@ fn the_derive_output_in_the_plain_view_and_on_a_terminal() {
         include_str!("snapshots/derive-output.txt")
     );
     assert_eq!(
-        bilbo_cli::derive::view::human(&derived(), 48, &View::HUMAN),
+        bilbo_cli::derive::view::human(
+            &bilbo_cli::derive::view::Ran {
+                totals: &derived(),
+                millis: 48_000,
+                committed: &bilbo_cli::derive::view::Committed {
+                    notes: 31,
+                    ..Default::default()
+                },
+                trouble: false,
+            },
+            &View::HUMAN
+        ),
         include_str!("snapshots/derive-output.human.ansi")
     );
 }
@@ -1949,6 +1969,8 @@ fn a_refusal_for_a_held_id_in_both_views() {
             bilbo_store::labels::CaptureLabel::new("file:/notes/old reports/shed.md".to_owned())
                 .expect("a label"),
         ),
+        tagged: false,
+        recorded: false,
     };
     let output = Output {
         target: PathBuf::from("/notes"),
@@ -2014,5 +2036,243 @@ fn recall_says_no_search_ran_in_both_views() {
     assert_eq!(
         recall_diagnostics(stand, &View::HUMAN),
         include_str!("snapshots/recall-no-index.human.ansi")
+    );
+}
+
+fn summary_item(name: &str, outcome: Outcome) -> Item {
+    Item {
+        path: PathBuf::from(name),
+        outcome,
+        moved: None,
+        carried: None,
+        withdrew: None,
+        forgotten: None,
+        held_by: None,
+        tagged: false,
+        recorded: false,
+    }
+}
+
+fn summary_output(items: Vec<Item>, claimed: u64, sizes: (u64, u64, u64)) -> Output {
+    Output {
+        target: PathBuf::from("/notes"),
+        kind: Some("markdown".to_owned()),
+        claimed,
+        items,
+        records: sizes.0,
+        raw_bytes: sizes.1,
+        stored_bytes: sizes.2,
+        tagged: 0,
+    }
+}
+
+fn remembered_as(outputs: &[Output], by_hand: bool, trouble: bool) -> String {
+    view::human_totals(
+        &view::Totals::of(outputs),
+        &view::Run { by_hand, trouble },
+        &View::HUMAN,
+    )
+}
+
+#[test]
+fn the_summaries_of_remember_and_refresh_on_a_terminal() {
+    let id = |byte: u8| Id::from_bytes([byte; 16]);
+    let done = summary_output(
+        vec![
+            summary_item("/notes/a.md", Outcome::New(id(1))),
+            summary_item("/notes/b.md", Outcome::New(id(2))),
+        ],
+        2,
+        (12, 205, 812),
+    );
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&done), true, false),
+        include_str!("snapshots/remember-done.human.ansi")
+    );
+    let unchanged = summary_output(
+        vec![
+            summary_item("/notes/a.md", Outcome::Unchanged(id(1))),
+            summary_item("/notes/b.md", Outcome::Unchanged(id(2))),
+        ],
+        2,
+        (0, 0, 0),
+    );
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&unchanged), true, false),
+        include_str!("snapshots/remember-nothing-new.human.ansi")
+    );
+    let mut tagged = unchanged.clone();
+    for item in &mut tagged.items {
+        item.tagged = true;
+    }
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&tagged), true, false),
+        include_str!("snapshots/remember-tagged-only.human.ansi")
+    );
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&done), false, false),
+        include_str!("snapshots/refresh-done.human.ansi")
+    );
+    let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&nothing), false, false),
+        include_str!("snapshots/refresh-nothing.human.ansi")
+    );
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&nothing), false, true),
+        include_str!("snapshots/refresh-trouble.human.ansi")
+    );
+    assert_eq!(
+        remembered_as(std::slice::from_ref(&nothing), true, true),
+        ""
+    );
+}
+
+#[test]
+fn the_summaries_of_reindex_on_a_terminal() {
+    let done = bilbo_search::work::Output {
+        entries: 2,
+        chunks: 1,
+        unread: Default::default(),
+        failed: Vec::new(),
+        index_bytes: 4710,
+    };
+    assert_eq!(
+        bilbo_cli::reindex::view::human(&done, 794, false, &View::HUMAN),
+        include_str!("snapshots/reindex-done.human.ansi")
+    );
+    let unread = bilbo_search::work::Output {
+        entries: 0,
+        chunks: 0,
+        unread: [("pdf".to_owned(), 2)].into(),
+        failed: Vec::new(),
+        index_bytes: 4710,
+    };
+    assert_eq!(
+        bilbo_cli::reindex::view::human(&unread, 794, false, &View::HUMAN),
+        include_str!("snapshots/reindex-unread-only.human.ansi")
+    );
+    let left: Vec<String> = bilbo_cli::reindex::view::left_out(&reindexed())
+        .iter()
+        .flat_map(|message| message.lines(&View::HUMAN))
+        .collect();
+    assert_eq!(
+        format!("{}\n", left.join("\n")),
+        include_str!("snapshots/reindex-left-out.human.ansi")
+    );
+}
+
+#[test]
+fn the_summaries_of_derive_on_a_terminal() {
+    use bilbo_cli::derive::view::{Committed, Ran, human};
+    let counts = |entries, calls, notes, refused, failed| bilbo_derive::run::Counts {
+        entries,
+        calls,
+        notes,
+        refused,
+        failed,
+        ..derived()
+    };
+    let none = Committed::default();
+    let ran = |totals: &bilbo_derive::run::Counts, millis, committed: &Committed, trouble| {
+        human(
+            &Ran {
+                totals,
+                millis,
+                committed,
+                trouble,
+            },
+            &View::HUMAN,
+        )
+    };
+    let quiet = bilbo_derive::run::Counts::default();
+    assert_eq!(
+        ran(&quiet, 0, &none, false),
+        include_str!("snapshots/derive-nothing.human.ansi")
+    );
+    let failed = counts(1, 1, 0, 0, 1);
+    assert_eq!(
+        ran(&failed, 125_000, &none, true),
+        include_str!("snapshots/derive-failed.human.ansi")
+    );
+    let one_summary = Committed {
+        summaries: 1,
+        ..Committed::default()
+    };
+    assert_eq!(
+        ran(&counts(1, 1, 0, 0, 0), 800, &one_summary, false),
+        include_str!("snapshots/derive-summary-only.human.ansi")
+    );
+    let wrote = Committed {
+        notes: 2,
+        ..Committed::default()
+    };
+    assert_eq!(
+        ran(&counts(1, 1, 2, 0, 0), 5_000, &wrote, true),
+        include_str!("snapshots/derive-ended-early.human.ansi")
+    );
+    assert_eq!(
+        ran(&counts(1, 1, 3, 0, 0), 2_000, &none, true),
+        include_str!("snapshots/derive-dropped.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::derive::view::committed_only(&wrote, &View::HUMAN),
+        "\x1b[33m▲\x1b[39m  wrote 2 notes\n"
+    );
+}
+
+#[test]
+fn a_message_wraps_to_the_narrow_window() {
+    let output = remembered();
+    let narrow = View {
+        columns: 40,
+        ..View::HUMAN
+    };
+    let mut text = view::human_totals(
+        &view::Totals::of(std::slice::from_ref(&output)),
+        &view::Run {
+            by_hand: true,
+            trouble: true,
+        },
+        &narrow,
+    );
+    text.push_str(
+        &bilbo_cli::console::message::Message::error(
+            "cannot read /notes/garden/nothere.md: no such file or folder",
+        )
+        .human_lines(&narrow)
+        .join("\n"),
+    );
+    text.push('\n');
+    assert_eq!(text, include_str!("snapshots/message-narrow.human.ansi"));
+}
+
+#[test]
+fn recall_says_nothing_matched_in_both_views() {
+    let nothing = bilbo_search::recall::Output {
+        hits: Vec::new(),
+        searched: 1412,
+        stand: bilbo_search::recall::Stand::Current,
+        left_out: 0,
+        skipped: bilbo_search::recall::select::Skipped::default(),
+        scope: None,
+        apart: Vec::new(),
+        expanded: Vec::new(),
+        more: false,
+        ended: None,
+    };
+    let finished = bilbo_search::recall::Finished {
+        result: Ok(nothing),
+        unlogged: None,
+    };
+    let outcome = bilbo_cli::recall::outcome(
+        finished,
+        &bilbo_store::segments::Cache::Absent,
+        &Asked::default(),
+    )
+    .expect("an outcome");
+    assert_eq!(
+        both(&outcome.stderr_lines(&View::HUMAN)),
+        include_str!("snapshots/recall-nothing.human.ansi")
     );
 }

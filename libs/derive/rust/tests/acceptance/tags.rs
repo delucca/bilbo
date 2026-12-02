@@ -181,6 +181,7 @@ fn an_entry_with_complete_notes_and_no_answer_is_asked_with_no_window() {
     assert_eq!(writer.prompts[0].instruction, tags::instruction::text());
     let replayed = world.replay();
     assert_eq!(replayed.tagged, 1);
+    assert_eq!(replayed.tagged_ids, [parent]);
     assert_eq!(
         model_tags(&world, parent),
         [("garden".to_owned(), By::Model)]

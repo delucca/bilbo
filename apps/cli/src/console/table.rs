@@ -1,4 +1,5 @@
 use crate::console::message::line;
+use crate::console::text::group;
 use crate::console::theme::{Style, paint};
 use crate::console::view::View;
 
@@ -6,6 +7,7 @@ use crate::console::view::View;
 pub enum Role {
     Name,
     Number,
+    Count,
     Meta,
     Plain,
 }
@@ -14,6 +16,7 @@ pub enum Role {
 pub struct Cell {
     pub role: Role,
     pub text: String,
+    pub noun: String,
 }
 
 impl Cell {
@@ -21,52 +24,114 @@ impl Cell {
         Self {
             role,
             text: text.into(),
+            noun: String::new(),
+        }
+    }
+
+    pub fn count(number: u64, one: &str, many: &str) -> Self {
+        Self {
+            role: Role::Count,
+            text: group(number),
+            noun: (if number == 1 { one } else { many }).to_owned(),
         }
     }
 }
 
+struct Shown {
+    role: Role,
+    text: String,
+    noun: String,
+}
+
+fn width(text: &str) -> usize {
+    text.chars().count()
+}
+
 pub fn rows(view: &View, table: &[Vec<Cell>]) -> Vec<String> {
-    let shown: Vec<Vec<(Role, String)>> = table
+    let shown: Vec<Vec<Shown>> = table
         .iter()
         .map(|row| {
             row.iter()
-                .map(|cell| (cell.role, line(view, &cell.text)))
+                .map(|cell| Shown {
+                    role: cell.role,
+                    text: line(view, &cell.text),
+                    noun: line(view, &cell.noun),
+                })
                 .collect()
         })
         .collect();
     let columns = shown.iter().map(Vec::len).max().unwrap_or(0);
-    let widths: Vec<usize> = (0..columns)
+    let column = |at: usize| shown.iter().filter_map(move |row| row.get(at));
+    let numbers: Vec<usize> = (0..columns)
         .map(|at| {
-            shown
-                .iter()
-                .filter_map(|row| row.get(at))
-                .map(|(_, text)| text.chars().count())
+            column(at)
+                .filter(|cell| cell.role == Role::Count)
+                .map(|cell| width(&cell.text))
                 .max()
                 .unwrap_or(0)
+        })
+        .collect();
+    let nouns: Vec<usize> = (0..columns)
+        .map(|at| column(at).map(|cell| width(&cell.noun)).max().unwrap_or(0))
+        .collect();
+    let widths: Vec<usize> = (0..columns)
+        .map(|at| {
+            column(at)
+                .map(|cell| {
+                    if cell.role == Role::Count {
+                        0
+                    } else {
+                        width(&cell.text)
+                    }
+                })
+                .max()
+                .unwrap_or(0)
+                .max(if numbers[at] > 0 {
+                    numbers[at] + 1 + nouns[at]
+                } else {
+                    0
+                })
         })
         .collect();
     shown
         .iter()
         .map(|row| {
             let mut out = String::new();
-            for (at, (role, text)) in row.iter().enumerate() {
+            for (at, cell) in row.iter().enumerate() {
                 if at > 0 {
                     out.push_str("  ");
                 }
-                let pad = widths[at].saturating_sub(text.chars().count());
-                let style = match role {
+                let last = at + 1 == row.len();
+                let style = match cell.role {
                     Role::Name => Some(Style::Name),
                     Role::Meta => Some(Style::Note),
-                    Role::Number | Role::Plain => None,
+                    Role::Number | Role::Count | Role::Plain => None,
                 };
-                let painted = style.map_or_else(|| text.clone(), |style| paint(view, style, text));
-                if *role == Role::Number {
-                    out.push_str(&" ".repeat(pad));
-                    out.push_str(&painted);
-                } else {
-                    out.push_str(&painted);
-                    if at + 1 < row.len() {
-                        out.push_str(&" ".repeat(pad));
+                let painted = |text: &str| {
+                    style.map_or_else(|| text.to_owned(), |style| paint(view, style, text))
+                };
+                match cell.role {
+                    Role::Count => {
+                        let own = numbers[at] + 1 + nouns[at];
+                        out.push_str(
+                            &" ".repeat(widths[at] - own + numbers[at] - width(&cell.text)),
+                        );
+                        out.push_str(&cell.text);
+                        out.push(' ');
+                        out.push_str(&cell.noun);
+                        if !last {
+                            out.push_str(&" ".repeat(nouns[at] - width(&cell.noun)));
+                        }
+                    }
+                    Role::Number => {
+                        out.push_str(&" ".repeat(widths[at] - width(&cell.text)));
+                        out.push_str(&painted(&cell.text));
+                    }
+                    _ => {
+                        out.push_str(&painted(&cell.text));
+                        if !last {
+                            out.push_str(&" ".repeat(widths[at] - width(&cell.text)));
+                        }
                     }
                 }
             }
@@ -111,6 +176,28 @@ mod tests {
             rows(&View::HUMAN, &table())[1],
             "\x1b[1mshed\x1b[22m        213  \x1b[2msession\x1b[22m"
         );
+        let tags: Vec<Vec<Cell>> = [
+            ("tag:carpentry-docs", 40, "markdown 40"),
+            ("tag:garden", 213, "markdown 4, session 209"),
+            ("tag:shed", 1, "markdown 1"),
+        ]
+        .into_iter()
+        .map(|(name, number, kinds)| {
+            vec![
+                Cell::new(Role::Name, name),
+                Cell::count(number, "entry", "entries"),
+                Cell::new(Role::Meta, kinds),
+            ]
+        })
+        .collect();
+        assert_eq!(
+            rows(&View::PLAIN, &tags),
+            [
+                "tag:carpentry-docs   40 entries  markdown 40",
+                "tag:garden          213 entries  markdown 4, session 209",
+                "tag:shed              1 entry    markdown 1"
+            ]
+        );
     }
 
     #[test]
@@ -123,5 +210,7 @@ mod tests {
         let lines = rows(&View::PLAIN, &table);
         assert_eq!(lines, [format!("{long}  1")]);
         assert!(lines[0].chars().count() > View::PLAIN.columns);
+        let human = rows(&View::HUMAN, &table);
+        assert_eq!(human, [format!("\x1b[1m{long}\x1b[22m  1")]);
     }
 }

@@ -88,7 +88,7 @@ pub fn run(
             let found = store.tags().map_err(|error| Failure::from(&error))?;
             let outcome = Outcome::new(view::tags(&found, &View::PLAIN));
             let outcome = if found.is_empty() {
-                outcome.with_diagnostics(vec![Message::info("no entry carries a tag")])
+                outcome.with_diagnostics(vec![Message::nothing("no entry carries a tag")])
             } else {
                 outcome
             };
