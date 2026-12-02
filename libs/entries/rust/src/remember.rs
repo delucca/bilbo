@@ -81,6 +81,7 @@ pub struct Item {
     pub carried: Option<Id>,
     pub withdrew: Option<Generation>,
     pub forgotten: Option<Met>,
+    pub held_by: Option<CaptureLabel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +114,7 @@ impl Output {
                     carried: None,
                     withdrew: None,
                     forgotten: None,
+                    held_by: None,
                 })
                 .collect(),
             records: 0,
@@ -347,6 +349,7 @@ pub fn keep(
             carried: trail.carried,
             withdrew: None,
             forgotten: trail.forgotten,
+            held_by: trail.held_by,
         });
     }
     Ok(output)
@@ -358,6 +361,7 @@ struct Trail {
     carried: Option<Id>,
     cap: Option<(PathBuf, String)>,
     forgotten: Option<Met>,
+    held_by: Option<CaptureLabel>,
 }
 
 enum Step {
@@ -553,6 +557,7 @@ fn look(
         let by = holder.labels.capture.clone();
         if let Some(head) = head {
             trail.carried = Some(id);
+            trail.held_by.clone_from(&by);
             return Ok(refused(format!(
                 "{}, but this path was kept as entry {}",
                 CaptureError::IdHeld { id, by },
@@ -611,7 +616,12 @@ fn look(
             error @ (CaptureError::IdHeld { .. }
             | CaptureError::Records(_)
             | CaptureError::TooLarge),
-        ) => Ok(refused(error.to_string())),
+        ) => {
+            if let CaptureError::IdHeld { by, .. } = &error {
+                trail.held_by.clone_from(by);
+            }
+            Ok(refused(error.to_string()))
+        }
     }
 }
 
@@ -723,6 +733,7 @@ fn passed_over(
         {
             if holder.kind != kind.name() {
                 trail.cap = None;
+                trail.held_by = Some(capture.clone());
                 return Ok(Some(Meet::Over(refused(
                     CaptureError::IdHeld {
                         id,
@@ -836,6 +847,7 @@ fn moved(
     let by = holder.labels.capture.clone();
     let from = by.clone().filter(|_| gives_way(kind, &holder, file, files));
     let Some(from) = from else {
+        trail.held_by.clone_from(&by);
         return Ok(Err(CaptureError::IdHeld { id, by }.to_string()));
     };
     let bytes = entries.set_meta(

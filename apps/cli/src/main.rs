@@ -22,9 +22,14 @@ use rustix::termios::tcgetwinsize;
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     let macos = cfg!(target_os = "macos");
+    let home: Option<&'static str> = std::env::var_os("HOME")
+        .and_then(|home| home.into_string().ok())
+        .filter(|home| home.starts_with('/'))
+        .map(|home| &*Box::leak(home.into_boxed_str()));
     let mut out = view::decide(io::stdout().is_terminal(), macos, |name| {
         std::env::var_os(name)
     });
+    out.home = home;
     if out.terminal
         && let Ok(size) = tcgetwinsize(io::stdout())
         && size.ws_col > 0
@@ -34,6 +39,7 @@ fn main() -> ExitCode {
     let mut err = view::decide(io::stderr().is_terminal(), macos, |name| {
         std::env::var_os(name)
     });
+    err.home = home;
     if err.terminal
         && let Ok(size) = tcgetwinsize(io::stderr())
         && size.ws_col > 0

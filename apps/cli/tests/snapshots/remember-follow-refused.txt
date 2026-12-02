@@ -1,0 +1,4 @@
+bilbo: cannot save the follow in /home/me/.config/bilbo/config.toml: it is a symbolic link; add these lines to it:
+bilbo: [[follow]]
+bilbo: path = "/home/me/notes/garden"
+bilbo: kind = "markdown"

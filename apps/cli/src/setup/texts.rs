@@ -1,6 +1,6 @@
 use crate::console::frame::{self, Block};
-use crate::console::message::{Detail, Message, sanitize};
-use crate::console::theme::Glyph;
+use crate::console::message::{Detail, Message, Piece, sanitize};
+use crate::console::theme::{Glyph, Mark};
 use crate::console::view::View;
 
 pub const TITLE: &str = "bilbo setup";
@@ -678,7 +678,14 @@ pub fn holds_read_only(path: &std::path::Path, other: &std::path::Path) -> Strin
 }
 
 pub fn changed() -> Message {
-    Message::error("the config changed while setup asked; run bilbo setup again")
+    Message::made_of(
+        Mark::Error,
+        &[
+            Piece::Words("the config changed while setup asked; run "),
+            Piece::Command("bilbo setup"),
+            Piece::Words(" again"),
+        ],
+    )
 }
 
 pub fn refused(file: &std::path::Path, why: &str, by_hand: &[String]) -> Message {

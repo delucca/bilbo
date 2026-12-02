@@ -10,10 +10,10 @@ use bilbo_store::segments::{Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{usage, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::Env;
-use crate::console::message::{Message, notice_message, sanitize};
+use crate::console::message::{Message, ambiguous, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 
@@ -66,9 +66,10 @@ fn request(args: &Args, listed: usize) -> Result<Request, String> {
 
 fn refused(root: &Command, error: &ForgetError) -> Failure {
     match error {
-        ForgetError::Ref(ambiguous @ read::Error::Ambiguous { .. }) => {
-            usage(root, sanitize(&ambiguous.to_string()), Some("forget"))
-        }
+        ForgetError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error).map_or_else(
+            || Failure::Refused(sanitize(&error.to_string())),
+            |said| usage_said(root, &said, Some("forget")),
+        ),
         ForgetError::Store { error, .. } => Failure::from(error),
         ForgetError::Ref(_) | ForgetError::NoLabel(_) | ForgetError::NotEmptied { .. } => {
             Failure::Refused(sanitize(&error.to_string()))
@@ -86,11 +87,7 @@ pub fn ended(root: &Command, error: ForgetError) -> Result<Outcome, Failure> {
         ForgetError::NotEmptied { named, .. } | ForgetError::Store { named, .. }
             if !named.is_empty() =>
         {
-            Ok(Outcome::stopped(
-                vec![Message::info(&view::stopped(&named))],
-                &failure,
-                "",
-            ))
+            Ok(Outcome::stopped(vec![view::stopped(&named)], &failure, ""))
         }
         _ => Err(failure),
     }

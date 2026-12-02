@@ -2,8 +2,9 @@ use std::fmt;
 
 use bilbo_store::entries::StoreError;
 
-use crate::console::message::{Detail, Message};
+use crate::console::message::{Detail, Message, Piece, Run};
 use crate::console::settings::{CACHE, ROOT, STATE};
+use crate::console::theme::Mark;
 use crate::console::view::View;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,7 +126,7 @@ impl Outcome {
         diagnostics.push(failure.message());
         let exit = match failure {
             Failure::Usage { .. } | Failure::Config(_) => Exit::Config,
-            Failure::Refused(_) | Failure::Output(_) => Exit::Refused,
+            Failure::Refused(_) | Failure::Output(_) | Failure::Said(_) => Exit::Refused,
         };
         Outcome::new(plain)
             .with_diagnostics(diagnostics)
@@ -137,9 +138,11 @@ impl Outcome {
 pub enum Failure {
     Usage {
         reason: String,
+        runs: Vec<Run>,
         usage: Vec<String>,
         page: String,
     },
+    Said(Message),
     Config(String),
     Refused(String),
     Output(String),
@@ -167,6 +170,14 @@ impl From<&StoreError> for Failure {
                     key.about.name
                 )))
             }
+            StoreError::CaptureHeld { label, by } => Self::Said(Message::made_of(
+                Mark::Error,
+                &[
+                    Piece::Words("the capture label "),
+                    Piece::Data(&label.to_string()),
+                    Piece::Words(&format!(" is held by {by}")),
+                ],
+            )),
             _ => Self::Refused(crate::console::message::sanitize(&error.to_string())),
         }
     }
@@ -177,7 +188,14 @@ impl From<&bilbo_search::index::IndexError> for Failure {
         let text = match error {
             bilbo_search::index::IndexError::Failed { .. }
             | bilbo_search::index::IndexError::Inconsistent(_) => {
-                format!("{error}; bilbo reindex makes the index again")
+                return Self::Said(Message::made_of(
+                    Mark::Error,
+                    &[
+                        Piece::Words(&format!("{error}; ")),
+                        Piece::Command("bilbo reindex"),
+                        Piece::Words(" makes the index again"),
+                    ],
+                ));
             }
             _ => error.to_string(),
         };
@@ -203,7 +221,7 @@ impl From<StoreError> for Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Refused(_) | Self::Output(_) => 1,
+            Self::Refused(_) | Self::Output(_) | Self::Said(_) => 1,
             Self::Usage { .. } | Self::Config(_) => 2,
         }
     }
@@ -212,10 +230,12 @@ impl Failure {
         match self {
             Self::Usage {
                 reason,
+                runs,
                 usage,
                 page,
             } => {
                 let mut message = Message::error(reason.clone());
+                message.runs.clone_from(runs);
                 message.details = usage.iter().cloned().map(Detail::Text).collect();
                 message.details.push(Detail::Command {
                     lead: "see",
@@ -223,6 +243,7 @@ impl Failure {
                 });
                 message
             }
+            Self::Said(message) => message.clone(),
             Self::Config(text) | Self::Refused(text) | Self::Output(text) => {
                 Message::error(text.clone())
             }
@@ -246,6 +267,7 @@ mod tests {
 
     fn warning(text: &str) -> Message {
         Message {
+            runs: Vec::new(),
             mark: Mark::Warning,
             text: text.to_owned(),
             details: vec![Detail::Text("detail".to_owned())],
@@ -350,9 +372,41 @@ mod tests {
     }
 
     #[test]
+    fn the_stores_held_label_is_data_in_its_failure() {
+        let label = "file:/tmp/old /home/me/a.md";
+        let error = StoreError::CaptureHeld {
+            label: bilbo_store::labels::CaptureLabel::new(label.to_owned()).expect("a label"),
+            by: bilbo_store::id::Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DB").expect("an id"),
+        };
+        let failure = Failure::from(&error);
+        assert_eq!(failure.exit_code(), 1);
+        let narrow = View {
+            columns: 40,
+            paint: false,
+            home: Some("/home/me"),
+            ..View::HUMAN
+        };
+        assert_eq!(
+            failure.stderr_lines(&narrow),
+            [
+                "■  the capture label".to_owned(),
+                format!("   {label} is held"),
+                "   by 01JC5Q3V7XKM4P8R2T6W9YB0DB".to_owned()
+            ]
+        );
+        assert_eq!(
+            failure.stderr_lines(&View::PLAIN),
+            [format!(
+                "bilbo: the capture label {label} is held by 01JC5Q3V7XKM4P8R2T6W9YB0DB"
+            )]
+        );
+    }
+
+    #[test]
     fn usage_and_config_exit_2_refused_and_output_exit_1() {
         let usage = Failure::Usage {
             reason: String::new(),
+            runs: Vec::new(),
             usage: Vec::new(),
             page: String::new(),
         };
@@ -444,6 +498,7 @@ mod tests {
     fn a_usage_failure_is_the_reason_the_usage_lines_and_the_page() {
         let failure = Failure::Usage {
             reason: "missing <file|folder>".to_owned(),
+            runs: Vec::new(),
             usage: vec!["usage: bilbo remember <file|folder>".to_owned()],
             page: "bilbo remember --help".to_owned(),
         };
@@ -466,6 +521,7 @@ mod tests {
         let failure = Failure::Usage {
             reason: "missing verb; the verbs are remember, recall, read, reindex, config"
                 .to_owned(),
+            runs: Vec::new(),
             usage: Vec::new(),
             page: "bilbo --help".to_owned(),
         };

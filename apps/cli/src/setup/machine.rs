@@ -327,6 +327,7 @@ pub fn plain_view() -> View {
         paint: false,
         unicode: true,
         columns: 80,
+        home: None,
     }
 }
 

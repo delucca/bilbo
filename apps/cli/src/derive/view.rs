@@ -40,6 +40,7 @@ pub fn human(totals: &Counts, seconds: u64, view: &View) -> String {
         "Wrote no notes".to_owned()
     };
     let message = Message {
+        runs: Vec::new(),
         mark,
         text,
         details: vec![

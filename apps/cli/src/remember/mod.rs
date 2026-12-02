@@ -22,13 +22,14 @@ use bilbo_store::segments::Store;
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{usage, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::{Env, Who};
 use crate::console::indexing::Indexing;
-use crate::console::message::{Message, not_a_tag, notice_message, sanitize};
+use crate::console::message::{Message, Piece, not_a_tag, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{EDITOR, Settings};
+use crate::console::theme::Mark;
 use disk::Disk;
 use messages::{again, moves, passed, refusals, tagged, withdrawals};
 
@@ -115,9 +116,16 @@ pub fn run(
         if args.tags.is_empty() && env.who == Who::Person {
             return prompted(root, env, settings, kinds, indexing, handed);
         }
-        return Err(usage(
+        return Err(usage_said(
             root,
-            "missing <file|folder>, - or --edit; bilbo refresh keeps every follow".to_owned(),
+            &Message::made_of(
+                Mark::Error,
+                &[
+                    Piece::Words("missing <file|folder>, - or --edit; "),
+                    Piece::Command("bilbo refresh"),
+                    Piece::Words(" keeps every follow"),
+                ],
+            ),
             Some("remember"),
         ));
     }
@@ -431,6 +439,7 @@ mod tests {
                 carried: None,
                 withdrew: None,
                 forgotten: Some(Met::Again { id, bytes: 64 }),
+                held_by: None,
             }],
             records: 0,
             raw_bytes: 0,

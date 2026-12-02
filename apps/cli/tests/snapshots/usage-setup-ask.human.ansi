@@ -4,7 +4,8 @@
    [2m       bilbo setup --remove [--claude <program>] [--codex <program>][22m
    [2m       [--agy <program>][22m
    [2msee[22m [36mbilbo setup --help[39m
-[31m■[39m  --ask needs a person at a terminal; bilbo config set <key> <value> changes an answer anywhere
+[31m■[39m  --ask needs a person at a terminal; [36mbilbo config set <key> <value>[39m changes an
+   answer anywhere
    [2musage: bilbo setup [--ask] [--claude <program>] [--codex <program>][22m
    [2m       [--agy <program>] [--notes <folder>] [--plugin <folder>][22m
    [2m       bilbo setup --remove [--claude <program>] [--codex <program>][22m

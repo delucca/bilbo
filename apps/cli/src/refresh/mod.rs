@@ -50,6 +50,7 @@ mod tests {
                 reason,
                 usage,
                 page,
+                ..
             }) => (reason, usage, page),
             other => panic!("{list:?}: {other:?}"),
         }

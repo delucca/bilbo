@@ -3,7 +3,7 @@ use bilbo_setup::report::{Report, Status};
 use super::plan::Case;
 use super::screen::{KeyState, Place, Scheduler};
 use super::texts::{self, name_of};
-use crate::console::message::{Message, line};
+use crate::console::message::{Message, Piece, line};
 use crate::console::theme::{Glyph, Mark, Style, paint};
 use crate::console::view::View;
 
@@ -34,12 +34,22 @@ pub fn failed(report: &Report, removal: bool) -> Option<Message> {
         1 => ("step", "it"),
         _ => ("steps", "them"),
     };
-    Some(Message::error(format!(
-        "{} {noun} failed: {}; bilbo setup{} tries {them} again",
-        names.len(),
-        names.join(", "),
-        if removal { " --remove" } else { "" }
-    )))
+    Some(Message::made_of(
+        Mark::Error,
+        &[
+            Piece::Words(&format!(
+                "{} {noun} failed: {}; ",
+                names.len(),
+                names.join(", ")
+            )),
+            Piece::Command(if removal {
+                "bilbo setup --remove"
+            } else {
+                "bilbo setup"
+            }),
+            Piece::Words(&format!(" tries {them} again")),
+        ],
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,6 +380,7 @@ mod tests {
                 paint: false,
                 unicode: true,
                 columns,
+                home: None,
             }
         }
 

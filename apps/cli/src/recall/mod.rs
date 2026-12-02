@@ -17,7 +17,7 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::usage;
 use crate::console::env::Env;
 use crate::console::message::{
-    Message, not_a_tag, notice_message, sanitize, unnamed_value, unsearched,
+    Message, not_a_tag, notice_message, sanitize, then_command, unnamed_value, unsearched,
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::reading::Reading;
@@ -231,6 +231,7 @@ fn page_number(text: &str) -> Result<u64, String> {
 
 fn say(mark: Mark, text: String) -> Message {
     Message {
+        runs: Vec::new(),
         mark,
         text,
         details: Vec::new(),
@@ -344,35 +345,38 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
     }
     diagnostics.extend(typos(&output.expanded));
     match output.stand {
-        Stand::Behind(count) => diagnostics.push(say(
+        Stand::Behind(count) => diagnostics.push(then_command(
             Mark::Info,
-            format!(
-                "the index is behind the store by {}; bilbo refresh brings it up to date",
-                entries(count)
-            ),
+            &format!("the index is behind the store by {}; ", entries(count)),
+            "bilbo refresh",
+            " brings it up to date",
         )),
-        Stand::Unknown => diagnostics.push(say(
+        Stand::Unknown => diagnostics.push(then_command(
             Mark::Warning,
-            "the index cannot be compared with the store's catalog, so each hit was checked against the store; bilbo refresh brings both up to date"
-                .to_owned(),
+            "the index cannot be compared with the store's catalog, so each hit was checked against the store; ",
+            "bilbo refresh",
+            " brings both up to date",
         )),
         _ => {}
     }
     if output.stand == Stand::Unknown && output.scope.as_ref().is_some_and(|scope| scope.worded) {
-        diagnostics.push(say(
+        diagnostics.push(then_command(
             Mark::Warning,
-            "--in may name fewer entries than it should: labels are filed when the index is made; bilbo refresh brings both up to date"
-                .to_owned(),
+            "--in may name fewer entries than it should: labels are filed when the index is made; ",
+            "bilbo refresh",
+            " brings both up to date",
         ));
     }
     if output.left_out > 0 {
-        diagnostics.push(say(
+        diagnostics.push(then_command(
             Mark::Warning,
-            format!(
-                "left out {} {} the store no longer gives as indexed; bilbo refresh brings the index up to date",
+            &format!(
+                "left out {} {} the store no longer gives as indexed; ",
                 group(output.left_out),
                 if output.left_out == 1 { "hit" } else { "hits" }
             ),
+            "bilbo refresh",
+            " brings the index up to date",
         ));
     }
     diagnostics.extend(passed_over(output.skipped));

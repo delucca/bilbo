@@ -26,7 +26,7 @@ pub enum Answer {
 }
 
 pub fn question() -> Message {
-    Message {
+    Message { runs: Vec::new(),
         mark: Mark::Info,
         text: "What should bilbo keep?\n1  a note typed here\n2  a note written in the editor\n3  a file or folder".to_owned(),
         details: vec![Detail::Text(

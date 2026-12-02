@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgMatches, Command, FromArgMatches};
 
-use crate::console::message::sanitize;
+use crate::console::message::{Message, sanitize};
 use crate::console::outcome::Failure;
 
 #[derive(Debug)]
@@ -59,8 +59,26 @@ pub fn usage(root: &Command, reason: String, verb: Option<&str>) -> Failure {
     };
     Failure::Usage {
         reason,
+        runs: Vec::new(),
         usage,
         page,
+    }
+}
+
+pub fn usage_said(root: &Command, said: &Message, verb: Option<&str>) -> Failure {
+    match usage(root, said.text.clone(), verb) {
+        Failure::Usage {
+            reason,
+            usage,
+            page,
+            ..
+        } => Failure::Usage {
+            reason,
+            runs: said.runs.clone(),
+            usage,
+            page,
+        },
+        other => other,
     }
 }
 
@@ -205,6 +223,7 @@ mod tests {
                 reason,
                 usage,
                 page,
+                ..
             }) => (reason, usage, page),
             other => panic!("{list:?}: {other:?}"),
         }

@@ -1,21 +1,45 @@
 use bilbo_entries::remember::{self, Output};
 use bilbo_store::labels::Tag;
 
-use crate::console::message::{Message, new_tags, renders_as_written, shell_word};
+use crate::console::message::{
+    Message, Piece, new_tags, renders_as_written, shell_word, then_command,
+};
+use crate::console::theme::Mark;
 
 pub fn refusals(outputs: &[Output]) -> Vec<Message> {
     outputs
         .iter()
         .flat_map(|output| &output.items)
         .filter_map(|item| match &item.outcome {
-            remember::Outcome::Refused(reason) => Some(Message::warning(&format!(
-                "refused {}: {reason}",
-                item.path.display()
-            ))),
+            remember::Outcome::Refused(reason) => Some(refusal(item, reason)),
             _ => None,
         })
         .collect()
 }
+
+fn refusal(item: &remember::Item, reason: &str) -> Message {
+    let head = format!("refused {}: ", item.path.display());
+    let label = item.held_by.as_ref().map(ToString::to_string);
+    let held = label.as_deref().and_then(|label| {
+        let at = reason.find(HELD_BY)? + HELD_BY.len();
+        reason[at..]
+            .starts_with(label)
+            .then(|| (at, at + label.len()))
+    });
+    match (label.as_deref(), held) {
+        (Some(label), Some((from, to))) => Message::made_of(
+            Mark::Warning,
+            &[
+                Piece::Words(&format!("{head}{}", &reason[..from])),
+                Piece::Data(label),
+                Piece::Words(&reason[to..]),
+            ],
+        ),
+        _ => Message::warning(&format!("{head}{reason}")),
+    }
+}
+
+const HELD_BY: &str = " is held by ";
 
 pub fn moves(outputs: &[Output]) -> Vec<Message> {
     outputs
@@ -23,12 +47,17 @@ pub fn moves(outputs: &[Output]) -> Vec<Message> {
         .flat_map(|output| &output.items)
         .filter_map(|item| {
             let moved = item.moved.as_ref()?;
-            Some(Message::info(&format!(
-                "moved {}: its id {} was held by {}",
-                item.path.display(),
-                moved.id,
-                moved.from
-            )))
+            Some(Message::made_of(
+                Mark::Info,
+                &[
+                    Piece::Words(&format!(
+                        "moved {}: its id {} was held by ",
+                        item.path.display(),
+                        moved.id
+                    )),
+                    Piece::Data(&moved.from.to_string()),
+                ],
+            ))
         })
         .collect()
 }
@@ -43,11 +72,12 @@ pub fn withdrawals(outputs: &[Output]) -> Vec<Message> {
             else {
                 return None;
             };
-            Some(Message::info(&format!(
-                "withdrew {}: its file is gone; bilbo read {id}#g{} prints the outline of what it held",
-                item.path.display(),
-                generation.0
-            )))
+            Some(then_command(
+                Mark::Info,
+                &format!("withdrew {}: its file is gone; ", item.path.display()),
+                &format!("bilbo read {id}#g{}", generation.0),
+                " prints the outline of what it held",
+            ))
         })
         .collect()
 }
@@ -62,14 +92,16 @@ pub fn passed(outputs: &[Output]) -> Vec<Message> {
             };
             let path = item.path.to_string_lossy();
             let said = format!("passed over {path}: its entry {id} was forgotten");
-            Some(Message::info(&if renders_as_written(&path) {
-                format!(
-                    "{said}; bilbo remember {} keeps it again",
-                    shell_word(&path)
+            Some(if renders_as_written(&path) {
+                then_command(
+                    Mark::Info,
+                    &format!("{said}; "),
+                    &format!("bilbo remember {}", shell_word(&path)),
+                    " keeps it again",
                 )
             } else {
-                said
-            }))
+                Message::info(&said)
+            })
         })
         .collect()
 }
@@ -143,6 +175,7 @@ mod tests {
             carried: None,
             withdrew: None,
             forgotten: None,
+            held_by: None,
         }
     }
 
@@ -264,7 +297,11 @@ mod tests {
                 ),
             ]
         );
-        for view in [&View::PLAIN, &View::HUMAN] {
+        let wide = View {
+            columns: 400,
+            ..View::HUMAN
+        };
+        for view in [&View::PLAIN, &wide] {
             let said: Vec<String> = messages
                 .iter()
                 .flat_map(|message| message.lines(view))
@@ -274,6 +311,92 @@ mod tests {
                 assert_eq!(line.contains("keeps it again"), at < 2, "{line}");
             }
         }
+    }
+
+    fn forgotten(path: &str) -> Item {
+        let id = Id::parse(ID).expect("an id");
+        let mut passed = item(path, Outcome::Unchanged(id), false);
+        passed.forgotten = Some(Met::Own { id, bytes: 64 });
+        passed
+    }
+
+    #[test]
+    fn a_label_inside_a_refusal_is_data() {
+        let narrow = View {
+            columns: 40,
+            paint: false,
+            home: Some("/home/me"),
+            ..View::HUMAN
+        };
+        let label = "file:/tmp/old /home/me/a.md";
+        let reason = format!("its id {ID} is held by {label}");
+        for (reason, rows) in [
+            (
+                reason.clone(),
+                vec![
+                    "▲  refused ~/notes/b.md: its id".to_owned(),
+                    format!("   {ID} is held by"),
+                    format!("   {label}"),
+                ],
+            ),
+            (
+                format!("{reason}, but this path was kept as entry {ID}"),
+                vec![
+                    "▲  refused ~/notes/b.md: its id".to_owned(),
+                    format!("   {ID} is held by"),
+                    format!("   {label}, but this"),
+                    "   path was kept as entry".to_owned(),
+                    format!("   {ID}"),
+                ],
+            ),
+        ] {
+            let mut refused = item(
+                "/home/me/notes/b.md",
+                Outcome::Refused(reason.clone()),
+                false,
+            );
+            refused.held_by = Some(CaptureLabel::new(label.to_owned()).expect("a label"));
+            let said = refusals(&[output(vec![refused])]);
+            assert_eq!(said.len(), 1);
+            assert_eq!(said[0].human_lines(&narrow), rows);
+            assert_eq!(
+                said[0].plain_lines(),
+                [format!("bilbo: refused /home/me/notes/b.md: {reason}")]
+            );
+        }
+        let mut other = item(
+            "/home/me/notes/c.md",
+            Outcome::Refused("too large".into()),
+            false,
+        );
+        other.held_by = None;
+        assert_eq!(
+            refusals(&[output(vec![other])])[0].plain_lines(),
+            ["bilbo: refused /home/me/notes/c.md: too large"]
+        );
+    }
+
+    #[test]
+    fn a_hint_that_does_not_apply_is_not_said() {
+        let view = View {
+            paint: false,
+            columns: 400,
+            ..View::HUMAN
+        };
+        for path in ["/home/me/notes/x\ny.md", "/home/me/notes/x\u{202e}y.md"] {
+            let said = passed(&[output(vec![forgotten(path)])]);
+            for line in said[0]
+                .lines(&view)
+                .into_iter()
+                .chain(said[0].plain_lines())
+            {
+                assert!(!line.contains("bilbo remember"), "{line}");
+                assert!(!line.contains("keeps it again"), "{line}");
+            }
+            assert!(said[0].runs.is_empty());
+        }
+        let said = passed(&[output(vec![forgotten("/home/me/notes/shed.md")])]);
+        assert_eq!(said[0].runs.len(), 1);
     }
 
     #[test]

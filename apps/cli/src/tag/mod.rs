@@ -11,11 +11,11 @@ use bilbo_store::segments::{Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{usage, usage_said};
 use crate::console::closing::Closer;
 use crate::console::env::Env;
 use crate::console::indexing::Indexing;
-use crate::console::message::{Message, new_tags, not_a_tag, notice_message, sanitize};
+use crate::console::message::{Message, ambiguous, new_tags, not_a_tag, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::view::View;
@@ -212,9 +212,10 @@ fn form(args: &Args, listed: usize) -> Result<Form, String> {
 
 fn change_failure(root: &Command, error: &ChangeError, cap: usize) -> Failure {
     match error {
-        ChangeError::Ref(ambiguous @ read::Error::Ambiguous { .. }) => {
-            usage(root, sanitize(&ambiguous.to_string()), Some("tag"))
-        }
+        ChangeError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error).map_or_else(
+            || Failure::Refused(sanitize(&error.to_string())),
+            |said| usage_said(root, &said, Some("tag")),
+        ),
         ChangeError::Ref(read::Error::Store(error))
         | ChangeError::Tag(tag::Error::Store(error)) => Failure::from(error),
         ChangeError::Ref(error) => Failure::Refused(sanitize(&error.to_string())),

@@ -154,7 +154,7 @@ fn a_usage_error_on_a_terminal_is_a_marked_message() {
     );
     assert_eq!(
         stderr(&["frob"], &unpainted()),
-        "■  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup\n   see bilbo --help\n"
+        "■  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read,\n   tag, forget, reindex, derive, config, setup\n   see bilbo --help\n"
     );
 }
 
@@ -220,6 +220,7 @@ fn remembered() -> Output {
         carried: None,
         withdrew: None,
         forgotten: None,
+        held_by: None,
     };
     let id = |byte: u8| Id::from_bytes([byte; 16]);
     Output {
@@ -1813,6 +1814,7 @@ fn screen_of(view: &View) -> String {
 fn the_setup_walk_in_three_views() {
     let painted = View {
         columns: 80,
+        home: None,
         ..View::HUMAN
     };
     let unpainted = View {
@@ -1867,6 +1869,7 @@ fn the_setup_report_in_two_views() {
     };
     let painted = View {
         columns: 80,
+        home: None,
         ..View::HUMAN
     };
     let plain = View {
@@ -1879,4 +1882,137 @@ fn the_setup_report_in_two_views() {
         include_str!("snapshots/setup-report.human.ansi")
     );
     assert_eq!(text(&plain), include_str!("snapshots/setup-report.txt"));
+}
+
+fn both(lines: &[String]) -> String {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
+#[test]
+fn the_refusal_of_a_follow_in_both_views() {
+    use bilbo_cli::remember::save::{Refusal, Remedy};
+    let at = bilbo_entries::follows::Follow {
+        path: PathBuf::from("/home/me/notes/garden"),
+        kind: Some("markdown".to_owned()),
+    };
+    let tables = Refusal {
+        config: PathBuf::from("/home/me/.config/bilbo/config.toml"),
+        reason: "it is a symbolic link".to_owned(),
+        remedy: Remedy::Tables(bilbo_cli::remember::save::table(&at)),
+    }
+    .message();
+    assert_eq!(
+        both(&tables.lines(&View::PLAIN)),
+        include_str!("snapshots/remember-follow-refused.txt")
+    );
+    assert_eq!(
+        both(&tables.lines(&View::HUMAN)),
+        include_str!("snapshots/remember-follow-refused.human.ansi")
+    );
+    let long = bilbo_entries::follows::Follow {
+        path: PathBuf::from(
+            "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on",
+        ),
+        kind: Some("markdown".to_owned()),
+    };
+    let inline = Refusal {
+        config: PathBuf::from("/home/me/.config/bilbo/config.toml"),
+        reason: "it declares follow as an inline array".to_owned(),
+        remedy: Remedy::ArrayItem(bilbo_cli::console::settings::inline_follow(&long)),
+    }
+    .message();
+    assert_eq!(
+        both(&inline.lines(&View::PLAIN)),
+        include_str!("snapshots/remember-follow-refused-inline.txt")
+    );
+    assert_eq!(
+        both(&inline.lines(&View::HUMAN)),
+        include_str!("snapshots/remember-follow-refused-inline.human.ansi")
+    );
+}
+
+#[test]
+fn a_refusal_for_a_held_id_in_both_views() {
+    let id = Id::from_bytes([1; 16]);
+    let item = Item {
+        path: PathBuf::from("/notes/report shed.md"),
+        outcome: Outcome::Refused(format!(
+            "its id {id} is held by file:/notes/old reports/shed.md"
+        )),
+        moved: None,
+        carried: None,
+        withdrew: None,
+        forgotten: None,
+        held_by: Some(
+            bilbo_store::labels::CaptureLabel::new("file:/notes/old reports/shed.md".to_owned())
+                .expect("a label"),
+        ),
+    };
+    let output = Output {
+        target: PathBuf::from("/notes"),
+        kind: Some("markdown".to_owned()),
+        claimed: 1,
+        items: vec![item],
+        records: 0,
+        raw_bytes: 0,
+        stored_bytes: 0,
+        tagged: 0,
+    };
+    let said = bilbo_cli::remember::messages::refusals(&[output]);
+    let lines = |view: &View| both(&said.iter().flat_map(|m| m.lines(view)).collect::<Vec<_>>());
+    assert_eq!(
+        lines(&View::PLAIN),
+        include_str!("snapshots/remember-refused-held.txt")
+    );
+    assert_eq!(
+        lines(&View::HUMAN),
+        include_str!("snapshots/remember-refused-held.human.ansi")
+    );
+}
+
+fn recall_diagnostics(stand: bilbo_search::recall::Stand, view: &View) -> String {
+    let mut output = recalled();
+    output.hits = Vec::new();
+    output.apart = Vec::new();
+    output.stand = stand;
+    output.searched = 1412;
+    let finished = bilbo_search::recall::Finished {
+        result: Ok(output),
+        unlogged: None,
+    };
+    let outcome = bilbo_cli::recall::outcome(
+        finished,
+        &bilbo_store::segments::Cache::Absent,
+        &Asked::default(),
+    )
+    .expect("an outcome");
+    both(&outcome.stderr_lines(view))
+}
+
+#[test]
+fn recall_says_the_index_is_behind_in_both_views() {
+    let stand = bilbo_search::recall::Stand::Behind(3);
+    assert_eq!(
+        recall_diagnostics(stand, &View::PLAIN),
+        include_str!("snapshots/recall-behind.txt")
+    );
+    assert_eq!(
+        recall_diagnostics(stand, &View::HUMAN),
+        include_str!("snapshots/recall-behind.human.ansi")
+    );
+}
+
+#[test]
+fn recall_says_no_search_ran_in_both_views() {
+    let stand = bilbo_search::recall::Stand::NoIndex;
+    assert_eq!(
+        recall_diagnostics(stand, &View::PLAIN),
+        include_str!("snapshots/recall-no-index.txt")
+    );
+    assert_eq!(
+        recall_diagnostics(stand, &View::HUMAN),
+        include_str!("snapshots/recall-no-index.human.ansi")
+    );
 }

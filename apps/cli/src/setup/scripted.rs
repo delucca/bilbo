@@ -134,6 +134,7 @@ impl Terminal for Scripted {
             paint: false,
             unicode: true,
             columns: 80,
+            home: None,
         }
     }
 }

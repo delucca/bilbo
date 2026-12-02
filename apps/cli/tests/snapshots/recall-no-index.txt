@@ -1,0 +1,1 @@
+bilbo: the store has no search index bilbo can use; bilbo reindex makes it

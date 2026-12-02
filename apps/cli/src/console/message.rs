@@ -3,6 +3,7 @@ use bilbo_search::recall::scope::Unnamed;
 use bilbo_store::labels::Tag;
 use bilbo_store::segments::{Cache, Notice};
 
+use crate::console::text::{Part, Piece as Laid, home, wrap};
 use crate::console::theme::{Mark, Style, paint};
 use crate::console::view::View;
 
@@ -14,6 +15,27 @@ const INDENT: &str = "   ";
 pub enum Detail {
     Text(String),
     Command { lead: &'static str, command: String },
+    Literal(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece<'a> {
+    Words(&'a str),
+    Command(&'a str),
+    Data(&'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Command,
+    Data,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub start: usize,
+    pub end: usize,
+    pub kind: Kind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +43,7 @@ pub struct Message {
     pub mark: Mark,
     pub text: String,
     pub details: Vec<Detail>,
+    pub runs: Vec<Run>,
 }
 
 impl Message {
@@ -29,6 +52,7 @@ impl Message {
             mark: Mark::Error,
             text: text.into(),
             details: Vec::new(),
+            runs: Vec::new(),
         }
     }
 
@@ -57,6 +81,45 @@ impl Message {
             mark,
             text: sanitize(text),
             details: Vec::new(),
+            runs: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn after(mut self, prefix: &str) -> Self {
+        let prefix = sanitize(prefix);
+        for run in &mut self.runs {
+            run.start += prefix.len();
+            run.end += prefix.len();
+        }
+        self.text.insert_str(0, &prefix);
+        self
+    }
+
+    pub fn made_of(mark: Mark, pieces: &[Piece]) -> Self {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        for piece in pieces {
+            let (words, kind) = match *piece {
+                Piece::Words(words) => (words, None),
+                Piece::Command(words) => (words, Some(Kind::Command)),
+                Piece::Data(words) => (words, Some(Kind::Data)),
+            };
+            let start = text.len();
+            text.push_str(&sanitize(words));
+            if let Some(kind) = kind {
+                runs.push(Run {
+                    start,
+                    end: text.len(),
+                    kind,
+                });
+            }
+        }
+        Self {
+            mark,
+            text,
+            details: Vec::new(),
+            runs,
         }
     }
 
@@ -71,19 +134,63 @@ impl Message {
     pub fn human_lines(&self, view: &View) -> Vec<String> {
         let mark = paint(view, Style::Mark(self.mark), self.mark.glyph(view.unicode));
         let mut lines = Vec::new();
-        let mut text = parts(&self.text);
-        lines.push(format!(
-            "{mark}  {}",
-            line(view, text.next().unwrap_or_default())
-        ));
-        for piece in text {
-            lines.push(indented(&line(view, piece)));
+        let mut at = 0;
+        for (index, piece) in parts(&self.text).enumerate() {
+            let own = self.pieces_of(at, piece.len());
+            at += piece.len() + usize::from(self.text[at + piece.len()..].starts_with('\n'));
+            if index > 0 && piece.is_empty() {
+                lines.push(String::new());
+                continue;
+            }
+            let wrapped = lay_out(view, &own, view.columns, INDENT.len(), true);
+            for (n, row) in wrapped.into_iter().enumerate() {
+                lines.push(match (index, n) {
+                    (0, 0) => format!("{mark}  {row}"),
+                    (_, 0) => format!("{INDENT}{row}"),
+                    _ => row,
+                });
+            }
         }
         for detail in &self.details {
             match detail {
                 Detail::Text(text) => {
                     for piece in parts(text) {
-                        lines.push(indented(&paint(view, Style::Note, &line(view, piece))));
+                        if piece.is_empty() {
+                            lines.push(String::new());
+                            continue;
+                        }
+                        let bare = piece.trim_start_matches(' ');
+                        let margin = piece.len() - bare.len();
+                        let rows = lay_out(
+                            view,
+                            &[(bare.to_owned(), None)],
+                            view.columns.saturating_sub(INDENT.len()),
+                            margin,
+                            true,
+                        );
+                        for (n, row) in rows.iter().enumerate() {
+                            let row = if n == 0 {
+                                format!("{}{row}", " ".repeat(margin))
+                            } else {
+                                row.clone()
+                            };
+                            lines.push(format!("{INDENT}{}", paint(view, Style::Note, &row)));
+                        }
+                    }
+                }
+                Detail::Literal(text) => {
+                    for piece in parts(text) {
+                        let shown: String = sanitize(piece)
+                            .chars()
+                            .map(|c| {
+                                if reorders(c) {
+                                    format!("\\u{:04X}", u32::from(c))
+                                } else {
+                                    c.to_string()
+                                }
+                            })
+                            .collect();
+                        lines.push(indented(&paint(view, Style::Note, &shown)));
                     }
                 }
                 Detail::Command { lead, command } => lines.push(format!(
@@ -96,13 +203,35 @@ impl Message {
         lines
     }
 
+    fn pieces_of(&self, start: usize, length: usize) -> Vec<(String, Option<Kind>)> {
+        let end = start + length;
+        let mut found = Vec::new();
+        let mut at = start;
+        for run in self
+            .runs
+            .iter()
+            .filter(|run| run.end > start && run.start < end)
+        {
+            let (from, to) = (run.start.max(start), run.end.min(end));
+            if from > at {
+                found.push((self.text[at..from].to_owned(), None));
+            }
+            found.push((self.text[from..to].to_owned(), Some(run.kind)));
+            at = to;
+        }
+        if at < end {
+            found.push((self.text[at..end].to_owned(), None));
+        }
+        found
+    }
+
     pub fn plain_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = parts(&self.text)
             .map(|line| format!("{PREFIX}{}", sanitize(line)))
             .collect();
         for detail in &self.details {
             match detail {
-                Detail::Text(text) => {
+                Detail::Text(text) | Detail::Literal(text) => {
                     lines.extend(parts(text).map(|line| format!("{PREFIX}{}", sanitize(line))));
                 }
                 Detail::Command { lead, command } => {
@@ -112,6 +241,54 @@ impl Message {
         }
         lines
     }
+}
+
+fn lay_out(
+    view: &View,
+    own: &[(String, Option<Kind>)],
+    width: usize,
+    indent: usize,
+    shorten: bool,
+) -> Vec<String> {
+    let mut shown: Vec<(String, Option<Kind>)> = Vec::new();
+    let mut before = None;
+    for (text, kind) in own {
+        let escaped = line(view, text);
+        let escaped = match (kind, view.home, shorten) {
+            (None, Some(folder), true) => match before {
+                None => home(&escaped, Some(folder)),
+                Some(c) => {
+                    let marked = home(&format!("{c}{escaped}"), Some(folder));
+                    marked.chars().skip(1).collect()
+                }
+            },
+            _ => escaped,
+        };
+        before = escaped.chars().next_back();
+        shown.push((escaped, *kind));
+    }
+    let parts: Vec<Part> = shown
+        .iter()
+        .map(|(text, kind)| match kind {
+            None => Part::Words(text),
+            Some(_) => Part::Whole(text),
+        })
+        .collect();
+    let mut wholes = shown.iter().filter_map(|(_, kind)| *kind);
+    wrap(&parts, width, indent)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|piece| match piece {
+                    Laid::Words(text) => text,
+                    Laid::Whole(text) => match wholes.next() {
+                        Some(Kind::Command) => paint(view, Style::Command, &text),
+                        _ => text,
+                    },
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn parts(text: &str) -> impl Iterator<Item = &str> {
@@ -243,23 +420,88 @@ pub fn notice_message(notice: &Notice) -> Message {
     }
 }
 
+pub fn ambiguous(error: &bilbo_entries::read::Error) -> Option<Message> {
+    let bilbo_entries::read::Error::Ambiguous {
+        given,
+        entries,
+        listed,
+    } = error
+    else {
+        return None;
+    };
+    let head = format!("{given} names {} entries: ", entries.len());
+    let shown: Vec<(String, Option<String>)> = entries
+        .iter()
+        .take(*listed)
+        .enumerate()
+        .map(|(at, (id, label))| {
+            let comma = if at == 0 { "" } else { ", " };
+            let text = if label.is_some() {
+                format!("{comma}{id} (")
+            } else {
+                format!("{comma}{id}")
+            };
+            (text, label.as_ref().map(ToString::to_string))
+        })
+        .collect();
+    let closing = if entries.len() > *listed {
+        format!(" and {} more; give the id of one", entries.len() - listed)
+    } else {
+        "; give the id of one".to_owned()
+    };
+    let mut pieces = vec![Piece::Words(&head)];
+    for (text, label) in &shown {
+        pieces.push(Piece::Words(text));
+        if let Some(label) = label {
+            pieces.push(Piece::Data(label));
+            pieces.push(Piece::Words(")"));
+        }
+    }
+    pieces.push(Piece::Words(&closing));
+    Some(Message::made_of(Mark::Error, &pieces))
+}
+
+pub fn then_command(mark: Mark, before: &str, command: &str, after: &str) -> Message {
+    Message::made_of(
+        mark,
+        &[
+            Piece::Words(before),
+            Piece::Command(command),
+            Piece::Words(after),
+        ],
+    )
+}
+
 pub fn unsearched(stand: Stand, cache: &Cache) -> Option<Message> {
+    let error = |before: &str, command: &str, after: &str| {
+        Some(then_command(Mark::Error, before, command, after))
+    };
     match stand {
-        Stand::NoIndex => Some(Message::error(
-            "the store has no search index bilbo can use; bilbo reindex makes it",
-        )),
-        Stand::OtherManifest => Some(Message::error(
-            "the search index was made with other settings or by another bilbo; bilbo reindex makes it again",
-        )),
+        Stand::NoIndex => error(
+            "the store has no search index bilbo can use; ",
+            "bilbo reindex",
+            " makes it",
+        ),
+        Stand::OtherManifest => error(
+            "the search index was made with other settings or by another bilbo; ",
+            "bilbo reindex",
+            " makes it again",
+        ),
         Stand::Withheld => match cache {
             Cache::Own(_) | Cache::Absent => None,
-            Cache::Unlocked => Some(Message::error(
-                "no bilbo has written this store from this state folder, so nothing protects its search index while it is read; bilbo refresh sets it up",
-            )),
-            Cache::NoCatalog(path) => Some(Message::error(format!(
-                "the cache folder {} holds no catalog of this store, so its search index cannot be trusted; bilbo refresh makes both again",
-                path.display()
-            ))),
+            Cache::Unlocked => error(
+                "no bilbo has written this store from this state folder, so nothing protects its search index while it is read; ",
+                "bilbo refresh",
+                " sets it up",
+            ),
+            Cache::NoCatalog(path) => error(
+                &format!(
+                    "the cache folder {} holds no catalog of this store, so its search index cannot be trusted; ",
+                    path.display()
+                ),
+                "bilbo refresh",
+                " makes both again",
+            ),
             Cache::OtherStore(path) => Some(Message::error(format!(
                 "the cache folder {} holds another store's catalog; set paths.cache to a folder of this store's own",
                 path.display()
@@ -275,6 +517,7 @@ pub fn unsearched(stand: Stand, cache: &Cache) -> Option<Message> {
 
 fn plain(mark: Mark, text: &str) -> Message {
     Message {
+        runs: Vec::new(),
         mark,
         text: sanitize(text),
         details: Vec::new(),
@@ -292,7 +535,9 @@ mod tests {
     use bilbo_search::recall::Stand;
     use bilbo_store::segments::{Cache, Notice};
 
-    use super::{Detail, Message, line, notice_message, sanitize, unsearched};
+    use super::{
+        Detail, Message, Piece, ambiguous, line, notice_message, sanitize, then_command, unsearched,
+    };
 
     #[test]
     fn a_bidirectional_control_is_shown_escaped_and_a_joiner_is_kept() {
@@ -324,6 +569,7 @@ mod tests {
 
     fn message(mark: Mark) -> Message {
         Message {
+            runs: Vec::new(),
             mark,
             text: "it failed".to_owned(),
             details: vec![
@@ -397,6 +643,7 @@ mod tests {
             (Mark::Info, "i"),
         ] {
             let message = Message {
+                runs: Vec::new(),
                 mark,
                 ..Message::error("text")
             };
@@ -419,6 +666,7 @@ mod tests {
     #[test]
     fn every_line_of_a_long_text_is_prefixed_or_indented() {
         let message = Message {
+            runs: Vec::new(),
             mark: Mark::Error,
             text: "it failed\n\nbecause".to_owned(),
             details: vec![Detail::Text("bad\nvalue".to_owned())],
@@ -446,6 +694,7 @@ mod tests {
     #[test]
     fn a_carriage_return_before_a_newline_is_escaped_not_dropped() {
         let message = Message {
+            runs: Vec::new(),
             mark: Mark::Error,
             text: "a\r\nb".to_owned(),
             details: vec![Detail::Text("c\r\nd".to_owned())],
@@ -467,6 +716,7 @@ mod tests {
     #[test]
     fn control_characters_in_outside_text_are_escaped() {
         let message = Message {
+            runs: Vec::new(),
             mark: Mark::Error,
             text: "cannot read \u{1b}[2J".to_owned(),
             details: vec![
@@ -586,6 +836,242 @@ mod tests {
         ] {
             assert_eq!(unsearched(stand, &cache), None);
         }
+    }
+
+    fn at(columns: usize) -> View {
+        View {
+            columns,
+            home: Some("/home/me"),
+            ..View::HUMAN
+        }
+    }
+
+    const ID: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
+
+    #[test]
+    fn a_command_in_a_sentence_is_cyan_to_a_person_and_bare_to_a_pipe() {
+        let said = then_command(
+            Mark::Info,
+            "the index is behind; ",
+            "bilbo refresh",
+            " brings it up",
+        );
+        assert_eq!(
+            said.human_lines(&View::HUMAN),
+            ["\x1b[34m●\x1b[39m  the index is behind; \x1b[36mbilbo refresh\x1b[39m brings it up"]
+        );
+        assert_eq!(
+            said.plain_lines(),
+            ["bilbo: the index is behind; bilbo refresh brings it up"]
+        );
+    }
+
+    #[test]
+    fn a_message_wraps_at_the_windows_width_and_stays_whole_in_a_pipe() {
+        let said = Message::error("one two three four five six seven eight nine ten eleven twelve");
+        let lines = said.human_lines(&View {
+            paint: false,
+            ..at(40)
+        });
+        assert_eq!(
+            lines,
+            [
+                "■  one two three four five six seven",
+                "   eight nine ten eleven twelve"
+            ]
+        );
+        assert!(lines.iter().all(|line| line.chars().count() <= 40));
+        assert_eq!(
+            said.plain_lines(),
+            ["bilbo: one two three four five six seven eight nine ten eleven twelve"]
+        );
+    }
+
+    #[test]
+    fn a_home_path_is_short_to_a_person_and_whole_to_a_pipe() {
+        let said = Message::warning("cannot read /home/me/notes/x.md: no such file or folder");
+        assert_eq!(
+            said.human_lines(&View {
+                paint: false,
+                ..at(80)
+            }),
+            ["▲  cannot read ~/notes/x.md: no such file or folder"]
+        );
+        assert_eq!(
+            said.plain_lines(),
+            ["bilbo: cannot read /home/me/notes/x.md: no such file or folder"]
+        );
+    }
+
+    #[test]
+    fn a_command_is_never_broken_by_a_wrap() {
+        let view = at(40);
+        let said = then_command(
+            Mark::Info,
+            "the index is behind the store by 3 entries; ",
+            "bilbo refresh",
+            " brings it up to date",
+        );
+        assert_eq!(
+            said.human_lines(&view),
+            [
+                "\x1b[34m●\x1b[39m  the index is behind the store by 3",
+                "   entries; \x1b[36mbilbo refresh\x1b[39m brings it up",
+                "   to date"
+            ]
+        );
+        let long = then_command(
+            Mark::Info,
+            "run ",
+            "bilbo read 01JC5Q3V7XKM4P8R2T6W9YB0DA#g2 --budget 4000",
+            " now",
+        );
+        assert_eq!(
+            long.human_lines(&view),
+            [
+                "\x1b[34m●\x1b[39m  run",
+                "   \x1b[36mbilbo read 01JC5Q3V7XKM4P8R2T6W9YB0DA#g2 --budget 4000\x1b[39m",
+                "   now"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quoted_run_is_one_word_and_keeps_its_home() {
+        let said = Message::info(
+            "passed over '/home/me/my notes/a.md': its entry was forgotten; bilbo remember '/home/me/my notes/a.md' keeps it again",
+        );
+        let lines = said.human_lines(&View {
+            paint: false,
+            ..at(40)
+        });
+        assert_eq!(
+            lines,
+            [
+                "●  passed over '/home/me/my notes/a.md':",
+                "   its entry was forgotten; bilbo",
+                "   remember '/home/me/my notes/a.md'",
+                "   keeps it again"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_literal_detail_is_never_wrapped_or_shortened() {
+        let long = format!("path = \"/home/me/{}\"", "a".repeat(100));
+        let mut said = Message::error(
+            "cannot save the follow in /c/config.toml: it is locked; add these lines to it:",
+        );
+        said.details = vec![Detail::Literal(format!("[[follow]]\n{long}\n"))];
+        let lines = said.human_lines(&View {
+            paint: false,
+            ..at(40)
+        });
+        assert_eq!(lines[0], "■  cannot save the follow in");
+        assert_eq!(lines[lines.len() - 2], "   [[follow]]");
+        assert_eq!(lines[lines.len() - 1], format!("   {long}"));
+        assert_eq!(
+            said.human_lines(&at(40)).last().map(String::as_str),
+            Some(format!("   \x1b[2m{long}\x1b[22m").as_str())
+        );
+        assert_eq!(
+            said.plain_lines()[1..],
+            ["bilbo: [[follow]]".to_owned(), format!("bilbo: {long}")]
+        );
+        let mut marked = Message::error("cannot save");
+        marked.details = vec![Detail::Literal("path = \"a\u{202e}b\"".to_owned())];
+        assert_eq!(
+            marked.human_lines(&View {
+                paint: false,
+                ..at(80)
+            })[1],
+            "   path = \"a\\u202Eb\""
+        );
+        assert_eq!(marked.plain_lines()[1], "bilbo: path = \"a\u{202e}b\"");
+    }
+
+    #[test]
+    fn a_label_is_data_and_is_neither_shortened_nor_broken() {
+        let label = "/home/me/my notes/a.md";
+        let head = format!("forgot {ID}: its label was ");
+        let said = Message::made_of(Mark::Info, &[Piece::Words(&head), Piece::Data(label)]);
+        let lines = said.human_lines(&View {
+            paint: false,
+            ..at(40)
+        });
+        assert_eq!(
+            lines,
+            [
+                format!("●  forgot {ID}:"),
+                format!("   its label was {label}")
+            ]
+        );
+        let as_words = Message::info(&format!("{head}{label}"));
+        assert!(
+            as_words
+                .human_lines(&View {
+                    paint: false,
+                    ..at(40)
+                })
+                .iter()
+                .any(|line| line.contains("~/my notes/a.md"))
+        );
+        assert_eq!(said.plain_lines(), [format!("bilbo: {head}{label}")]);
+    }
+
+    #[test]
+    fn each_label_of_a_ref_that_names_several_is_data() {
+        use bilbo_entries::read::Error;
+        use bilbo_store::id::Id;
+        use bilbo_store::labels::CaptureLabel;
+
+        let id = |text: &str| Id::parse(text).expect("an id");
+        let label = |text: &str| Some(CaptureLabel::new(text.to_owned()).expect("a label"));
+        let a = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
+        let b = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
+        let c = "01JC5Q3V7XKM4P8R2T6W9YB0DC";
+        let two = Error::Ambiguous {
+            given: "YB0D".to_owned(),
+            entries: vec![
+                (id(a), label("file:/tmp/old /home/me/a.md")),
+                (id(b), label("file:/n/b.md")),
+            ],
+            listed: 2,
+        };
+        let said = ambiguous(&two).expect("a message");
+        assert_eq!(said.plain_lines(), [format!("bilbo: {two}")]);
+        assert_eq!(
+            said.plain_lines(),
+            [format!(
+                "bilbo: YB0D names 2 entries: {a} (file:/tmp/old /home/me/a.md), {b} (file:/n/b.md); give the id of one"
+            )]
+        );
+        let lines = said.human_lines(&View {
+            paint: false,
+            ..at(40)
+        });
+        assert!(lines.iter().all(|line| !line.contains('~')), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("(file:/tmp/old /home/me/a.md),")),
+            "{lines:?}"
+        );
+        let three = Error::Ambiguous {
+            given: "YB0D".to_owned(),
+            entries: vec![(id(a), label("file:/n/a.md")), (id(b), None), (id(c), None)],
+            listed: 2,
+        };
+        assert_eq!(
+            ambiguous(&three).expect("a message").plain_lines(),
+            [format!("bilbo: {three}")]
+        );
+        assert!(
+            ambiguous(&three)
+                .expect("a message")
+                .text
+                .ends_with(" and 1 more; give the id of one")
+        );
     }
 
     #[test]

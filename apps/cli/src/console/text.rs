@@ -103,8 +103,8 @@ pub fn home(text: &str, home: Option<&str>) -> String {
     let mut i = 0;
     while i < chars.len() {
         let after = i + home.len();
-        let shortens = !inside[i]
-            && chars[i..].starts_with(&home)
+        let shortens = chars[i..].starts_with(&home)
+            && !inside[i..after].contains(&true)
             && (i == 0 || matches!(chars[i - 1], ' ' | '('))
             && match chars.get(after) {
                 None | Some('/' | ' ') => true,
@@ -140,39 +140,43 @@ enum Atom {
 }
 
 fn atoms(parts: &[Part]) -> Vec<Atom> {
-    let mut atoms = Vec::new();
-    let mut run = String::new();
-    let flush = |run: &mut String, at_start: bool, atoms: &mut Vec<Atom>| {
-        let chars: Vec<char> = run.chars().collect();
-        let inside = quoted(&chars, at_start);
-        let mut text = String::new();
-        for (c, inside) in chars.into_iter().zip(inside) {
-            if c == ' ' && !inside {
-                if !text.is_empty() {
-                    atoms.push(Atom::Text(Piece::Words(std::mem::take(&mut text))));
-                }
-                atoms.push(Atom::Space);
-            } else {
-                text.push(c);
-            }
-        }
-        if !text.is_empty() {
-            atoms.push(Atom::Text(Piece::Words(text)));
-        }
-        run.clear();
-    };
-    let mut at_start = true;
+    let mut chars: Vec<char> = Vec::new();
+    let mut wholes: Vec<Option<&str>> = Vec::new();
     for part in parts {
         match *part {
-            Part::Words(text) => run.push_str(text),
+            Part::Words(text) => {
+                for c in text.chars() {
+                    chars.push(c);
+                    wholes.push(None);
+                }
+            }
+            Part::Whole("") => {}
             Part::Whole(text) => {
-                flush(&mut run, at_start, &mut atoms);
-                at_start = false;
-                atoms.push(Atom::Text(Piece::Whole(text.to_owned())));
+                chars.push('x');
+                wholes.push(Some(text));
             }
         }
     }
-    flush(&mut run, at_start, &mut atoms);
+    let inside = quoted(&chars, true);
+    let mut atoms = Vec::new();
+    let mut text = String::new();
+    let flush = |text: &mut String, atoms: &mut Vec<Atom>| {
+        if !text.is_empty() {
+            atoms.push(Atom::Text(Piece::Words(std::mem::take(text))));
+        }
+    };
+    for ((c, inside), whole) in chars.into_iter().zip(inside).zip(wholes) {
+        if let Some(whole) = whole {
+            flush(&mut text, &mut atoms);
+            atoms.push(Atom::Text(Piece::Whole(whole.to_owned())));
+        } else if c == ' ' && !inside {
+            flush(&mut text, &mut atoms);
+            atoms.push(Atom::Space);
+        } else {
+            text.push(c);
+        }
+    }
+    flush(&mut text, &mut atoms);
     atoms
 }
 
@@ -211,8 +215,13 @@ pub fn wrap(parts: &[Part], width: usize, indent: usize) -> Vec<Vec<Piece>> {
         let length: usize = pieces.iter().map(width_of).sum();
         let first = used == 0 && lines.len() == 1;
         let breaks = !first && used + gap + length > room;
-        let gap = if breaks { gap - 1 } else { gap };
+        let mut gap = gap;
         if breaks {
+            let trailing = (gap - 1).min(room.saturating_sub(used));
+            if let (true, Some(line)) = (trailing > 0, lines.last_mut()) {
+                line.push(Piece::Words(" ".repeat(trailing)));
+            }
+            gap -= 1 + trailing;
             lines.push(vec![Piece::Words(" ".repeat(indent))]);
             used = 0;
         }
@@ -375,6 +384,10 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(home(text, Some("/home/me")), expected, "{text}");
         }
+        assert_eq!(
+            home("see /tmp/a 'b/x'", Some("/tmp/a 'b")),
+            "see /tmp/a 'b/x'"
+        );
         assert_eq!(home("see /home/me/notes", Some("/home/me/")), "see ~/notes");
         assert_eq!(
             home("see /home/me/notes", Some("/home/me//")),
@@ -524,7 +537,8 @@ mod tests {
     #[test]
     fn a_wrap_keeps_every_other_space_and_a_narrow_window_gets_a_word_a_line() {
         assert_eq!(words("a  b c", 40), ["a  b c"]);
-        assert_eq!(words("usage:  bilbo x", 13), ["usage:", "    bilbo x"]);
+        assert_eq!(words("usage:  bilbo x", 13), ["usage: ", "   bilbo x"]);
+        assert_eq!(lines(&[Part::Words("go   read")], 5, 0), ["go  ", "read"]);
         for width in [2, 3] {
             assert_eq!(words("one two three", width), ["one", "   two", "   three"]);
         }
@@ -550,6 +564,17 @@ mod tests {
             ["got", "   \"a b c d e f g h\""]
         );
         assert_eq!(words("'a b c", 7), ["'a b", "   c"]);
+        let across = [Part::Words("got 'a "), Part::Whole("x"), Part::Words(" b'")];
+        assert_eq!(lines(&across, 10, 3), ["got", "   'a x b'"]);
+        assert_eq!(lines(&across, 8, 3), ["got", "   'a x b'"]);
+        assert_eq!(
+            wrap(&across, 10, 3)[1],
+            [
+                Piece::Words("   'a ".into()),
+                Piece::Whole("x".into()),
+                Piece::Words(" b'".into())
+            ]
+        );
         assert_eq!(
             lines(&[Part::Words("x 'a "), Part::Words("b' y")], 9, 3),
             ["x", "   'a b'", "   y"]
@@ -590,6 +615,11 @@ mod tests {
             ),
             ["see", "   bilbo read 01M8PBGSNP1V5M2XH197XRVRJ6#g1"]
         );
+        assert_eq!(
+            lines(&[Part::Words("ok "), Part::Whole("")], 5, 3),
+            lines(&[Part::Words("ok ")], 5, 3)
+        );
+        assert_eq!(lines(&[Part::Words("ok "), Part::Whole("")], 5, 3), ["ok "]);
         let touching = [Part::Words("go "), Part::Whole("read"), Part::Words(":")];
         assert_eq!(lines(&touching, 10, 3), ["go", "   read:"]);
         assert_eq!(

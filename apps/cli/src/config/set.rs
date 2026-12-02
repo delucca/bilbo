@@ -161,6 +161,7 @@ mod tests {
     use bilbo_settings::edit::{How, Misplaced};
 
     use super::{BY_HAND, Place, Why};
+    use crate::console::view::View;
 
     fn said(why: &Why<'_>, key: &str) -> (String, String) {
         Place {
@@ -236,5 +237,45 @@ mod tests {
             assert_eq!(said, text.replace("{BY_HAND}", BY_HAND));
             assert_eq!(line, "derive.enabled = true\n");
         }
+    }
+
+    #[test]
+    fn a_set_that_cannot_write_keeps_its_line_as_the_result() {
+        let folder = std::env::temp_dir().join(format!("bilbo-set-refused-{}", std::process::id()));
+        std::fs::create_dir(&folder).expect("a scratch folder");
+        let config = folder.clone().into_os_string();
+        let var = |name: &str| match name {
+            "BILBO_CONFIG" => Some(config.clone()),
+            "HOME" => Some("/home/me".into()),
+            _ => None,
+        };
+        let set = super::Set {
+            key: "derive.enabled".to_owned(),
+            value: "true".to_owned(),
+        };
+        let outcome = super::run(
+            &crate::bilbo(),
+            &set,
+            &var,
+            &crate::kind_keys(),
+            &crate::provider_keys(),
+        );
+        std::fs::remove_dir(&folder).expect("the folder this test made");
+        let outcome = outcome.expect("a result");
+        assert_eq!(outcome.exit_code(), 2);
+        let wide = View {
+            columns: 1000,
+            ..View::HUMAN
+        };
+        for view in [View::PLAIN, wide] {
+            assert_eq!(outcome.stdout(&view), "derive.enabled = true\n");
+            let lines = outcome.stderr_lines(&view);
+            assert!(
+                lines[0].contains("cannot set derive.enabled in"),
+                "{lines:?}"
+            );
+            assert_eq!(lines.len(), 1, "{lines:?}");
+        }
+        assert!(outcome.stderr_lines(&wide)[0].starts_with("\x1b[31m■\x1b[39m  "));
     }
 }

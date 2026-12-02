@@ -5,7 +5,8 @@ use bilbo_search::work::Error;
 use bilbo_store::segments::Store;
 
 use crate::console::indexing::Indexing;
-use crate::console::message::{Message, sanitize};
+use crate::console::message::{Message, sanitize, then_command};
+use crate::console::theme::Mark;
 
 #[derive(Default)]
 pub struct Updated {
@@ -52,7 +53,7 @@ pub fn update(
     let tokenizer = match (indexing.tokenizer)() {
         Ok(tokenizer) => tokenizer,
         Err(failure) => {
-            let mut said = failed(&failure.message().text);
+            let mut said = failed(&failure.message());
             updated.messages.append(&mut said.messages);
             updated.refused = true;
             updated.fatal = true;
@@ -89,20 +90,21 @@ pub fn update(
 
 /// Only the index's own failure is something `bilbo reindex` repairs: a folder that is not
 /// bilbo's is left alone by everything.
-fn describe(error: &Error) -> String {
+fn describe(error: &Error) -> Message {
     match error {
-        Error::Index(IndexError::Failed { .. } | IndexError::Inconsistent(_)) => {
-            format!("{error}; bilbo reindex makes the index again")
-        }
-        _ => error.to_string(),
+        Error::Index(IndexError::Failed { .. } | IndexError::Inconsistent(_)) => then_command(
+            Mark::Error,
+            &format!("{error}; "),
+            "bilbo reindex",
+            " makes the index again",
+        ),
+        _ => Message::error(sanitize(&error.to_string())),
     }
 }
 
-fn failed(error: &str) -> Updated {
+fn failed(error: &Message) -> Updated {
     Updated {
-        messages: vec![Message::error(sanitize(&format!(
-            "the search index was not updated: {error}"
-        )))],
+        messages: vec![error.clone().after("the search index was not updated: ")],
         refused: true,
         fatal: true,
     }
@@ -120,11 +122,12 @@ mod tests {
     #[test]
     fn remember_names_reindex_for_an_index_that_does_not_agree_with_itself() {
         let remedy = "; bilbo reindex makes the index again";
+        let text = |error: &Error| describe(error).text;
         let inconsistent = Error::Index(IndexError::Inconsistent(
             "a posting names a document outside the index",
         ));
-        assert!(describe(&inconsistent).ends_with(remedy));
+        assert!(text(&inconsistent).ends_with(remedy));
         let foreign = Error::Index(IndexError::Foreign(PathBuf::from("/c/index")));
-        assert!(!describe(&foreign).contains("reindex"));
+        assert!(!text(&foreign).contains("reindex"));
     }
 }

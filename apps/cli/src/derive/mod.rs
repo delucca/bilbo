@@ -39,7 +39,7 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::usage;
 use crate::console::closing::Closing;
 use crate::console::env::{Env, Var};
-use crate::console::message::{Message, notice_message, sanitize, unnamed_value};
+use crate::console::message::{Message, notice_message, sanitize, then_command, unnamed_value};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -420,7 +420,7 @@ fn go(
         Exit::Success
     };
     if let Some(why) = looked.plan.untrusted {
-        said.lines.push(Message::error(untrusted(why)));
+        said.lines.push(untrusted(why));
         return Ok(Outcome::new("")
             .with_diagnostics(std::mem::take(&mut said.lines))
             .with_exit(Exit::Refused));
@@ -445,8 +445,8 @@ fn go(
                 .find(|(held, _)| held == id)
                 .map(|(_, state)| *state)
         });
-        if let Some(text) = state.and_then(|state| not_sent(text, state, kind, summary_state)) {
-            said.lines.push(Message::warning(&text));
+        if let Some(message) = state.and_then(|state| not_sent(text, state, kind, summary_state)) {
+            said.lines.push(message);
             exit = Exit::Refused;
         }
     }
@@ -977,7 +977,7 @@ fn dry(
     if let Some(why) = looked.plan.untrusted {
         let mut lines = view::lines(&dry);
         lines.truncate(dry.off.len() + 1);
-        diagnostics.push(Message::error(untrusted(why)));
+        diagnostics.push(untrusted(why));
         return Ok(Outcome::new(joined(&lines))
             .with_diagnostics(diagnostics)
             .with_exit(Exit::Refused));
@@ -1181,32 +1181,53 @@ fn joined(lines: &[String]) -> String {
     text
 }
 
-fn untrusted(why: Untrusted) -> String {
-    match why {
-        Untrusted::Behind => "the index is behind the store, so labels may be missing; bilbo refresh brings it up to date",
-        Untrusted::NoIndex => "there is no search index, so labels cannot be read; bilbo refresh makes one",
-        Untrusted::OtherBilbo => "the search index was made by another bilbo, so labels cannot be read; bilbo refresh makes it again",
-    }
-    .to_owned()
+fn untrusted(why: Untrusted) -> Message {
+    let (before, command, after) = match why {
+        Untrusted::Behind => (
+            "the index is behind the store, so labels may be missing; ",
+            "bilbo refresh",
+            " brings it up to date",
+        ),
+        Untrusted::NoIndex => (
+            "there is no search index, so labels cannot be read; ",
+            "bilbo refresh",
+            " makes one",
+        ),
+        Untrusted::OtherBilbo => (
+            "the search index was made by another bilbo, so labels cannot be read; ",
+            "bilbo refresh",
+            " makes it again",
+        ),
+    };
+    then_command(Mark::Error, before, command, after)
 }
 
-fn not_sent(text: &str, state: State, kind: &str, summary: Option<SummaryState>) -> Option<String> {
+fn not_sent(
+    text: &str,
+    state: State,
+    kind: &str,
+    summary: Option<SummaryState>,
+) -> Option<Message> {
     let state = match (state, summary) {
         (State::NoInstruction, Some(SummaryState::Out(out))) => out,
         (State::NoInstruction, Some(SummaryState::NoReader) | None) => State::NoInstruction,
         (State::NoInstruction, Some(_)) => return None,
         (state, _) => state,
     };
+    let warning = |text: String| Some(Message::warning(&text));
     match state {
-        State::LabelsNotCurrent => Some(format!(
-            "{text} has labels that are not current; bilbo refresh brings the index up to date"
+        State::LabelsNotCurrent => Some(then_command(
+            Mark::Warning,
+            &format!("{text} has labels that are not current; "),
+            "bilbo refresh",
+            " brings the index up to date",
         )),
-        State::NoInstruction => Some(format!(
+        State::NoInstruction => warning(format!(
             "{text} is of the kind {kind}, which has no instruction"
         )),
-        State::BelongsToAnother => Some(format!("{text} belongs to another entry")),
-        State::NotNamed => Some(format!("{text} is not named by derive.in")),
-        State::LeftOut => Some(format!("{text} is left out by derive.not_in")),
+        State::BelongsToAnother => warning(format!("{text} belongs to another entry")),
+        State::NotNamed => warning(format!("{text} is not named by derive.in")),
+        State::LeftOut => warning(format!("{text} is left out by derive.not_in")),
         State::StillGrowing | State::Covered | State::PassedOver | State::Due => None,
     }
 }
@@ -1315,6 +1336,7 @@ fn ended_line(
     keys: Option<&(String, String)>,
 ) -> Option<Message> {
     let line = |text: String| Message {
+        runs: Vec::new(),
         mark: Mark::Error,
         text,
         details: Vec::new(),

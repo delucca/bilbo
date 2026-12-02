@@ -22,6 +22,7 @@ pub fn plain(output: &Output, milliseconds: u128) -> String {
 
 pub fn left_out(output: &Output) -> Vec<Message> {
     let kinds = output.unread.iter().map(|(kind, entries)| Message {
+        runs: Vec::new(),
         mark: Mark::Info,
         text: sanitize(&format!(
             "left out {entries} {} of kind {kind}: no reader reads it",
@@ -30,6 +31,7 @@ pub fn left_out(output: &Output) -> Vec<Message> {
         details: Vec::new(),
     });
     let failed = output.failed.iter().map(|(id, why)| Message {
+        runs: Vec::new(),
         mark: Mark::Warning,
         text: sanitize(&format!("left out {id}: {why}")),
         details: Vec::new(),
@@ -46,6 +48,7 @@ pub fn human(output: &Output, milliseconds: u128, view: &View) -> String {
     let seconds = milliseconds / 1000;
     let tenths = milliseconds % 1000 / 100;
     let message = Message {
+        runs: Vec::new(),
         mark: if output.failed.is_empty() {
             Mark::Done
         } else {

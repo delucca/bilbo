@@ -1600,6 +1600,7 @@ mod tests {
             reason,
             usage,
             page,
+            ..
         } = &failure
         else {
             panic!("{failure:?}");
@@ -1663,7 +1664,11 @@ mod tests {
         ] {
             let failure = run(&args(list), &mut Env::quiet(), unread()).expect_err("a usage error");
             assert_eq!(failure.exit_code(), 2, "{list:?}");
-            for view in [View::PLAIN, View::HUMAN] {
+            let wide = View {
+                columns: 400,
+                ..View::HUMAN
+            };
+            for view in [View::PLAIN, wide] {
                 let lines = failure.stderr_lines(&view);
                 assert_eq!(lines.len(), 2, "{list:?}: {lines:?}");
             }

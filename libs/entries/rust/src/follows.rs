@@ -153,6 +153,7 @@ fn withdraw_gone(
                     carried: None,
                     withdrew: Some(head.generation),
                     forgotten: None,
+                    held_by: None,
                 });
             }
             Ok(_) => output.items.push(refusal(
@@ -174,6 +175,7 @@ fn refusal(path: PathBuf, reason: String) -> Item {
         carried: None,
         withdrew: None,
         forgotten: None,
+        held_by: None,
     }
 }
 

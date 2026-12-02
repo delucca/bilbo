@@ -69,13 +69,14 @@ impl Refusal {
             Remedy::ArrayItem(item) => ("add this table to its follow array:", item),
         };
         Message {
+            runs: Vec::new(),
             mark: Mark::Error,
             text: sanitize(&format!(
                 "cannot save the follow in {}: {}; {ask}",
                 self.config.display(),
                 self.reason
             )),
-            details: vec![Detail::Text(lines.trim_end().to_owned())],
+            details: vec![Detail::Literal(lines.trim_end().to_owned())],
         }
     }
 }
@@ -213,7 +214,7 @@ mod tests {
 
     use bilbo_settings::key::{About, Default, Key, quote};
 
-    use super::{Refusal, Remedy, Saved, save_with, table};
+    use super::{Detail, Refusal, Remedy, Saved, save_with, table};
     use crate::console::settings::{self, Group};
     use crate::console::theme::Mark;
     use crate::console::view::View;
@@ -299,6 +300,126 @@ mod tests {
                 "bilbo: kind = \"markdown\"",
             ]
         );
+    }
+
+    #[test]
+    fn each_remedy_keeps_its_own_introduction_and_the_refusals_own_reason() {
+        let wide = View {
+            columns: 1000,
+            ..View::HUMAN
+        };
+        let config = PathBuf::from("/c/config.toml");
+        let at = follow("/h/notes", Some("markdown"));
+        let table_lines = table(&at);
+        let item = settings::inline_follow(&at);
+        let rows = [
+            (
+                "it is locked",
+                Remedy::Tables(table_lines.clone()),
+                "add these lines to it:",
+                table_lines.trim_end().to_owned(),
+            ),
+            (
+                "it declares follow as an inline array",
+                Remedy::ArrayItem(item.clone()),
+                "add this table to its follow array:",
+                item.trim_end().to_owned(),
+            ),
+            (
+                "it is a symbolic link",
+                Remedy::ArrayItem(item.clone()),
+                "add this table to its follow array:",
+                item.trim_end().to_owned(),
+            ),
+        ];
+        for (reason, remedy, ask, literal) in rows {
+            let message = Refusal {
+                config: config.clone(),
+                reason: reason.to_owned(),
+                remedy,
+            }
+            .message();
+            let head = format!("cannot save the follow in /c/config.toml: {reason}; {ask}");
+            assert_eq!(message.text, head);
+            assert_eq!(message.details, [Detail::Literal(literal.clone())]);
+            let mut plain = vec![format!("bilbo: {head}")];
+            plain.extend(literal.lines().map(|line| format!("bilbo: {line}")));
+            assert_eq!(message.plain_lines(), plain);
+            let person = message.human_lines(&wide);
+            assert_eq!(person.len(), plain.len());
+            for (shown, line) in person[1..].iter().zip(literal.lines()) {
+                assert_eq!(shown, &format!("   \x1b[2m{line}\x1b[22m"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_remedy_shown_at_a_terminal_reads_back_as_the_path() {
+        let path = "/h/no\u{202e}tes";
+        let at = follow(path, Some("markdown"));
+        let loaded = |text: String| {
+            settings::load(
+                &|name| match name {
+                    "BILBO_CONFIG" => Some("/c/config.toml".into()),
+                    "HOME" => Some("/h".into()),
+                    _ => None,
+                },
+                &|read: &std::path::Path| {
+                    if read == std::path::Path::new("/c/config.toml") {
+                        Ok(text.clone().into_bytes())
+                    } else {
+                        Err(std::io::ErrorKind::NotFound.into())
+                    }
+                },
+                &crate::kind_keys(),
+                &crate::provider_keys(),
+            )
+            .expect("settings")
+            .follow
+            .value
+        };
+        for (remedy, wrap) in [
+            (Remedy::Tables(table(&at)), false),
+            (Remedy::ArrayItem(settings::inline_follow(&at)), true),
+        ] {
+            let message = Refusal {
+                config: PathBuf::from("/c/config.toml"),
+                reason: "it is locked".to_owned(),
+                remedy,
+            }
+            .message();
+            let shown = message.human_lines(&View {
+                columns: 1000,
+                ..View::HUMAN
+            });
+            assert!(
+                shown.iter().all(|line| !line.contains('\u{202e}')),
+                "{shown:?}"
+            );
+            assert!(
+                shown.iter().any(|line| line.contains("\\u202E")),
+                "{shown:?}"
+            );
+            let copied: Vec<String> = shown[1..]
+                .iter()
+                .map(|line| {
+                    line.trim_start()
+                        .trim_start_matches("\x1b[2m")
+                        .trim_end_matches("\x1b[22m")
+                        .to_owned()
+                })
+                .collect();
+            let body = copied.join("\n");
+            let text = if wrap {
+                format!("follow = [\n{body}\n]\n")
+            } else {
+                format!("{body}\n")
+            };
+            let follows = loaded(text);
+            assert_eq!(follows.last().map(|follow| &follow.path), Some(&at.path));
+            let plain = message.plain_lines().join("\n");
+            assert!(plain.contains('\u{202e}'));
+        }
     }
 
     #[test]

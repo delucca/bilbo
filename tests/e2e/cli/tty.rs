@@ -143,7 +143,7 @@ fn an_error_on_a_terminal_stderr_is_marked_while_a_piped_stdout_stays_plain() {
     assert_eq!(seen.piped, "");
     assert_eq!(
         seen.terminal,
-        "\x1b[31m■\x1b[39m  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup\n   \x1b[2msee\x1b[22m \x1b[36mbilbo --help\x1b[39m\n"
+        "\x1b[31m■\x1b[39m  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read,\n   tag, forget, reindex, derive, config, setup\n   \x1b[2msee\x1b[22m \x1b[36mbilbo --help\x1b[39m\n"
     );
 }
 
@@ -383,7 +383,7 @@ fn a_bare_remember_whose_standard_input_is_no_terminal_is_the_usage_error() {
     assert_eq!(seen.piped, "");
     assert_eq!(
         seen.terminal,
-        "\x1b[31m■\x1b[39m  missing <file|folder>, - or --edit; bilbo refresh keeps every follow\n   \x1b[2musage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...\x1b[22m\n   \x1b[2m       [--follow]\x1b[22m\n   \x1b[2m       bilbo remember - [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember --edit [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember\x1b[22m\n   \x1b[2msee\x1b[22m \x1b[36mbilbo remember --help\x1b[39m\n"
+        "\x1b[31m■\x1b[39m  missing <file|folder>, - or --edit; \x1b[36mbilbo refresh\x1b[39m keeps every follow\n   \x1b[2musage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...\x1b[22m\n   \x1b[2m       [--follow]\x1b[22m\n   \x1b[2m       bilbo remember - [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember --edit [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember\x1b[22m\n   \x1b[2msee\x1b[22m \x1b[36mbilbo remember --help\x1b[39m\n"
     );
 }
 
@@ -407,7 +407,7 @@ fn a_setup_whose_standard_input_is_no_terminal_asks_nothing() {
             1,
             "launchctl",
             "failed",
-            "\x1b[31m\u{25a0}\x1b[39m  2 steps failed: refresh-timer, derive-timer; bilbo setup tries them again\n",
+            "\x1b[31m\u{25a0}\x1b[39m  2 steps failed: refresh-timer, derive-timer; \x1b[36mbilbo setup\x1b[39m tries them again\n",
         )
     } else {
         (0, "systemctl", "skipped", "")

@@ -624,6 +624,7 @@ fn the_listings_escape_for_the_terminal_they_are_shown_on() {
         paint: false,
         unicode: false,
         columns: 80,
+        home: None,
     };
     let shown = outcome.stdout(&terminal);
     assert!(!shown.contains('\u{202e}'), "{shown:?}");

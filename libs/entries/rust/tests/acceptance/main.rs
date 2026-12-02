@@ -218,6 +218,7 @@ fn a_file_is_refused_for_its_reason_and_the_run_goes_on() {
             carried: None,
             withdrew: None,
             forgotten: None,
+            held_by: None,
         } if path == Path::new("/t/z-fine.fake")
     )));
 }
@@ -1370,6 +1371,41 @@ fn an_old_label_that_cannot_be_looked_at_refuses() {
 }
 
 #[test]
+fn a_refusal_for_a_held_id_hands_the_label_it_names() {
+    let files = Memory::new()
+        .file("/t/c-held.fake", with_id("x|").as_bytes())
+        .file("/t/d-records.fake", "x|");
+    let mut entries = FakeEntries::new()
+        .kept_under(Some("tag:not-a-file"), held(), "fake", Tags::default())
+        .on("file:/t/c-held.fake", held_by("tag:not-a-file"))
+        .on(
+            "file:/t/d-records.fake",
+            Script::Records("end 3 is past the bytes".into()),
+        );
+    let output = run(FakeKind::new(), &files, &mut entries, &request("/t")).expect("run");
+    let labels: Vec<(String, Option<String>)> = output
+        .items
+        .iter()
+        .map(|item| {
+            (
+                item.path.display().to_string(),
+                item.held_by.as_ref().map(ToString::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            (
+                "/t/c-held.fake".to_owned(),
+                Some("tag:not-a-file".to_owned())
+            ),
+            ("/t/d-records.fake".to_owned(), None),
+        ]
+    );
+}
+
+#[test]
 fn an_id_held_with_no_file_label_or_by_another_kind_is_refused() {
     let files = Memory::new().file("/t/new.fake", with_id("x|").as_bytes());
     let rows = [
@@ -1571,6 +1607,10 @@ fn a_file_whose_label_holds_one_entry_and_whose_id_another_holds_is_refused_and_
             vec![("/t/s.fake", &Outcome::Refused(line))]
         );
         assert_eq!(output.items[0].carried, Some(held()));
+        assert_eq!(
+            output.items[0].held_by.as_ref().map(ToString::to_string),
+            label.map(str::to_owned)
+        );
         assert!(entries.labelled.is_empty());
         assert!(entries.seen.is_empty());
         assert_eq!(entries.heads["file:/t/s.fake"].id, mine);

@@ -82,6 +82,7 @@ pub fn human_totals(totals: &Totals, view: &View) -> String {
         "Nothing new to remember".to_owned()
     };
     let message = Message {
+        runs: Vec::new(),
         mark,
         text,
         details: vec![
@@ -130,6 +131,7 @@ mod tests {
                     carried: None,
                     withdrew: None,
                     forgotten: None,
+                    held_by: None,
                 })
                 .collect(),
             records: 3,

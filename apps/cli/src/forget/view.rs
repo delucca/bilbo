@@ -1,7 +1,8 @@
 use bilbo_entries::forget::{Gone, Named, Output};
 use bilbo_store::id::Id;
 
-use crate::console::message::Message;
+use crate::console::message::{Message, Piece, then_command};
+use crate::console::theme::Mark;
 
 pub fn counts(output: &Output) -> String {
     let forgotten = output
@@ -17,17 +18,21 @@ pub fn counts(output: &Output) -> String {
 fn said(gone: &Gone, with: Option<Id>, read: &dyn Fn(&str) -> bool) -> Message {
     let id = gone.id;
     let whose = with.map_or_else(String::new, |named| format!(" with {named}"));
-    let hint = match gone.held {
-        Some(generation) if read(&gone.kind) => format!(
-            "; bilbo read {id}#g{} prints the outline of what it held",
-            generation.0
+    let label = gone.had.to_string();
+    let head = format!("forgot {id}{whose}: its label was ");
+    match gone.held {
+        Some(generation) if read(&gone.kind) => Message::made_of(
+            Mark::Info,
+            &[
+                Piece::Words(&head),
+                Piece::Data(&label),
+                Piece::Words("; "),
+                Piece::Command(&format!("bilbo read {id}#g{}", generation.0)),
+                Piece::Words(" prints the outline of what it held"),
+            ],
         ),
-        _ => String::new(),
-    };
-    Message::info(&format!(
-        "forgot {id}{whose}: its label was {}{hint}",
-        gone.had
-    ))
+        _ => Message::made_of(Mark::Info, &[Piece::Words(&head), Piece::Data(&label)]),
+    }
 }
 
 pub fn lines(output: &Output, read: &dyn Fn(&str) -> bool) -> Vec<Message> {
@@ -43,11 +48,13 @@ pub fn lines(output: &Output, read: &dyn Fn(&str) -> bool) -> Vec<Message> {
     found
 }
 
-pub fn stopped(named: &[Id]) -> String {
+pub fn stopped(named: &[Id]) -> Message {
     let ids: Vec<String> = named.iter().map(ToString::to_string).collect();
-    format!(
-        "stopped part way: bilbo forget {} finishes it",
-        ids.join(" ")
+    then_command(
+        Mark::Info,
+        "stopped part way: ",
+        &format!("bilbo forget {}", ids.join(" ")),
+        " finishes it",
     )
 }
 
@@ -165,11 +172,11 @@ mod tests {
     #[test]
     fn a_run_that_stopped_names_its_entries_by_id() {
         assert_eq!(
-            stopped(&[id(A)]),
+            stopped(&[id(A)]).text,
             format!("stopped part way: bilbo forget {A} finishes it")
         );
         assert_eq!(
-            stopped(&[id(C), id(A), id(B)]),
+            stopped(&[id(C), id(A), id(B)]).text,
             format!("stopped part way: bilbo forget {C} {A} {B} finishes it")
         );
     }

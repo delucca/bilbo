@@ -13,9 +13,9 @@ use bilbo_store::segments::{Notice, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
-use crate::console::args::usage;
+use crate::console::args::{usage, usage_said};
 use crate::console::env::Env;
-use crate::console::message::{Message, sanitize};
+use crate::console::message::{Message, ambiguous, sanitize};
 use crate::console::outcome::{Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -122,6 +122,7 @@ pub fn run(
     let store = Store::open_read_only(&settings.layout(), settings.store.options(), &mut |said| {
         if said == Notice::Waiting {
             notice(&Message {
+                runs: Vec::new(),
                 mark: Mark::Info,
                 text: WAITING.to_owned(),
                 details: Vec::new(),
@@ -168,7 +169,10 @@ pub fn rendered(
 fn failure(root: &Command, error: &read::Error) -> Failure {
     match error {
         read::Error::Store(error) => Failure::from(error),
-        read::Error::Ambiguous { .. } => usage(root, sanitize(&error.to_string()), Some("read")),
+        read::Error::Ambiguous { .. } => ambiguous(error).map_or_else(
+            || Failure::Refused(sanitize(&error.to_string())),
+            |said| usage_said(root, &said, Some("read")),
+        ),
         read::Error::NoEntry(_)
         | read::Error::NoGeneration { .. }
         | read::Error::OutOfRange { .. }

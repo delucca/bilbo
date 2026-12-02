@@ -1485,6 +1485,7 @@ mod saving {
             paint: false,
             unicode: true,
             columns: 80,
+            home: None,
         };
         let mut shown: Vec<String> = said
             .blocks

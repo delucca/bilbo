@@ -2581,6 +2581,7 @@ mod rules {
             paint: false,
             unicode: false,
             columns: 80,
+            home: None,
         };
         for n in 0..=WALK.len() {
             let f = render(&m.go(&WALK[..n]), &view);
@@ -3094,6 +3095,7 @@ mod rules {
                 paint: false,
                 unicode: false,
                 columns: 80,
+                home: None,
             },
         ] {
             let ellipsis = if view.unicode { "…" } else { "..." };
@@ -3139,6 +3141,7 @@ mod rules {
                 paint: false,
                 unicode: false,
                 columns: 80,
+                home: None,
             },
         ] {
             let mut s = m.to_add(&[]);

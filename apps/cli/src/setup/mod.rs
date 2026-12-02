@@ -55,16 +55,17 @@ use self::screen::{
     Provider, Scheduler as Sched, Suggested, Table, ToolNow,
 };
 use self::texts::name_of;
-use crate::console::args::usage;
+use crate::console::args::{usage, usage_said};
 use crate::console::env::{Env, Var};
 use crate::console::frame::Block;
-use crate::console::message::{Message, sanitize};
+use crate::console::message::{Message, Piece, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{
     self, FOLLOW, FOLLOW_TOOLS, Group, KindKey, SETUP_AGY_ENABLED, SETUP_AGY_PROGRAM,
     SETUP_CLAUDE_ENABLED, SETUP_CLAUDE_PROGRAM, SETUP_CODEX_ENABLED, SETUP_CODEX_PROGRAM,
     SETUP_NOTES, SETUP_PLUGIN, SETUP_TIMER_LOGS, Settings, folder_variables,
 };
+use crate::console::theme::Mark;
 
 const SUMMARY: &str = "Install the plugin and the timers on this machine";
 const ABOUT: &str =
@@ -391,14 +392,21 @@ pub fn ask_alone(root: &Command, args: &Args, env: &Env) -> Result<(), Failure> 
     if !args.ask {
         return Ok(());
     }
-    let reason = if args.remove {
-        "--ask does not stand with --remove: a removal asks nothing"
+    let said = if args.remove {
+        Message::error("--ask does not stand with --remove: a removal asks nothing")
     } else if env.terminal.is_none() {
-        "--ask needs a person at a terminal; bilbo config set <key> <value> changes an answer anywhere"
+        Message::made_of(
+            Mark::Error,
+            &[
+                Piece::Words("--ask needs a person at a terminal; "),
+                Piece::Command("bilbo config set <key> <value>"),
+                Piece::Words(" changes an answer anywhere"),
+            ],
+        )
     } else {
         return Ok(());
     };
-    Err(usage(root, reason.to_owned(), Some("setup")))
+    Err(usage_said(root, &said, Some("setup")))
 }
 
 struct Checked {
@@ -1662,6 +1670,7 @@ mod tests {
                     reason: found,
                     usage,
                     page,
+                    ..
                 } => {
                     assert_eq!(found, reason, "{words:?}");
                     assert_eq!(

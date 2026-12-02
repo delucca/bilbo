@@ -1,0 +1,3 @@
+[31m■[39m  cannot save the follow in /home/me/.config/bilbo/config.toml: it declares
+   follow as an inline array; add this table to its follow array:
+   [2m{ path = "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on", kind = "markdown" }[22m

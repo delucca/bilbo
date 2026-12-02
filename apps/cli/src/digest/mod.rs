@@ -380,6 +380,7 @@ mod tests {
     fn a_failure_becomes_an_outcome_that_exits_0_with_its_lines() {
         let usage = Failure::Usage {
             reason: "unknown option '--all'".to_owned(),
+            runs: Vec::new(),
             usage: vec!["usage: bilbo digest [--agy]".to_owned()],
             page: "bilbo digest --help".to_owned(),
         };
