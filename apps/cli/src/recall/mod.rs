@@ -17,11 +17,12 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::usage;
 use crate::console::env::Env;
 use crate::console::message::{
-    Message, group, not_a_tag, notice_message, sanitize, unnamed_value, unsearched,
+    Message, not_a_tag, notice_message, sanitize, unnamed_value, unsearched,
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::reading::Reading;
 use crate::console::settings::Settings;
+use crate::console::text::group;
 use crate::console::theme::Mark;
 
 const SUMMARY: &str = "Search everything bilbo keeps and print the best chunks and notes";

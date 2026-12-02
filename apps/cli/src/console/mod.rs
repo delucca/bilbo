@@ -13,6 +13,7 @@ pub mod reading;
 pub mod settings;
 pub mod streams;
 pub mod terminal;
+pub mod text;
 pub mod theme;
 pub mod time;
 pub mod view;

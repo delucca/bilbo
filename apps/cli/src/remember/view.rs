@@ -1,6 +1,7 @@
 use bilbo_entries::remember::{Output, Tally};
 
-use crate::console::message::{Detail, Message, group};
+use crate::console::message::{Detail, Message};
+use crate::console::text::group;
 use crate::console::theme::Mark;
 use crate::console::view::View;
 

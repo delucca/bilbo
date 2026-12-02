@@ -8,7 +8,8 @@ use bilbo_store::entries::RecordRange;
 use bilbo_store::labels::{By, Label};
 
 use crate::console::body::body;
-use crate::console::message::{group, line};
+use crate::console::message::line;
+use crate::console::text::group;
 use crate::console::theme::{Style, paint};
 use crate::console::time::utc;
 use crate::console::view::View;

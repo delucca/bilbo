@@ -4,7 +4,8 @@ use bilbo_derive::run::{Counts, Ended};
 use bilbo_llm::model::{Cause, What};
 use bilbo_store::id::Id;
 
-use crate::console::message::{Detail, Message, group};
+use crate::console::message::{Detail, Message};
+use crate::console::text::group;
 use crate::console::theme::Mark;
 use crate::console::view::View;
 

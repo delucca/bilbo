@@ -1,6 +1,7 @@
 use bilbo_search::work::Output;
 
-use crate::console::message::{Detail, Message, group, sanitize};
+use crate::console::message::{Detail, Message, sanitize};
+use crate::console::text::group;
 use crate::console::theme::Mark;
 use crate::console::view::View;
 

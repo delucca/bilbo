@@ -115,18 +115,6 @@ fn indented(line: &str) -> String {
     }
 }
 
-pub fn group(number: u64) -> String {
-    let digits = number.to_string();
-    let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
-}
-
 fn reorders(c: char) -> bool {
     matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
@@ -292,7 +280,7 @@ mod tests {
     use bilbo_search::recall::Stand;
     use bilbo_store::segments::{Cache, Notice};
 
-    use super::{Detail, Message, group, line, notice_message, sanitize, unsearched};
+    use super::{Detail, Message, line, notice_message, sanitize, unsearched};
 
     #[test]
     fn a_bidirectional_control_is_shown_escaped_and_a_joiner_is_kept() {
@@ -320,12 +308,6 @@ mod tests {
             assert_eq!(line(&View::PLAIN, &text), text, "{character:?}");
             assert_eq!(sanitize(&text), text, "{character:?}");
         }
-    }
-
-    #[test]
-    fn numbers_on_a_terminal_are_grouped_by_thousands() {
-        let grouped: Vec<String> = [0, 999, 1000, 1_234_567].into_iter().map(group).collect();
-        assert_eq!(grouped, ["0", "999", "1,000", "1,234,567"]);
     }
 
     fn message(mark: Mark) -> Message {
