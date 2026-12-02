@@ -1278,7 +1278,12 @@ fn forget_tag_and_the_dry_run_print_their_plain_bytes_on_an_agents_terminal() {
         "{:?}",
         dry.terminal
     );
-    assert!(dry.terminal.starts_with("kinds: "), "{:?}", dry.terminal);
+    assert_eq!(dry.code, 0);
+    assert_eq!(
+        dry.terminal,
+        piped.stdout.replace('\u{1b}', "\\u{1b}"),
+        "an agent's terminal gets the piped lines with the escape written out"
+    );
     let person = on_a_terminal(&scratch, &["derive", "--dry-run"], false);
     assert!(
         !person.terminal.contains("\u{1b}[2J"),

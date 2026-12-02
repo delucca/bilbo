@@ -93,7 +93,7 @@ pub fn page(kinds: &[&str], providers: &[(&str, &str)]) -> String {
         .iter()
         .map(|(name, line)| format!("  {name:<width$}  {line}\n"))
         .collect();
-    format!("Kinds:\n{kind_rows}Providers:\n{provider_rows}\n{PAGE}")
+    format!("Kinds:\n{kind_rows}\nProviders:\n{provider_rows}\n{PAGE}")
 }
 
 const PAGE: &str = "\
@@ -737,7 +737,6 @@ fn replay(
     Ok(())
 }
 
-/// The pipe's whole seconds and the person's milliseconds, from one reading.
 fn spans(elapsed: Duration) -> (u64, u64) {
     (
         elapsed.as_secs(),
@@ -753,7 +752,6 @@ fn note_replay(said: &mut Said, replayed: &bilbo_derive::run::Replayed) {
         .extend(replayed_lines(replayed.tagged, replayed.summarised));
 }
 
-/// What a run says when its calls were made and its replay then said `replayed`.
 pub fn replayed_outcome(
     replayed: &bilbo_derive::run::Replayed,
     totals: Counts,
@@ -1147,7 +1145,7 @@ fn dry(
         calls: 0,
         tokens: 0,
         instruction: (held.origin.clone(), held.id.clone()),
-        lines: Vec::new(),
+        rows: Vec::new(),
     });
     let mut left = section.calls.value;
     for due in &looked.plan.due {
@@ -1224,7 +1222,7 @@ fn dry(
             .find(|(entry, _)| *entry == noted.entry)
             .map(|(_, state)| *state);
         if let Some(state) = state {
-            dry.entry_lines.push(view::entry_line(state, noted));
+            dry.entry_rows.push(view::EntryRow::of(state, noted));
             if tags_on {
                 let shown = looked
                     .plan
@@ -1242,9 +1240,11 @@ fn dry(
                 } else {
                     view::tags_state(shown, state)
                 };
-                tags_dry
-                    .lines
-                    .push(view::tags_ref_line(noted.entry, &words, held));
+                tags_dry.rows.push(view::TagsRow {
+                    entry: noted.entry,
+                    state: words,
+                    held: held.to_vec(),
+                });
             }
         }
     }
@@ -1262,10 +1262,10 @@ fn dry(
                 .iter()
                 .any(|(entry, _)| *entry == noted.entry);
             if let (true, Some(state)) = (has_line, shown) {
-                summaries.lines.push(view::summary_ref_line(
-                    noted.entry,
-                    &view::summary_state(state),
-                ));
+                summaries.rows.push(view::SummaryRow {
+                    entry: noted.entry,
+                    state: view::summary_state(state),
+                });
             }
         }
     }
@@ -1276,9 +1276,7 @@ fn dry(
         .with_exit(exit))
 }
 
-/// The dry run is asked for on every terminal: what a provider's line or an instruction file's
-/// path says comes from outside.
-fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
+pub fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
     let cut = |mut lines: Vec<String>| {
         if !whole {
             lines.truncate(dry.off.len() + 1);
@@ -1299,6 +1297,7 @@ fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
             }
         }
     };
+    // A provider's line and an instruction's path come from the config: escape them for an agent.
     Outcome::new(plain).with_human(human).on_every_terminal()
 }
 

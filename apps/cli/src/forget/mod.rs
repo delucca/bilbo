@@ -193,6 +193,42 @@ mod tests {
     }
 
     #[test]
+    fn what_was_left_of_counts_the_entries_whose_belonging_went() {
+        let held = |id: &str, forgot: bool, kind: &str| Gone {
+            id: Id::parse(id).expect("an id"),
+            forgot,
+            held: Some(Generation(1)),
+            kind: kind.to_owned(),
+            had: CaptureLabel::new("file:/n/a.md".to_owned()).expect("a label"),
+        };
+        let a = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
+        let b = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
+        let c = "01JC5Q3V7XKM4P8R2T6W9YB0DC";
+        let output = Output {
+            named: vec![
+                Named {
+                    gone: held(a, false, "session"),
+                    with: vec![held(c, true, "session")],
+                },
+                Named {
+                    gone: held(b, false, "session"),
+                    with: Vec::new(),
+                },
+            ],
+        };
+        let said = outcome(output, Closing::default(), &|_| true);
+        let shown = said.stdout(&View::HUMAN);
+        assert_eq!(
+            shown,
+            "\x1b[32m◆\x1b[39m  forgot what was left of 1 entry\n   \x1b[2m1 belonging, 2 unchanged\x1b[22m\n"
+        );
+        assert_eq!(
+            said.stdout(&View::PLAIN),
+            "forgotten 0, belonging 1, unchanged 2\n"
+        );
+    }
+
+    #[test]
     fn a_close_refused_or_failed_turns_the_first_line_to_trouble() {
         let reads = |_: &str| true;
         let first = |closed: Closing| {

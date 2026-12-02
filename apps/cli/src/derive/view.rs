@@ -8,7 +8,7 @@ use crate::console::facts;
 use crate::console::message::{Message, Piece, line};
 use crate::console::summary::Summary;
 use crate::console::table::{Cell, Role, rows};
-use crate::console::text::{count, group, home, span};
+use crate::console::text::{count, group, home_path, noun, span};
 use crate::console::theme::{Mark, Style, paint};
 use crate::console::view::View;
 
@@ -266,16 +266,39 @@ pub struct Noted {
     pub notes: u64,
 }
 
-pub fn entry_line(state: State, noted: &Noted) -> String {
-    let held = noted
-        .note_entry
-        .map_or_else(|| "-".to_owned(), |id| id.to_string());
-    format!(
-        "entry\t{}\t{}\t{held}\t{}",
-        noted.entry,
-        state_text(state),
-        noted.notes
-    )
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryRow {
+    pub entry: Id,
+    pub state: String,
+    pub holder: Option<Id>,
+    pub notes: u64,
+}
+
+impl EntryRow {
+    pub fn of(state: State, noted: &Noted) -> Self {
+        Self {
+            entry: noted.entry,
+            state: state_text(state).to_owned(),
+            holder: noted.note_entry,
+            notes: noted.notes,
+        }
+    }
+
+    pub fn line(&self) -> String {
+        self.line_in(&kept)
+    }
+
+    fn line_in(&self, field: Field<'_>) -> String {
+        let holder = self
+            .holder
+            .map_or_else(|| "-".to_owned(), |id| id.to_string());
+        format!(
+            "entry\t{}\t{}\t{holder}\t{}",
+            self.entry,
+            field(&self.state),
+            self.notes
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,7 +325,7 @@ pub struct TagsDry {
     pub pick: usize,
     pub model: Option<String>,
     pub instruction: Option<(Origin, String)>,
-    pub lines: Vec<String>,
+    pub rows: Vec<TagsRow>,
 }
 
 pub fn tags_state(state: Option<TagsState>, entry: State) -> String {
@@ -316,13 +339,38 @@ pub fn tags_state(state: Option<TagsState>, entry: State) -> String {
     }
 }
 
-pub fn tags_ref_line(entry: Id, state: &str, held: &[String]) -> String {
-    let held = if held.is_empty() {
-        "-".to_owned()
-    } else {
-        held.join(",")
-    };
-    format!("tags\t{entry}\t{state}\t{held}")
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagsRow {
+    pub entry: Id,
+    pub state: String,
+    pub held: Vec<String>,
+}
+
+impl TagsRow {
+    pub fn line(&self) -> String {
+        self.line_in(&kept)
+    }
+
+    fn line_in(&self, field: Field<'_>) -> String {
+        format!(
+            "tags\t{}\t{}\t{}",
+            self.entry,
+            field(&self.state),
+            self.held_text(field)
+        )
+    }
+
+    fn held_text(&self, field: Field<'_>) -> String {
+        if self.held.is_empty() {
+            "-".to_owned()
+        } else {
+            self.held
+                .iter()
+                .map(|name| field(name))
+                .collect::<Vec<_>>()
+                .join(",")
+        }
+    }
 }
 
 pub fn tags_line(tags: &TagsDry) -> String {
@@ -356,7 +404,7 @@ pub struct SummariesDry {
     pub calls: u64,
     pub tokens: u64,
     pub instruction: (Origin, String),
-    pub lines: Vec<String>,
+    pub rows: Vec<SummaryRow>,
 }
 
 pub fn summary_state(state: SummaryState) -> String {
@@ -373,8 +421,20 @@ pub fn summary_state(state: SummaryState) -> String {
     }
 }
 
-pub fn summary_ref_line(entry: Id, state: &str) -> String {
-    format!("summary\t{entry}\t{state}")
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SummaryRow {
+    pub entry: Id,
+    pub state: String,
+}
+
+impl SummaryRow {
+    pub fn line(&self) -> String {
+        self.line_in(&kept)
+    }
+
+    fn line_in(&self, field: Field<'_>) -> String {
+        format!("summary\t{}\t{}", self.entry, field(&self.state))
+    }
 }
 
 pub fn summaries_line(summaries: &SummariesDry) -> String {
@@ -407,7 +467,7 @@ pub struct Dry {
     pub tokens: u64,
     pub limit: usize,
     pub provider: Vec<String>,
-    pub entry_lines: Vec<String>,
+    pub entry_rows: Vec<EntryRow>,
     pub tags: Option<TagsDry>,
     pub summaries: Option<SummariesDry>,
 }
@@ -423,7 +483,6 @@ pub fn lines(dry: &Dry) -> Vec<String> {
     lines_in(dry, &kept)
 }
 
-/// An agent's terminal gets the plain lines with each text from outside escaped.
 pub fn lines_for_agent(dry: &Dry, view: &View) -> Vec<String> {
     lines_in(dry, &|text| line(view, text))
 }
@@ -488,12 +547,16 @@ fn lines_in(dry: &Dry, field: Field<'_>) -> Vec<String> {
             .map(|summaries| summaries_line_in(summaries, field)),
     );
     lines.extend(dry.provider.iter().map(|text| field(text)));
-    lines.extend(dry.entry_lines.iter().cloned());
-    lines.extend(dry.tags.iter().flat_map(|tags| tags.lines.iter().cloned()));
+    lines.extend(dry.entry_rows.iter().map(|row| row.line_in(field)));
+    lines.extend(
+        dry.tags
+            .iter()
+            .flat_map(|tags| tags.rows.iter().map(|row| row.line_in(field))),
+    );
     lines.extend(
         dry.summaries
             .iter()
-            .flat_map(|summaries| summaries.lines.iter().cloned()),
+            .flat_map(|summaries| summaries.rows.iter().map(|row| row.line_in(field))),
     );
     lines
 }
@@ -505,7 +568,7 @@ fn fact(view: &View, key: &str, value: &str) -> String {
 fn shown_origin(origin: &Origin, view: &View) -> String {
     match origin {
         Origin::Shipped => "built in".to_owned(),
-        Origin::File(path) => line(view, &home(&path.display().to_string(), view.home)),
+        Origin::File(path) => line(view, &home_path(&path.display().to_string(), view.home)),
     }
 }
 
@@ -518,12 +581,6 @@ fn table(view: &View, heading: &str, table: &[Vec<Cell>]) -> Vec<String> {
     found
 }
 
-fn fields(row: &str) -> Vec<&str> {
-    row.split('\t').skip(1).collect()
-}
-
-/// A person's view of the dry run. `whole` is false for a scope that cannot be trusted: the
-/// reasons it is off and `kinds:` alone.
 pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
     let mut found = Vec::new();
     if !dry.off.is_empty() {
@@ -575,10 +632,14 @@ pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
     ));
     found.push(fact(view, "due", &count(dry.due, "entry", "entries")));
     let due = &dry.not_due;
+    let belongs = format!(
+        "{} to another entry",
+        noun(due.belongs, "belongs", "belong")
+    );
     let items: Vec<String> = [
         (due.growing, "still growing"),
         (due.covered, "covered"),
-        (due.belongs, "belong to another entry"),
+        (due.belongs, belongs.as_str()),
         (due.passed, "passed over"),
         (due.labels, "with labels not current"),
     ]
@@ -621,29 +682,31 @@ pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
         }
     }
     let entries: Vec<Vec<Cell>> = dry
-        .entry_lines
+        .entry_rows
         .iter()
         .map(|row| {
-            let at = fields(row);
             vec![
-                Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
-                Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
-                Cell::new(Role::Meta, at.get(2).copied().unwrap_or_default()),
-                Cell::new(Role::Number, at.get(3).copied().unwrap_or_default()),
+                Cell::new(Role::Name, row.entry.to_string()),
+                Cell::new(Role::Plain, row.state.clone()),
+                Cell::new(
+                    Role::Meta,
+                    row.holder
+                        .map_or_else(|| "-".to_owned(), |id| id.to_string()),
+                ),
+                Cell::new(Role::Number, row.notes.to_string()),
             ]
         })
         .collect();
     found.extend(table(view, "entries:", &entries));
     if let Some(tags) = &dry.tags {
         let own: Vec<Vec<Cell>> = tags
-            .lines
+            .rows
             .iter()
             .map(|row| {
-                let at = fields(row);
                 vec![
-                    Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
-                    Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
-                    Cell::new(Role::Meta, at.get(2).copied().unwrap_or_default()),
+                    Cell::new(Role::Name, row.entry.to_string()),
+                    Cell::new(Role::Plain, row.state.clone()),
+                    Cell::new(Role::Meta, row.held_text(&kept)),
                 ]
             })
             .collect();
@@ -651,13 +714,12 @@ pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
     }
     if let Some(summaries) = &dry.summaries {
         let own: Vec<Vec<Cell>> = summaries
-            .lines
+            .rows
             .iter()
             .map(|row| {
-                let at = fields(row);
                 vec![
-                    Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
-                    Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
+                    Cell::new(Role::Name, row.entry.to_string()),
+                    Cell::new(Role::Plain, row.state.clone()),
                 ]
             })
             .collect();
@@ -717,7 +779,7 @@ mod tests {
     use bilbo_store::id::Id;
 
     use super::{
-        Dry, KindRow, NotDue, Noted, counts, dry_human, entry_line, lines, lines_for_agent, plain,
+        Dry, EntryRow, KindRow, NotDue, Noted, counts, dry_human, lines, lines_for_agent, plain,
         sentence, stopped, summary_what, tail, what, why_after,
     };
     use crate::console::view::View;
@@ -850,7 +912,12 @@ mod tests {
             tokens: 380_122,
             limit: 20,
             provider: vec!["provider: anthropic, via api, model m, at https://x".to_owned()],
-            entry_lines: vec!["entry\tA\tcovered\t-\t0".to_owned()],
+            entry_rows: vec![EntryRow {
+                entry: Id::from_bytes([0xA; 16]),
+                state: "covered".to_owned(),
+                holder: None,
+                notes: 0,
+            }],
             ..Dry::default()
         };
         assert_eq!(
@@ -862,14 +929,14 @@ mod tests {
                 "not due: 12 still growing, 340 covered, 9 belong to another entry, 2 passed over, 1 with labels not current",
                 "this run: 20 calls for 14 entries, 380122 tokens of records to send (derive.calls 20)",
                 "provider: anthropic, via api, model m, at https://x",
-                "entry\tA\tcovered\t-\t0",
+                format!("entry\t{}\tcovered\t-\t0", Id::from_bytes([0xA; 16])).as_str(),
             ]
         );
         dry.off = vec!["derive.enabled is false".to_owned()];
         dry.not_due = NotDue::default();
         dry.kinds.clear();
         dry.provider.clear();
-        dry.entry_lines.clear();
+        dry.entry_rows.clear();
         assert_eq!(
             lines(&dry),
             [
@@ -906,13 +973,22 @@ mod tests {
                 "version: 2026-10-21".to_owned(),
                 "key: the variable ANTHROPIC_API_KEY, which is set".to_owned(),
             ],
-            entry_lines: vec!["entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()],
+            entry_rows: vec![EntryRow {
+                entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                state: "due".to_owned(),
+                holder: None,
+                notes: 0,
+            }],
             tags: Some(super::TagsDry {
                 due: 1,
                 calls: 1,
                 tokens: 1,
                 pick: 5,
-                lines: vec!["tags\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-".to_owned()],
+                rows: vec![super::TagsRow {
+                    entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                    state: "due".to_owned(),
+                    held: Vec::new(),
+                }],
                 ..super::TagsDry::default()
             }),
             summaries: Some(super::SummariesDry {
@@ -920,7 +996,10 @@ mod tests {
                 calls: 1,
                 tokens: 1,
                 instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
-                lines: vec!["summary\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue".to_owned()],
+                rows: vec![super::SummaryRow {
+                    entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                    state: "due".to_owned(),
+                }],
             }),
             ..Dry::default()
         }
@@ -1005,6 +1084,76 @@ mod tests {
         assert!(dry_human(&none, &at_home(), true).contains(
             &"\x1b[2mtags:\x1b[22m none to pick from: derive.tags.pick is empty".to_owned()
         ));
+    }
+
+    #[test]
+    fn a_path_with_a_space_after_the_home_is_whole_and_the_verb_agrees_with_its_count() {
+        let mut dry = full();
+        dry.off.clear();
+        dry.kinds[0].origin = Origin::File(PathBuf::from("/home/me other/rules"));
+        dry.not_due.belongs = 1;
+        let one = dry_human(&dry, &at_home(), true);
+        assert!(
+            one[0].contains("markdown (/home/me other/rules, 4c1a70b9e2d355f0)"),
+            "{one:?}"
+        );
+        assert!(
+            one.iter()
+                .any(|row| row.contains("1 belongs to another entry")),
+            "{one:?}"
+        );
+        assert!(lines(&dry).contains(&"not due: 1 belong to another entry".to_owned()));
+        dry.not_due.belongs = 9;
+        dry.kinds[0].origin = Origin::File(PathBuf::from("/home/me/rules"));
+        let nine = dry_human(&dry, &at_home(), true);
+        assert!(nine[0].contains("(~/rules, "), "{nine:?}");
+        assert!(
+            nine.iter()
+                .any(|row| row.contains("9 belong to another entry")),
+            "{nine:?}"
+        );
+    }
+
+    #[test]
+    fn a_row_with_a_tab_or_a_control_character_in_a_field_stays_one_row_at_an_agents_terminal() {
+        let entry = Id::from_bytes([1; 16]);
+        let mut dry = full();
+        dry.entry_rows = vec![EntryRow {
+            entry,
+            state: "due\tx\u{1b}[2J".to_owned(),
+            holder: None,
+            notes: 3,
+        }];
+        dry.tags.as_mut().expect("tags").rows = vec![super::TagsRow {
+            entry,
+            state: "asked".to_owned(),
+            held: vec!["a\nb".to_owned(), "c\u{202e}".to_owned()],
+        }];
+        dry.summaries.as_mut().expect("summaries").rows = vec![super::SummaryRow {
+            entry,
+            state: "due\u{1b}".to_owned(),
+        }];
+        let agent = View {
+            human: false,
+            paint: false,
+            terminal: true,
+            ..View::HUMAN
+        };
+        let shown = lines_for_agent(&dry, &agent);
+        for (prefix, fields) in [("entry\t", 5), ("tags\t", 4), ("summary\t", 3)] {
+            let row = shown
+                .iter()
+                .find(|row| row.starts_with(prefix))
+                .unwrap_or_else(|| panic!("{prefix}: {shown:?}"));
+            assert_eq!(row.split('\t').count(), fields, "{row:?}");
+            assert!(
+                !row.contains('\u{1b}') && !row.contains('\u{202e}'),
+                "{row:?}"
+            );
+        }
+        assert!(shown.iter().any(|row| row.contains("due\\tx\\u{1b}[2J")));
+        let plain = lines(&dry);
+        assert!(plain.iter().any(|row| row.contains("due\tx\u{1b}[2J")));
     }
 
     #[test]
@@ -1099,26 +1248,28 @@ mod tests {
             (State::NotNamed, "left out: not named by derive.in"),
             (State::LeftOut, "left out: derive.not_in"),
         ] {
-            let line = entry_line(
+            let line = EntryRow::of(
                 state,
                 &Noted {
                     entry: parent,
                     note_entry: Some(notes),
                     notes: 12,
                 },
-            );
+            )
+            .line();
             assert_eq!(line, format!("entry\t{parent}\t{text}\t{notes}\t12"));
             assert_eq!(line.split('\t').count(), 5);
         }
         assert_eq!(
-            entry_line(
+            EntryRow::of(
                 State::Covered,
                 &Noted {
                     entry: parent,
                     note_entry: None,
                     notes: 0
                 }
-            ),
+            )
+            .line(),
             format!("entry\t{parent}\tcovered\t-\t0")
         );
     }
@@ -1246,7 +1397,7 @@ mod tests {
 
     #[test]
     fn a_refs_tags_line_is_four_fields_by_tabs() {
-        use super::{tags_ref_line, tags_state};
+        use super::{TagsRow, tags_state};
         use bilbo_derive::plan::TagsState;
         let entry = Id::from_bytes([1; 16]);
         for (state, entry_state, words) in [
@@ -1265,15 +1416,30 @@ mod tests {
             assert_eq!(tags_state(state, entry_state), words);
         }
         assert_eq!(
-            tags_ref_line(entry, "due", &["a".to_owned(), "b".to_owned()]),
+            TagsRow {
+                entry,
+                state: "due".to_owned(),
+                held: vec!["a".to_owned(), "b".to_owned()]
+            }
+            .line(),
             format!("tags\t{entry}\tdue\ta,b")
         );
         assert_eq!(
-            tags_ref_line(entry, "asked", &[]),
+            TagsRow {
+                entry,
+                state: "asked".to_owned(),
+                held: Vec::new()
+            }
+            .line(),
             format!("tags\t{entry}\tasked\t-")
         );
         assert_eq!(
-            tags_ref_line(entry, super::NONE_TO_PICK, &["garden".to_owned()]),
+            TagsRow {
+                entry,
+                state: super::NONE_TO_PICK.to_owned(),
+                held: vec!["garden".to_owned()]
+            }
+            .line(),
             format!("tags\t{entry}\tnot due: none to pick from\tgarden")
         );
     }
@@ -1318,13 +1484,13 @@ mod tests {
 
     #[test]
     fn the_summaries_line_counts_what_is_due_and_names_the_instruction() {
-        use super::{SummariesDry, summaries_line, summary_ref_line};
+        use super::{SummariesDry, SummaryRow, summaries_line};
         let mut summaries = SummariesDry {
             due: 731,
             calls: 6,
             tokens: 14210,
             instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
-            lines: Vec::new(),
+            rows: Vec::new(),
         };
         assert_eq!(
             summaries_line(&summaries),
@@ -1340,7 +1506,11 @@ mod tests {
         );
         let entry = Id::from_bytes([1; 16]);
         assert_eq!(
-            summary_ref_line(entry, "due"),
+            SummaryRow {
+                entry,
+                state: "due".to_owned()
+            }
+            .line(),
             format!("summary\t{entry}\tdue")
         );
     }
@@ -1366,18 +1536,29 @@ mod tests {
 
     #[test]
     fn the_summarys_lines_follow_the_tags_and_are_absent_with_none() {
-        use super::{SummariesDry, TagsDry};
+        use super::{SummariesDry, SummaryRow, TagsDry};
         let summaries = SummariesDry {
             due: 1,
             calls: 1,
             tokens: 0,
             instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
-            lines: vec!["summary\tS\tdue".to_owned()],
+            rows: vec![SummaryRow {
+                entry: Id::from_bytes([3; 16]),
+                state: "due".to_owned(),
+            }],
         };
+        let summary_line = format!("summary\t{}\tdue", Id::from_bytes([3; 16]));
+        let entry_line = format!("entry\t{}\tcovered\t-\t0", Id::from_bytes([4; 16]));
+        let tags_line = format!("tags\t{}\tasked\t-", Id::from_bytes([5; 16]));
         let mut dry = Dry {
             limit: 20,
             provider: vec!["provider: p".to_owned()],
-            entry_lines: vec!["entry\tE".to_owned()],
+            entry_rows: vec![EntryRow {
+                entry: Id::from_bytes([4; 16]),
+                state: "covered".to_owned(),
+                holder: None,
+                notes: 0,
+            }],
             ..Dry::default()
         };
         let before = [
@@ -1386,7 +1567,7 @@ mod tests {
             "due: 0 entries",
             "this run: 0 calls for 0 entries, 0 tokens of records to send (derive.calls 20)",
             "provider: p",
-            "entry\tE",
+            entry_line.as_str(),
         ];
         assert_eq!(lines(&dry), before);
         dry.summaries = Some(summaries.clone());
@@ -1396,10 +1577,17 @@ mod tests {
             .position(|line| line.starts_with("this run:"))
             .expect("the run's line");
         assert!(found[at + 1].starts_with("summaries: "));
-        assert_eq!(found.last().map(String::as_str), Some("summary\tS\tdue"));
+        assert_eq!(
+            found.last().map(String::as_str),
+            Some(summary_line.as_str())
+        );
         dry.tags = Some(TagsDry {
             pick: 1,
-            lines: vec!["tags\tT\tasked\t-".to_owned()],
+            rows: vec![super::TagsRow {
+                entry: Id::from_bytes([5; 16]),
+                state: "asked".to_owned(),
+                held: Vec::new(),
+            }],
             ..TagsDry::default()
         });
         let both = lines(&dry);
@@ -1409,7 +1597,7 @@ mod tests {
             .expect("the tags' line");
         assert!(both[tags_at + 1].starts_with("summaries: "));
         let tail: Vec<&str> = both.iter().rev().take(2).map(String::as_str).collect();
-        assert_eq!(tail, ["summary\tS\tdue", "tags\tT\tasked\t-"]);
+        assert_eq!(tail, [summary_line.as_str(), tags_line.as_str()]);
         dry.summaries = None;
         dry.tags = None;
         assert_eq!(lines(&dry), before);

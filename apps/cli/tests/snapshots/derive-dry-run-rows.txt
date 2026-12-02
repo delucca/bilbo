@@ -1,0 +1,9 @@
+kinds: session (built in, 9f86d081884c7d65)
+named: 1 entries by derive.in, 0 of them left out by derive.not_in
+due: 1 entries
+this run: 1 calls for 1 entries, 1 tokens of records to send (derive.calls 20)
+tags: 1 entries due; this run 1 calls, 1 tokens of notes to send; 5 tags to pick from; instruction (built in, a5d31572b3105b1b)
+summaries: 1 entries due; this run 1 calls, 1 tokens to send; instruction (built in, 7fdf9f0d93f443e3)
+entry	01M6ZGE4KTBYYH07AS2KVMSCAF	due	-	0
+tags	01M6ZGE4KTBYYH07AS2KVMSCAF	due	-
+summary	01M6ZGE4KTBYYH07AS2KVMSCAF	due

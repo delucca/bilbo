@@ -1,0 +1,3 @@
+entries 1, calls 1, notes 3, dropped 0, refused 0, failed 0
+tokens in 91806, tokens out 7340, seconds 2
+bilbo: dropped a run kept for 01JC5Q3V7XKM4P8R2T6W9YB0DE: the store holds other notes for it now

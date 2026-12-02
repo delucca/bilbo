@@ -257,7 +257,7 @@ fn the_help_page_lists_the_kinds_and_the_providers() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(
         run.stdout.contains(
-            "Kinds:\n  session  bilbo ships an instruction for it\nProviders:\n  anthropic  Anthropic's models: via api, with a key; via tool, the tool claude\n  openai     OpenAI's models: via api, with a key; via tool, the tool codex\n"
+            "Kinds:\n  session  bilbo ships an instruction for it\n\nProviders:\n  anthropic  Anthropic's models: via api, with a key; via tool, the tool claude\n  openai     OpenAI's models: via api, with a key; via tool, the tool codex\n"
         ),
         "{}",
         run.stdout

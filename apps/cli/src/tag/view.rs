@@ -223,10 +223,6 @@ mod tests {
             "\x1b[2m◇\x1b[22m  nothing changed\n   \x1b[2m1 unchanged\x1b[22m\n"
         );
         assert_eq!(
-            human(&output(1, 0), true, &View::HUMAN),
-            "\x1b[33m▲\x1b[39m  changed the tags of 1 entry\n"
-        );
-        assert_eq!(
             human(&output(2, 3), false, &View::HUMAN),
             "\x1b[32m◆\x1b[39m  changed the tags of 2 entries\n   \x1b[2m3 unchanged\x1b[22m\n"
         );

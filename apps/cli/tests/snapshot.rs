@@ -408,10 +408,46 @@ fn a_removals_rows_as_setup_prints_them() {
     );
 }
 
+fn streams(outcome: &bilbo_cli::console::outcome::Outcome, view: &View) -> String {
+    let mut text = outcome.stdout(view);
+    for line in outcome.stderr_lines(view) {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    text
+}
+
+fn tag_carriers() -> Vec<bilbo_entries::tag::Carrier> {
+    use bilbo_entries::tag::Carrier;
+    use bilbo_store::labels::By;
+    let carrier = |id: &str, kind: &str, capture: Option<&str>, by| Carrier {
+        id: Id::parse(id).expect("an id"),
+        kind: kind.to_owned(),
+        capture: capture.and_then(|text| CaptureLabel::new(text.to_owned())),
+        by,
+    };
+    vec![
+        carrier(
+            "01JC5Q3V7XKM4P8R2T6W9YB0DB",
+            "session",
+            Some(
+                "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
+            ),
+            By::Person,
+        ),
+        carrier(
+            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
+            "markdown",
+            Some("file:/home/me/notes/garden-log.md"),
+            By::Model,
+        ),
+        carrier("01JC5Q3V7XKM4P8R2T6W9YB0DD", "markdown", None, By::Person),
+    ]
+}
+
 #[test]
 fn the_tag_listings_in_the_plain_view() {
-    use bilbo_entries::tag::Carrier;
-    use bilbo_store::labels::{By, Tagged};
+    use bilbo_store::labels::Tagged;
     let tagged = |name: &str, kind: &str, entries: u64| Tagged {
         tag: Tag::new(name).expect("a tag"),
         kind: kind.to_owned(),
@@ -427,39 +463,15 @@ fn the_tag_listings_in_the_plain_view() {
         &View::PLAIN,
     );
     assert_eq!(list, include_str!("snapshots/tag-list.txt"));
-    let carrier = |id: &str, kind: &str, capture: Option<&str>, by| Carrier {
-        id: Id::parse(id).expect("an id"),
-        kind: kind.to_owned(),
-        capture: capture.and_then(|text| CaptureLabel::new(text.to_owned())),
-        by,
-    };
-    let entries = bilbo_cli::tag::view::entries(
-        &[
-            carrier(
-                "01JC5Q3V7XKM4P8R2T6W9YB0DB",
-                "session",
-                Some(
-                    "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
-                ),
-                By::Person,
-            ),
-            carrier(
-                "01JC5Q3V7XKM4P8R2T6W9YB0DC",
-                "markdown",
-                Some("file:/home/me/notes/garden-log.md"),
-                By::Model,
-            ),
-            carrier("01JC5Q3V7XKM4P8R2T6W9YB0DD", "markdown", None, By::Person),
-        ],
-        &View::PLAIN,
-    );
+    let entries = bilbo_cli::tag::view::entries(&tag_carriers(), &View::PLAIN);
     assert_eq!(entries, include_str!("snapshots/tag-entries.txt"));
 }
 
 #[test]
 fn the_tag_tables_and_summaries_on_a_terminal() {
-    use bilbo_entries::tag::{Carrier, Output};
-    use bilbo_store::labels::{By, Tagged};
+    use bilbo_cli::console::closing::Closing;
+    use bilbo_entries::tag::Output;
+    use bilbo_store::labels::Tagged;
     let tagged = |name: &str, kind: &str, entries: u64| Tagged {
         tag: Tag::new(name).expect("a tag"),
         kind: kind.to_owned(),
@@ -483,54 +495,68 @@ fn the_tag_tables_and_summaries_on_a_terminal() {
         bilbo_cli::tag::view::tags(&[tagged("shed", "markdown", 1)], &View::PLAIN),
         include_str!("snapshots/tag-list-one.txt")
     );
-    let carrier = |id: &str, kind: &str, capture: Option<&str>, by| Carrier {
-        id: Id::parse(id).expect("an id"),
-        kind: kind.to_owned(),
-        capture: capture.and_then(|text| CaptureLabel::new(text.to_owned())),
-        by,
-    };
-    let carriers = [
-        carrier(
-            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
-            "markdown",
-            Some("file:/home/me/notes/garden-log.md"),
-            By::Model,
-        ),
-        carrier("01JC5Q3V7XKM4P8R2T6W9YB0DD", "markdown", None, By::Person),
-        carrier(
-            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
-            "session",
-            Some(
-                "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
-            ),
-            By::Person,
-        ),
-    ];
     assert_eq!(
-        bilbo_cli::tag::view::entries(&carriers, &View::HUMAN),
+        bilbo_cli::tag::view::entries(&tag_carriers(), &View::HUMAN),
         include_str!("snapshots/tag-entries.human.ansi")
     );
-    let output = |changed, unchanged| Output {
-        changed,
-        unchanged,
-        new: Vec::new(),
+    let changed = |changed, unchanged, closing: Closing| {
+        bilbo_cli::tag::change_outcome(
+            Output {
+                changed,
+                unchanged,
+                new: Vec::new(),
+            },
+            closing,
+        )
     };
-    assert_eq!(
-        bilbo_cli::tag::view::human(&output(1, 0), false, &View::HUMAN),
-        include_str!("snapshots/tag-changed.human.ansi")
+    let failed = || Closing {
+        failed: true,
+        messages: vec![bilbo_cli::console::message::Message::error(
+            "the close failed",
+        )],
+        ..Closing::default()
+    };
+    for (name, human, plain, outcome) in [
+        (
+            "tag-changed",
+            include_str!("snapshots/tag-changed.human.ansi"),
+            include_str!("snapshots/tag-changed.txt"),
+            changed(1, 0, Closing::default()),
+        ),
+        (
+            "tag-unchanged",
+            include_str!("snapshots/tag-unchanged.human.ansi"),
+            include_str!("snapshots/tag-unchanged.txt"),
+            changed(0, 1, Closing::default()),
+        ),
+        (
+            "tag-close-failed",
+            include_str!("snapshots/tag-close-failed.human.ansi"),
+            include_str!("snapshots/tag-close-failed.txt"),
+            changed(1, 0, failed()),
+        ),
+    ] {
+        assert_eq!(streams(&outcome, &View::HUMAN), human, "{name}");
+        assert_eq!(streams(&outcome, &View::PLAIN), plain, "{name}");
+    }
+    let refused = changed(
+        1,
+        0,
+        Closing {
+            refused: true,
+            ..Closing::default()
+        },
     );
     assert_eq!(
-        bilbo_cli::tag::view::human(&output(0, 1), false, &View::HUMAN),
-        include_str!("snapshots/tag-unchanged.human.ansi")
+        refused.stdout(&View::HUMAN),
+        "\x1b[33m▲\x1b[39m  changed the tags of 1 entry\n"
     );
-    assert_eq!(
-        bilbo_cli::tag::view::human(&output(1, 0), true, &View::HUMAN),
-        include_str!("snapshots/tag-close-failed.human.ansi")
-    );
+    assert_eq!(refused.exit_code(), 1);
 }
 
 #[test]
 fn the_forget_summaries_on_a_terminal() {
+    use bilbo_cli::console::closing::Closing;
     use bilbo_entries::forget::{Gone, Named, Output};
     use bilbo_store::entries::Generation;
     let gone = |id: &str, forgot, held: Option<u32>, kind: &str, had: &str| Gone {
@@ -542,7 +568,10 @@ fn the_forget_summaries_on_a_terminal() {
     };
     let a = "01M8PBGSNP1V5M2XH197XRVRJ6";
     let b = "01M8PBGSNP1V5M2XH197XRVRJ7";
-    let one = Output {
+    let c = "01M8PBGSNP1V5M2XH197XRVRJ8";
+    let d = "01M8PBGSNP1V5M2XH197XRVRJ9";
+    let reads = |kind: &str| kind != "summary";
+    let one = || Output {
         named: vec![Named {
             gone: gone(
                 a,
@@ -553,20 +582,12 @@ fn the_forget_summaries_on_a_terminal() {
             ),
             with: vec![
                 gone(b, true, Some(1), "session", "file:/home/me/a.jsonl"),
-                gone(b, true, None, "markdown", "file:/home/me/b.md"),
-                gone(a, true, Some(1), "summary", "summary:x"),
+                gone(c, true, None, "markdown", "file:/home/me/b.md"),
+                gone(d, true, Some(1), "summary", "summary:x"),
             ],
         }],
     };
-    assert_eq!(
-        bilbo_cli::forget::view::human(&one, false, &View::HUMAN),
-        include_str!("snapshots/forget-output.human.ansi")
-    );
-    assert_eq!(
-        bilbo_cli::forget::view::counts(&one),
-        "forgotten 1, belonging 3, unchanged 0\n"
-    );
-    let nothing = Output {
+    let nothing = || Output {
         named: vec![Named {
             gone: gone(
                 a,
@@ -578,11 +599,7 @@ fn the_forget_summaries_on_a_terminal() {
             with: Vec::new(),
         }],
     };
-    assert_eq!(
-        bilbo_cli::forget::view::human(&nothing, false, &View::HUMAN),
-        include_str!("snapshots/forget-nothing.human.ansi")
-    );
-    let single = Output {
+    let single = || Output {
         named: vec![Named {
             gone: gone(
                 a,
@@ -594,10 +611,49 @@ fn the_forget_summaries_on_a_terminal() {
             with: Vec::new(),
         }],
     };
-    assert_eq!(
-        bilbo_cli::forget::view::human(&single, true, &View::HUMAN),
-        include_str!("snapshots/forget-close-failed.human.ansi")
+    let failed = Closing {
+        failed: true,
+        messages: vec![bilbo_cli::console::message::Message::error(
+            "the close failed",
+        )],
+        ..Closing::default()
+    };
+    for (name, human, plain, outcome) in [
+        (
+            "forget-output",
+            include_str!("snapshots/forget-output.human.ansi"),
+            include_str!("snapshots/forget-output.txt"),
+            bilbo_cli::forget::outcome(one(), Closing::default(), &reads),
+        ),
+        (
+            "forget-nothing",
+            include_str!("snapshots/forget-nothing.human.ansi"),
+            include_str!("snapshots/forget-nothing.txt"),
+            bilbo_cli::forget::outcome(nothing(), Closing::default(), &reads),
+        ),
+        (
+            "forget-close-failed",
+            include_str!("snapshots/forget-close-failed.human.ansi"),
+            include_str!("snapshots/forget-close-failed.txt"),
+            bilbo_cli::forget::outcome(single(), failed, &reads),
+        ),
+    ] {
+        assert_eq!(streams(&outcome, &View::HUMAN), human, "{name}");
+        assert_eq!(streams(&outcome, &View::PLAIN), plain, "{name}");
+    }
+    let refused = bilbo_cli::forget::outcome(
+        single(),
+        Closing {
+            refused: true,
+            ..Closing::default()
+        },
+        &reads,
     );
+    assert_eq!(
+        refused.stdout(&View::HUMAN),
+        "\x1b[33m▲\x1b[39m  forgot 1 entry\n"
+    );
+    assert_eq!(refused.exit_code(), 1);
 }
 
 fn configured(list: &[&str], view: &View) -> String {
@@ -1407,7 +1463,7 @@ fn the_derive_output_in_the_plain_view_and_on_a_terminal() {
 
 #[test]
 fn the_dry_run_in_the_plain_view() {
-    use bilbo_cli::derive::view::{Dry, KindRow, NotDue, lines};
+    use bilbo_cli::derive::view::{Dry, EntryRow, KindRow, NotDue, lines};
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
         by_scope: false,
@@ -1446,9 +1502,19 @@ fn the_dry_run_in_the_plain_view() {
             "version: 2026-10-21".to_owned(),
             "key: the variable ANTHROPIC_API_KEY, which is set".to_owned(),
         ],
-        entry_lines: vec![
-            "entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tcovered\t01M7Q9TDMQ9SBDXT8T7VKDGZVH\t12".to_owned(),
-            "entry\t01M6ZGF2D0XH5T0S4B7W1N9RQK\tleft out: derive.not_in\t-\t0".to_owned(),
+        entry_rows: vec![
+            EntryRow {
+                entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                state: "covered".to_owned(),
+                holder: Some(Id::parse("01M7Q9TDMQ9SBDXT8T7VKDGZVH").expect("an id")),
+                notes: 12,
+            },
+            EntryRow {
+                entry: Id::parse("01M6ZGF2D0XH5T0S4B7W1N9RQK").expect("an id"),
+                state: "left out: derive.not_in".to_owned(),
+                holder: None,
+                notes: 0,
+            },
         ],
     };
     let mut text = lines(&dry).join("\n");
@@ -1484,7 +1550,7 @@ fn the_dry_run_with_the_tags_on_in_the_plain_view() {
             pick: 5,
             model: None,
             instruction: Some((Origin::Shipped, "a5d31572b3105b1b".to_owned())),
-            lines: Vec::new(),
+            rows: Vec::new(),
         }),
         off: Vec::new(),
         kinds: vec![
@@ -1519,7 +1585,7 @@ fn the_dry_run_with_the_tags_on_in_the_plain_view() {
             "version: 2026-10-21".to_owned(),
             "key: the variable ANTHROPIC_API_KEY, which is set".to_owned(),
         ],
-        entry_lines: Vec::new(),
+        entry_rows: Vec::new(),
     };
     let mut text = lines(&dry).join("\n");
     text.push('\n');
@@ -1532,7 +1598,9 @@ fn the_dry_run_with_the_tags_on_in_the_plain_view() {
 
 #[test]
 fn the_dry_run_with_the_summary_on_in_the_plain_view() {
-    use bilbo_cli::derive::view::{Dry, KindRow, NotDue, SummariesDry, TagsDry, lines};
+    use bilbo_cli::derive::view::{
+        Dry, EntryRow, KindRow, NotDue, SummariesDry, SummaryRow, TagsDry, TagsRow, lines,
+    };
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
         by_scope: false,
@@ -1562,9 +1630,19 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
             "version: 2026-10-21".to_owned(),
             "key: the variable ANTHROPIC_API_KEY, which is set".to_owned(),
         ],
-        entry_lines: vec![
-            "entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tcovered\t01M7Q9TDMQ9SBDXT8T7VKDGZVH\t12".to_owned(),
-            "entry\t01M6ZGF2D0XH5T0S4B7W1N9RQK\tleft out: no instruction\t-\t0".to_owned(),
+        entry_rows: vec![
+            EntryRow {
+                entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                state: "covered".to_owned(),
+                holder: Some(Id::parse("01M7Q9TDMQ9SBDXT8T7VKDGZVH").expect("an id")),
+                notes: 12,
+            },
+            EntryRow {
+                entry: Id::parse("01M6ZGF2D0XH5T0S4B7W1N9RQK").expect("an id"),
+                state: "left out: no instruction".to_owned(),
+                holder: None,
+                notes: 0,
+            },
         ],
         tags: Some(TagsDry {
             due: 37,
@@ -1573,9 +1651,17 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
             pick: 5,
             model: None,
             instruction: Some((Origin::Shipped, "a5d31572b3105b1b".to_owned())),
-            lines: vec![
-                "tags\t01M6ZGE4KTBYYH07AS2KVMSCAF\tasked\tgarden".to_owned(),
-                "tags\t01M6ZGF2D0XH5T0S4B7W1N9RQK\tnot due: left out: no instruction\t-".to_owned(),
+            rows: vec![
+                TagsRow {
+                    entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                    state: "asked".to_owned(),
+                    held: vec!["garden".to_owned()],
+                },
+                TagsRow {
+                    entry: Id::parse("01M6ZGF2D0XH5T0S4B7W1N9RQK").expect("an id"),
+                    state: "not due: left out: no instruction".to_owned(),
+                    held: Vec::new(),
+                },
             ],
         }),
         summaries: Some(SummariesDry {
@@ -1583,9 +1669,15 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
             calls: 6,
             tokens: 14_210,
             instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
-            lines: vec![
-                "summary\t01M6ZGE4KTBYYH07AS2KVMSCAF\twritten".to_owned(),
-                "summary\t01M6ZGF2D0XH5T0S4B7W1N9RQK\tdue".to_owned(),
+            rows: vec![
+                SummaryRow {
+                    entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                    state: "written".to_owned(),
+                },
+                SummaryRow {
+                    entry: Id::parse("01M6ZGF2D0XH5T0S4B7W1N9RQK").expect("an id"),
+                    state: "due".to_owned(),
+                },
             ],
         }),
     };
@@ -1600,7 +1692,9 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
 
 #[test]
 fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
-    use bilbo_cli::derive::view::{Dry, KindRow, NotDue, SummariesDry, TagsDry};
+    use bilbo_cli::derive::view::{
+        Dry, EntryRow, KindRow, NotDue, SummariesDry, SummaryRow, TagsDry, TagsRow,
+    };
     use bilbo_derive::instruction::Origin;
     let dry = Dry {
         by_scope: false,
@@ -1619,7 +1713,12 @@ fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
         tokens: 1,
         limit: 20,
         provider: Vec::new(),
-        entry_lines: vec!["entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()],
+        entry_rows: vec![EntryRow {
+            entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+            state: "due".to_owned(),
+            holder: None,
+            notes: 0,
+        }],
         tags: Some(TagsDry {
             due: 1,
             calls: 1,
@@ -1627,36 +1726,52 @@ fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
             pick: 5,
             model: None,
             instruction: Some((Origin::Shipped, "a5d31572b3105b1b".to_owned())),
-            lines: vec!["tags\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-".to_owned()],
+            rows: vec![TagsRow {
+                entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                state: "due".to_owned(),
+                held: Vec::new(),
+            }],
         }),
         summaries: Some(SummariesDry {
             due: 1,
             calls: 1,
             tokens: 1,
             instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
-            lines: vec!["summary\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue".to_owned()],
+            rows: vec![SummaryRow {
+                entry: Id::parse("01M6ZGE4KTBYYH07AS2KVMSCAF").expect("an id"),
+                state: "due".to_owned(),
+            }],
         }),
     };
     assert_eq!(
         dry_human_text(&dry),
         include_str!("snapshots/derive-dry-run-rows.human.ansi")
     );
-    let untrusted = |dry: &Dry| {
-        let mut text = bilbo_cli::derive::view::dry_human(dry, &View::HUMAN, false).join("\n");
-        text.push('\n');
-        text
-    };
     assert_eq!(
-        untrusted(&dry),
+        bilbo_cli::derive::dry_outcome(dry.clone(), true).stdout(&View::PLAIN),
+        include_str!("snapshots/derive-dry-run-rows.txt")
+    );
+    let untrusted = bilbo_cli::derive::dry_outcome(dry.clone(), false);
+    assert_eq!(
+        untrusted.stdout(&View::HUMAN),
         include_str!("snapshots/derive-dry-run-untrusted.human.ansi")
+    );
+    assert_eq!(
+        untrusted.stdout(&View::PLAIN),
+        include_str!("snapshots/derive-dry-run-untrusted.txt")
     );
     let off = Dry {
         off: vec!["derive.enabled is false".to_owned()],
         ..dry
     };
+    let untrusted = bilbo_cli::derive::dry_outcome(off, false);
     assert_eq!(
-        untrusted(&off),
+        untrusted.stdout(&View::HUMAN),
         include_str!("snapshots/derive-dry-run-untrusted-off.human.ansi")
+    );
+    assert_eq!(
+        untrusted.stdout(&View::PLAIN),
+        include_str!("snapshots/derive-dry-run-untrusted-off.txt")
     );
 }
 
@@ -2368,6 +2483,11 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         remembered_as(std::slice::from_ref(&done), true, false),
         include_str!("snapshots/remember-done.human.ansi")
     );
+    let plain_as = |outputs: &[Output]| view::plain_totals(&view::Totals::of(outputs));
+    assert_eq!(
+        plain_as(std::slice::from_ref(&done)),
+        include_str!("snapshots/remember-done.txt")
+    );
     let unchanged = summary_output(
         vec![
             summary_item("/notes/a.md", Outcome::Unchanged(id(1))),
@@ -2380,6 +2500,10 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         remembered_as(std::slice::from_ref(&unchanged), true, false),
         include_str!("snapshots/remember-nothing-new.human.ansi")
     );
+    assert_eq!(
+        plain_as(std::slice::from_ref(&unchanged)),
+        include_str!("snapshots/remember-nothing-new.txt")
+    );
     let mut tagged = unchanged.clone();
     for item in &mut tagged.items {
         item.tagged = true;
@@ -2389,8 +2513,16 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/remember-tagged-only.human.ansi")
     );
     assert_eq!(
+        plain_as(std::slice::from_ref(&tagged)),
+        include_str!("snapshots/remember-tagged-only.txt")
+    );
+    assert_eq!(
         remembered_as(std::slice::from_ref(&done), false, false),
         include_str!("snapshots/refresh-done.human.ansi")
+    );
+    assert_eq!(
+        plain_as(std::slice::from_ref(&done)),
+        include_str!("snapshots/refresh-done.txt")
     );
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
     let settings = defaults();
@@ -2419,6 +2551,10 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         both(&quiet),
         include_str!("snapshots/refresh-nothing.human.ansi")
     );
+    assert_eq!(
+        streams(&quiet, &View::PLAIN),
+        include_str!("snapshots/refresh-nothing.txt")
+    );
     assert_eq!(quiet.exit_code(), 0);
     let odd = bilbo_cli::remember::follows::Pass::plan(
         &[
@@ -2431,6 +2567,10 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     assert_eq!(
         both(&troubled),
         include_str!("snapshots/refresh-trouble.human.ansi")
+    );
+    assert_eq!(
+        streams(&troubled, &View::PLAIN),
+        include_str!("snapshots/refresh-trouble.txt")
     );
     assert_eq!(troubled.exit_code(), 1);
     assert_eq!(troubled.stdout(&View::PLAIN), quiet.stdout(&View::PLAIN));
@@ -2453,6 +2593,10 @@ fn the_summaries_of_reindex_on_a_terminal() {
         bilbo_cli::reindex::view::human(&done, 794, false, &View::HUMAN),
         include_str!("snapshots/reindex-done.human.ansi")
     );
+    assert_eq!(
+        bilbo_cli::reindex::view::plain(&done, 794),
+        include_str!("snapshots/reindex-done.txt")
+    );
     let unread = bilbo_search::work::Output {
         entries: 0,
         chunks: 0,
@@ -2463,6 +2607,10 @@ fn the_summaries_of_reindex_on_a_terminal() {
     assert_eq!(
         bilbo_cli::reindex::view::human(&unread, 794, false, &View::HUMAN),
         include_str!("snapshots/reindex-unread-only.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::reindex::view::plain(&unread, 794),
+        include_str!("snapshots/reindex-unread-only.txt")
     );
     let left: Vec<String> = bilbo_cli::reindex::view::left_out(&reindexed())
         .iter()
@@ -2500,15 +2648,26 @@ fn the_summaries_of_derive_on_a_terminal() {
             &View::HUMAN,
         )
     };
+    let plain_of = |totals: &bilbo_derive::run::Counts, millis: u64| {
+        bilbo_cli::derive::view::plain(totals, millis / 1000)
+    };
     let quiet = bilbo_derive::run::Counts::default();
     assert_eq!(
         ran(&quiet, 0, &none, false),
         include_str!("snapshots/derive-nothing.human.ansi")
     );
+    assert_eq!(
+        plain_of(&quiet, 0),
+        include_str!("snapshots/derive-nothing.txt")
+    );
     let failed = counts(1, 1, 0, 0, 1);
     assert_eq!(
         ran(&failed, 125_000, &none, true),
         include_str!("snapshots/derive-failed.human.ansi")
+    );
+    assert_eq!(
+        plain_of(&failed, 125_000),
+        include_str!("snapshots/derive-failed.txt")
     );
     let one_summary = Committed {
         summaries: 1,
@@ -2518,6 +2677,10 @@ fn the_summaries_of_derive_on_a_terminal() {
         ran(&counts(1, 1, 0, 0, 0), 800, &one_summary, false),
         include_str!("snapshots/derive-summary-only.human.ansi")
     );
+    assert_eq!(
+        plain_of(&counts(1, 1, 0, 0, 0), 800),
+        include_str!("snapshots/derive-summary-only.txt")
+    );
     let wrote = Committed {
         notes: 2,
         ..Committed::default()
@@ -2525,6 +2688,10 @@ fn the_summaries_of_derive_on_a_terminal() {
     assert_eq!(
         ran(&counts(1, 1, 2, 0, 0), 5_000, &wrote, true),
         include_str!("snapshots/derive-ended-early.human.ansi")
+    );
+    assert_eq!(
+        plain_of(&counts(1, 1, 2, 0, 0), 5_000),
+        include_str!("snapshots/derive-ended-early.txt")
     );
     let dropped = bilbo_derive::run::Replayed {
         notices: vec![
@@ -2541,6 +2708,10 @@ fn the_summaries_of_derive_on_a_terminal() {
             outcome.stderr_lines(&View::HUMAN).join("\n")
         ),
         include_str!("snapshots/derive-dropped.human.ansi")
+    );
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/derive-dropped.txt")
     );
     assert_eq!(
         bilbo_cli::derive::view::committed_only(&wrote, &View::HUMAN),

@@ -309,6 +309,18 @@ mod tests {
             refused.stdout(&View::HUMAN),
             "\x1b[33m▲\x1b[39m  changed the tags of 1 entry\n"
         );
+        let failed = change_outcome(
+            output(1, 0),
+            Closing {
+                failed: true,
+                ..Closing::default()
+            },
+        );
+        assert_eq!(failed.exit_code(), 1);
+        assert_eq!(
+            failed.stdout(&View::HUMAN),
+            "\x1b[33m▲\x1b[39m  changed the tags of 1 entry\n"
+        );
         let nothing = change_outcome(output(0, 1), Closing::default());
         assert_eq!(
             nothing.stdout(&View::HUMAN),

@@ -1,0 +1,4 @@
+new 0, appended 0, new generation 0, unchanged 0, refused 0
+records 0, raw bytes 0, stored bytes 0
+bilbo: skipped /bilbo-no-such-folder/notes: no such file or folder
+bilbo: follow /: unknown kind 'pdf'; kinds: markdown, session

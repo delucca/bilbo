@@ -643,9 +643,23 @@ mod tests {
             );
         }
         let records = format!("{id}#r1");
-        for verb in ["tag", "forget"] {
-            let failure = held(&[verb, &records]);
-            assert_eq!(data_of(&failure), [format!("'{records}'")], "{verb}");
+        for (list, reason) in [
+            (
+                vec!["tag", records.as_str(), "--add", "garden"],
+                format!("'{records}' names records; a tag is on an entry"),
+            ),
+            (
+                vec!["forget", records.as_str()],
+                format!("'{records}' names records; an entry is forgotten whole"),
+            ),
+        ] {
+            let failure = held(&list);
+            assert_eq!(failure.message().text, reason, "{list:?}");
+            assert_eq!(data_of(&failure), [format!("'{records}'")], "{list:?}");
+            let Failure::Usage { reason: plain, .. } = &failure else {
+                panic!("a usage error")
+            };
+            assert_eq!(plain, &reason);
         }
         let extra = crate::help::run(&root, &[OsString::from("remember"), OsString::from(VALUE)])
             .expect_err("a usage error");

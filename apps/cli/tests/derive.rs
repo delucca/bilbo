@@ -1181,6 +1181,62 @@ fn nothing_is_sent_while_the_index_is_behind_the_store() {
     assert_eq!(requests(&provider).len(), 3);
 }
 
+#[test]
+fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
+    use bilbo_cli::console::view::View;
+    let sandbox = Sandbox::filled("derive-dry-behind", false);
+    let provider = Provider::start(Vec::new());
+    let first = sandbox.session(FIRST);
+    let layout = stores::layout(&sandbox.vars());
+    notes::noted(&layout, first, &[b"{\"text\":\"a note\"}\n".to_vec()]);
+    for (off, config_text) in [
+        (false, config(&provider.url(), "")),
+        (
+            true,
+            config(&provider.url(), "").replace("derive.enabled = true", "derive.enabled = false"),
+        ),
+    ] {
+        sandbox.configure(&config_text);
+        let outcome = outcome_of(sandbox.vars(), &["derive", "--dry-run"], Box::new(|_| {}))
+            .expect("an outcome");
+        assert_eq!(outcome.exit_code(), 1, "off {off}");
+        let plain = outcome.stdout(&View::PLAIN);
+        let lines: Vec<&str> = plain.lines().collect();
+        assert_eq!(lines.len(), usize::from(off) + 1, "{plain}");
+        assert!(
+            lines.last().is_some_and(|line| line.starts_with("kinds: ")),
+            "{plain}"
+        );
+        assert_eq!(
+            lines
+                .first()
+                .is_some_and(|line| line.starts_with("off: derive.enabled is false")),
+            off,
+            "{plain}"
+        );
+        let person = outcome.stdout(&View::HUMAN);
+        assert_eq!(person.lines().count(), if off { 3 } else { 1 }, "{person}");
+        assert_eq!(
+            person.contains("derive is off; a run would send nothing"),
+            off
+        );
+        assert!(
+            person
+                .lines()
+                .last()
+                .is_some_and(|line| line.starts_with("\x1b[2mkinds:\x1b[22m "))
+        );
+        for view in [&View::PLAIN, &View::HUMAN] {
+            let said = outcome.stderr_lines(view).join(" ");
+            assert!(said.contains("the index is behind the store"), "{said:?}");
+            assert!(said.contains("labels may be missing"), "{said:?}");
+        }
+        assert!(outcome.stderr_lines(&View::HUMAN)[0].starts_with("\x1b[31m■\x1b[39m  "));
+        assert_eq!(outcome.stderr_lines(&View::PLAIN).len(), 1);
+    }
+    assert!(requests(&provider).is_empty());
+}
+
 struct Poisoned(Box<dyn bilbo_entries::reader::Reader>);
 
 impl bilbo_entries::reader::Reader for Poisoned {

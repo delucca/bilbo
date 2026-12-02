@@ -10,6 +10,7 @@ bilbo derive: write notes about entries that stopped growing, with a model.
 
 [1mKinds:[22m
   [1msession[22m  bilbo ships an instruction for it
+
 [1mProviders:[22m
   [1manthropic[22m  Anthropic's models: via api, with a key; via tool, the tool claude
   [1mopenai[22m     OpenAI's models: via api, with a key; via tool, the tool codex

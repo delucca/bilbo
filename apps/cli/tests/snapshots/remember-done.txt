@@ -1,0 +1,2 @@
+new 2, appended 0, new generation 0, unchanged 0, refused 0
+records 12, raw bytes 205, stored bytes 812

@@ -1,0 +1,5 @@
+forgotten 1, belonging 3, unchanged 0
+bilbo: forgot 01M8PBGSNP1V5M2XH197XRVRJ6: its label was file:/home/me/notes/garden.md; bilbo read 01M8PBGSNP1V5M2XH197XRVRJ6#g1 prints the outline of what it held
+bilbo: forgot 01M8PBGSNP1V5M2XH197XRVRJ7 with 01M8PBGSNP1V5M2XH197XRVRJ6: its label was file:/home/me/a.jsonl; bilbo read 01M8PBGSNP1V5M2XH197XRVRJ7#g1 prints the outline of what it held
+bilbo: forgot 01M8PBGSNP1V5M2XH197XRVRJ8 with 01M8PBGSNP1V5M2XH197XRVRJ6: its label was file:/home/me/b.md
+bilbo: forgot 01M8PBGSNP1V5M2XH197XRVRJ9 with 01M8PBGSNP1V5M2XH197XRVRJ6: its label was summary:x

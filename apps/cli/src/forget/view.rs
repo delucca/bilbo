@@ -30,6 +30,11 @@ pub fn human(output: &Output, trouble: bool, view: &View) -> String {
         .map(|named| named.with.len() as u64)
         .sum();
     let unchanged = output.named.len() as u64 - forgotten;
+    let left_with_belonging = output
+        .named
+        .iter()
+        .filter(|named| !named.with.is_empty())
+        .count() as u64;
     let (mark, clause) = if forgotten > 0 {
         (
             Mark::Done,
@@ -40,7 +45,7 @@ pub fn human(output: &Output, trouble: bool, view: &View) -> String {
             Mark::Done,
             format!(
                 "forgot what was left of {}",
-                count(unchanged, "entry", "entries")
+                count(left_with_belonging, "entry", "entries")
             ),
         )
     } else {
@@ -248,14 +253,6 @@ mod tests {
         let said = human(&nothing, false, &View::HUMAN);
         assert_eq!(first(&said), "\x1b[2m◇\x1b[22m  nothing new to forget");
         assert!(said.contains("1 unchanged"));
-        for output in [&done, &left, &nothing] {
-            let failed = human(output, true, &View::HUMAN);
-            assert!(
-                first(&failed).starts_with("\x1b[33m▲\x1b[39m  "),
-                "{failed}"
-            );
-        }
-        assert!(!human(&done, true, &View::HUMAN).contains("0 entries"));
         let many = Output {
             named: vec![named(held(A), vec![]), named(held(B), vec![])],
         };

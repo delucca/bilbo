@@ -126,6 +126,21 @@ pub fn home(text: &str, home: Option<&str>) -> String {
     shortened
 }
 
+/// A whole path: shortened only when it is the home or goes on from it after a `/`.
+pub fn home_path(path: &str, home: Option<&str>) -> String {
+    let Some(home) = home
+        .map(|home| home.trim_end_matches('/'))
+        .filter(|home| home.starts_with('/'))
+    else {
+        return path.to_owned();
+    };
+    match path.strip_prefix(home) {
+        Some("") => "~".to_owned(),
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part<'a> {
     Words(&'a str),
@@ -255,7 +270,19 @@ pub fn wrap(parts: &[Part], width: usize, indent: usize) -> Vec<Vec<Piece>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, Piece, count, group, home, size, span, wrap};
+    use super::{Part, Piece, count, group, home, home_path, size, span, wrap};
+
+    #[test]
+    fn a_whole_path_is_shortened_only_at_the_home_or_below_it() {
+        let at = |path: &str| home_path(path, Some("/home/me"));
+        assert_eq!(at("/home/me other/rules"), "/home/me other/rules");
+        assert_eq!(at("/home/me/rules"), "~/rules");
+        assert_eq!(at("/home/me"), "~");
+        assert_eq!(at("/home/meadow/x"), "/home/meadow/x");
+        assert_eq!(home_path("/home/me/x", None), "/home/me/x");
+        assert_eq!(home_path("/home/me/x", Some("relative")), "/home/me/x");
+        assert_eq!(home_path("/home/me/x", Some("/home/me/")), "~/x");
+    }
 
     fn lines(parts: &[Part], width: usize, indent: usize) -> Vec<String> {
         wrap(parts, width, indent)

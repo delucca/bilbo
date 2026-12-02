@@ -1,0 +1,2 @@
+forgotten 1, belonging 0, unchanged 0
+bilbo: the close failed
