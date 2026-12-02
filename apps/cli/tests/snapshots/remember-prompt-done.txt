@@ -1,0 +1,9 @@
++  bilbo remember
+|
+o  What should bilbo keep?
+|  A file or folder
+|
+o  Which file or folder?
+|  ~/garden.md
+|
++  Keeping ~/garden.md.

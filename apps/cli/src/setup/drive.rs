@@ -45,7 +45,9 @@ pub fn drive(
     let looped = turn(&mut *session, looks, now, &view, &mut *reader);
     let closed = session.close();
     let state = looped?;
-    closed.map_err(|error| io::Error::new(error.kind(), super::texts::tty_not_back(&error)))?;
+    closed.map_err(|error| {
+        io::Error::new(error.kind(), crate::console::terminal::not_back(&error))
+    })?;
     Ok(Driven { state })
 }
 

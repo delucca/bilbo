@@ -5,10 +5,10 @@ use std::time::{Duration, SystemTime};
 use super::Run;
 use super::scratch::Scratch;
 
-const KEYS: &str = "paths.root, paths.state, paths.cache, paths.temp, store.seal_at, store.seal_after, \
+const KEYS: &str = "paths.root, paths.state, paths.cache, paths.temp, terminal.escape, store.seal_at, store.seal_after, \
                     store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, \
                     read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, \
-                    search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.escape, setup.spin, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields";
+                    search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.spin, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields";
 
 #[test]
 fn each_key_shows_the_source_that_won_a_variable_over_the_file_over_the_default() {
@@ -26,6 +26,7 @@ fn each_key_shows_the_source_that_won_a_variable_over_the_file_over_the_default(
              paths.state = \"{home}/state\" ({config}:2)\n\
              paths.cache = \"{cache}/bilbo\" (default)\n\
              paths.temp = \"/tmp\" (default)\n\
+             terminal.escape = \"50ms\" (default)\n\
              store.seal_at = \"16 MiB\" ({config}:5)\n\
              store.seal_after = \"60m\" (default)\n\
              store.compression = 3 (BILBO_STORE_COMPRESSION)\n\
@@ -156,7 +157,6 @@ fn each_key_shows_the_source_that_won_a_variable_over_the_file_over_the_default(
              setup.key.service = \"bilbo\" (default)\n\
              setup.complete.most = 5 (default)\n\
              setup.complete.names = 2000 (default)\n\
-             setup.escape = \"50ms\" (default)\n\
              setup.spin = \"100ms\" (default)\n\
              setup.timer.path = \"/usr/bin:/bin:/usr/sbin:/sbin\" (default)\n\
              setup.refresh.every = \"10m\" (default)\n\
@@ -649,4 +649,68 @@ fn the_scratch_config_closes_both_providers() {
             "{text:?}"
         );
     }
+}
+
+#[test]
+fn the_terminals_key_is_listed_after_the_paths_and_setups_is_gone() {
+    let scratch = Scratch::new("terminal_escape");
+    let listed = scratch.run(&["config"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let names: Vec<&str> = listed
+        .stdout
+        .lines()
+        .filter_map(|line| line.split(" = ").next())
+        .collect();
+    let at = names
+        .iter()
+        .position(|name| *name == "paths.temp")
+        .expect("paths.temp");
+    assert_eq!(names[at + 1], "terminal.escape");
+    assert!(!names.contains(&"setup.escape"));
+    assert!(
+        listed
+            .stdout
+            .lines()
+            .any(|line| line == "terminal.escape = \"50ms\" (default)")
+    );
+
+    let variable = scratch.run_with(&["config"], &[("BILBO_TERMINAL_ESCAPE", "500ms")]);
+    assert_eq!(variable.code, 0, "{}", variable.stderr);
+    assert!(
+        variable
+            .stdout
+            .lines()
+            .any(|line| line == "terminal.escape = \"500ms\" (BILBO_TERMINAL_ESCAPE)"),
+        "{}",
+        variable.stdout
+    );
+    let old_variable = scratch.run_with(
+        &["config", "terminal.escape"],
+        &[("BILBO_SETUP_ESCAPE", "2s")],
+    );
+    assert_eq!(old_variable.code, 0, "{}", old_variable.stderr);
+    assert_eq!(old_variable.stdout, "50ms\n");
+
+    let named = scratch.run(&["config", "setup.escape"]);
+    assert_eq!(named.code, 2);
+    assert!(
+        named
+            .stderr
+            .starts_with("bilbo: unknown key 'setup.escape'; the keys are "),
+        "{}",
+        named.stderr
+    );
+    let set = scratch.run(&["config", "set", "setup.escape", "50ms"]);
+    assert_eq!(set.code, 2, "{}", set.stderr);
+    assert!(set.stderr.contains("unknown key"), "{}", set.stderr);
+    let config = scratch.config("[setup]\nescape = \"50ms\"\n");
+    let file = scratch.run(&["config"]);
+    assert_eq!(file.code, 2);
+    assert!(
+        file.stderr.starts_with(&format!(
+            "bilbo: {config}:2: unknown key setup.escape; the keys are "
+        )),
+        "{}",
+        file.stderr
+    );
 }

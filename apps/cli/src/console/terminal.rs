@@ -79,6 +79,10 @@ pub trait Terminal {
     fn view(&self) -> View;
 }
 
+pub fn not_back(error: &io::Error) -> String {
+    format!("the terminal could not be put back as it was: {error}; run stty sane")
+}
+
 pub fn is_persons(
     input: Option<u64>,
     output: Option<u64>,

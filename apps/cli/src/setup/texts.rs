@@ -636,10 +636,6 @@ pub fn notes_two(variable: &str) -> String {
     )
 }
 
-pub fn tty_not_back(error: &std::io::Error) -> String {
-    format!("the terminal could not be put back as it was: {error}; run stty sane")
-}
-
 pub fn control(path: &std::path::Path, found: char) -> String {
     format!(
         "{} holds a control character, U+{:04X}",

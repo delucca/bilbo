@@ -1367,7 +1367,7 @@ fn asking(
         terminal,
         &disk,
         Arc::new(now),
-        first.settings.setup.escape.value,
+        first.settings.escape.value,
         move |waker| {
             let key: lister::KeyLook = Box::new(move |provider| {
                 let slot = Slot {

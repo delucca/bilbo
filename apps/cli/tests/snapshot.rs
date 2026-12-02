@@ -193,23 +193,83 @@ fn ask_as_a_usage_error_in_both_views() {
     );
 }
 
+fn prompt_screen(
+    keys: &[bilbo_cli::console::keys::Key],
+    view: &View,
+    home: Option<&str>,
+) -> String {
+    use bilbo_cli::remember::prompt::{end_line, render, start, step};
+    let home = |name: &str| {
+        (name == "HOME")
+            .then(|| home.map(std::ffi::OsString::from))
+            .flatten()
+    };
+    let state = keys
+        .iter()
+        .fold(start(), |state, key| step(state, *key, &home));
+    let frame = render(&state, view);
+    let mut lines: Vec<String> = frame.history.into_iter().flatten().collect();
+    lines.extend(frame.open);
+    if let Some(end) = &state.end {
+        lines.extend(end_line(view, end, &state.text));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
 #[test]
-fn the_prompt_in_both_views() {
-    let question = bilbo_cli::remember::prompt::question();
-    let shown = |view: &View| format!("{}\n", question.lines(view).join("\n"));
-    assert_eq!(
-        shown(&View::HUMAN),
-        include_str!("snapshots/remember-prompt.human.ansi")
-    );
-    let no_paint_no_unicode = View {
-        paint: false,
-        unicode: false,
+fn the_prompt_of_a_bare_remember_in_both_views() {
+    use bilbo_cli::console::keys::Key;
+    let typed = |text: &str| text.chars().map(Key::Char).collect::<Vec<_>>();
+    let to_the_path = [Key::Down, Key::Down, Key::Enter];
+    let held = [&to_the_path[..], &typed("~/garden.md")].concat();
+    let done = [&held[..], &[Key::Enter]].concat();
+    let painted = View {
+        columns: 80,
+        home: None,
         ..View::HUMAN
     };
-    assert_eq!(
-        shown(&no_paint_no_unicode),
-        include_str!("snapshots/remember-prompt.txt")
-    );
+    let ascii = View {
+        paint: false,
+        unicode: false,
+        ..painted
+    };
+    for (name, keys, home, human, plain) in [
+        (
+            "remember-prompt",
+            Vec::new(),
+            Some("/home/me"),
+            include_str!("snapshots/remember-prompt.human.ansi"),
+            include_str!("snapshots/remember-prompt.txt"),
+        ),
+        (
+            "remember-prompt-path",
+            held.clone(),
+            Some("/home/me"),
+            include_str!("snapshots/remember-prompt-path.human.ansi"),
+            include_str!("snapshots/remember-prompt-path.txt"),
+        ),
+        (
+            "remember-prompt-refused",
+            [&to_the_path[..], &typed("~/x"), &[Key::Enter]].concat(),
+            None,
+            include_str!("snapshots/remember-prompt-refused.human.ansi"),
+            include_str!("snapshots/remember-prompt-refused.txt"),
+        ),
+        (
+            "remember-prompt-done",
+            done.clone(),
+            Some("/home/me"),
+            include_str!("snapshots/remember-prompt-done.human.ansi"),
+            include_str!("snapshots/remember-prompt-done.txt"),
+        ),
+    ] {
+        assert_eq!(
+            prompt_screen(&keys, &painted, home),
+            human,
+            "{name}, painted"
+        );
+        assert_eq!(prompt_screen(&keys, &ascii, home), plain, "{name}, ascii");
+    }
 }
 
 fn remembered() -> Output {
@@ -2695,36 +2755,31 @@ fn the_summaries_of_derive_on_a_terminal() {
 
 #[test]
 fn a_message_wraps_to_the_narrow_window() {
-    let output = remembered();
+    let totals = view::Totals::of(&[remembered()]);
+    let outcome = bilbo_cli::console::outcome::Outcome::new(view::plain_totals(&totals))
+        .with_human(move |narrow| {
+            view::human_totals(
+                &totals,
+                &view::Run {
+                    by_hand: true,
+                    trouble: true,
+                },
+                narrow,
+            )
+        })
+        .with_diagnostics(vec![bilbo_cli::console::message::Message::error(
+            "cannot read /notes/garden/nothere.md: no such file or folder",
+        )]);
     let narrow = View {
         columns: 40,
         ..View::HUMAN
     };
-    let mut text = view::human_totals(
-        &view::Totals::of(std::slice::from_ref(&output)),
-        &view::Run {
-            by_hand: true,
-            trouble: true,
-        },
-        &narrow,
-    );
-    text.push_str(
-        &bilbo_cli::console::message::Message::error(
-            "cannot read /notes/garden/nothere.md: no such file or folder",
-        )
-        .human_lines(&narrow)
-        .join("\n"),
-    );
-    text.push('\n');
-    assert_eq!(text, include_str!("snapshots/message-narrow.human.ansi"));
-    let plain = bilbo_cli::console::outcome::Outcome::new(view::plain_totals(&view::Totals::of(
-        std::slice::from_ref(&output),
-    )))
-    .with_diagnostics(vec![bilbo_cli::console::message::Message::error(
-        "cannot read /notes/garden/nothere.md: no such file or folder",
-    )]);
     assert_eq!(
-        streams(&plain, &View::PLAIN),
+        streams(&outcome, &narrow),
+        include_str!("snapshots/message-narrow.human.ansi")
+    );
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
         include_str!("snapshots/message-narrow.txt")
     );
 }

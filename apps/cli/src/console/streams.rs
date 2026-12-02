@@ -45,7 +45,6 @@ pub fn plan_outcome(outcome: &Outcome, out: &View, err: &View) -> Plan {
     }
 }
 
-/// What a person or a pipe sees of one outcome, both streams in the order they are written.
 pub fn written(outcome: &Outcome, view: &View) -> String {
     plan_outcome(outcome, view, view)
         .writes

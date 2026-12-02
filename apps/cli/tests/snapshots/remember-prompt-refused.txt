@@ -1,0 +1,9 @@
++  bilbo remember
+|
+o  What should bilbo keep?
+|  A file or folder
+|
+!  bilbo can't use that path.
+|  '~/x' needs HOME, which is not set
+|  ~/x
++  Enter keep | Esc clear

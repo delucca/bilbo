@@ -1727,24 +1727,6 @@ fn edit_stands_with_tags_alone_and_needs_an_editor() {
     sandbox.no_store_folders();
 }
 
-fn question_lines() -> Vec<String> {
-    [
-        "bilbo: What should bilbo keep?",
-        "bilbo: 1  a note typed here",
-        "bilbo: 2  a note written in the editor",
-        "bilbo: 3  a file or folder",
-        "bilbo: Type 1, 2 or 3, then Enter. An empty answer keeps nothing.",
-    ]
-    .map(str::to_owned)
-    .to_vec()
-}
-
-fn question_then(lines: &[&str]) -> Vec<String> {
-    let mut all = question_lines();
-    all.extend(lines.iter().map(|line| (*line).to_owned()));
-    all
-}
-
 fn as_a_person(sandbox: &Sandbox, args: &[&str], input: &[u8]) -> Run {
     run_as(
         sandbox.vars(),
@@ -1753,124 +1735,6 @@ fn as_a_person(sandbox: &Sandbox, args: &[&str], input: &[u8]) -> Run {
         Box::new(io::Cursor::new(input.to_vec())),
         None,
     )
-}
-
-#[test]
-fn a_note_typed_at_the_prompt_is_kept() {
-    let sandbox = Sandbox::new("prompt_typed");
-    let run = as_a_person(&sandbox, &[], b"1\nThe beet seeds are in the drawer.\n");
-    assert_eq!(run.code, 0, "{:?}", run.stderr);
-    assert_eq!(run.counts(), counts(1, 0, 0, 0, 0));
-    let id = kept_id(&run);
-    assert_eq!(
-        run.notices,
-        question_then(&["bilbo: Type the note, then Ctrl-D on a line of its own."])
-    );
-    assert_eq!(run.stderr, [format!("bilbo: kept the note as {id}")]);
-    let entries = sandbox.entries();
-    assert_eq!(entries.len(), 1);
-    let (meta, head) = &entries[0];
-    assert_eq!(meta.id.to_string(), id);
-    assert_eq!(meta.kind, "note");
-    assert_eq!(
-        meta.labels.capture.as_ref().map(ToString::to_string),
-        Some(format!("note:{id}"))
-    );
-    assert_eq!(head.records, 1);
-    let found = run_in(&sandbox, &["recall", "--", "beet"]);
-    assert_eq!(found.code, 0, "{:?}", found.stderr);
-    let headers = hit_headers(&found.stdout);
-    assert_eq!(headers.len(), 1, "{}", found.stdout);
-    assert_eq!(headers[0][0], format!("{}#r1", &id[id.len() - 10..]));
-    assert_eq!(headers[0][2], "note", "{headers:?}");
-}
-
-#[test]
-fn a_file_or_folder_named_at_the_prompt_is_kept_as_a_target() {
-    let asked = Sandbox::new("prompt_file");
-    let file = asked.write("garden.md", "# Garden\n\nThe beds face south.\n");
-    asked.write("other.md", "# Garden\n\nThe beds face north.\n");
-    let answers = format!("3\n{}\n", text(&file));
-    let run = as_a_person(&asked, &[], answers.as_bytes());
-    assert_eq!(run.code, 0, "{:?}", run.stderr);
-
-    let direct = Sandbox::new("prompt_file_direct");
-    let same = direct.write("garden.md", "# Garden\n\nThe beds face south.\n");
-    direct.write("other.md", "# Garden\n\nThe beds face north.\n");
-    let target = direct.remember(&[text(&same)]);
-    assert_eq!(run.counts(), target.counts());
-    assert_eq!(run.counts(), counts(1, 0, 0, 0, 0));
-    assert_eq!(run.stdout.lines().count(), 2, "{}", run.stdout);
-    let stored: u64 = run
-        .totals()
-        .strip_prefix("records 3, raw bytes 31, stored bytes ")
-        .and_then(|number| number.parse().ok())
-        .expect("a whole number of stored bytes");
-    assert!(stored > 0);
-    assert_eq!(
-        run.totals()
-            .rsplit_once(", stored bytes ")
-            .map(|(kept, _)| kept),
-        target
-            .totals()
-            .rsplit_once(", stored bytes ")
-            .map(|(kept, _)| kept)
-    );
-    assert_eq!(run.stderr, target.stderr);
-    let (kept, direct_kept) = (asked.entries(), direct.entries());
-    assert_eq!(kept.len(), 1);
-    assert_eq!(kept.len(), direct_kept.len());
-    let (meta, head) = asked.entry(&file);
-    assert_eq!(meta.kind, "markdown");
-    assert_eq!(head.records, 3);
-    let records = asked.generation(meta.id, head.generation, 3);
-    assert_eq!(records, b"# Garden\n\nThe beds face south.\n");
-    assert_eq!(kept[0].0.kind, direct_kept[0].0.kind);
-    assert_eq!(
-        run.notices,
-        question_then(&["bilbo: Which file or folder?"])
-    );
-}
-
-#[test]
-fn a_forgotten_file_named_at_the_prompt_is_brought_back() {
-    let sandbox = Sandbox::new("prompt_way_back");
-    let file = sandbox.write("garden.md", "# Garden\n\nThe beds face south.\n");
-    let kept = sandbox.remember(&[text(&file)]);
-    assert_eq!(kept.code, 0, "{:?}", kept.stderr);
-    let (meta, _) = sandbox.entry(&file);
-    let id = meta.id.to_string();
-    let forgotten = run_in(&sandbox, &["forget", &id]);
-    assert_eq!(forgotten.code, 0, "{:?}", forgotten.stderr);
-
-    let answers = format!("3\n{}\n", text(&file));
-    let run = as_a_person(&sandbox, &[], answers.as_bytes());
-
-    assert_eq!(run.code, 0, "{:?}", run.stderr);
-    assert!(
-        run.stderr
-            .contains(&bilbo_cli::console::message::sanitize(&format!(
-                "bilbo: kept {} again: its entry {id} was forgotten",
-                file.display()
-            ))),
-        "{:?}",
-        run.stderr
-    );
-    let (back, _) = sandbox.entry(&file);
-    assert_eq!(back.id, meta.id);
-}
-
-#[test]
-fn an_empty_answer_or_the_end_of_input_keeps_nothing() {
-    for input in [&b"\n"[..], b""] {
-        let sandbox = Sandbox::new("prompt_nothing");
-        let run = as_a_person(&sandbox, &[], input);
-        assert_eq!(run.code, 0, "{input:?}: {:?}", run.stderr);
-        assert_eq!(run.stdout, "", "{input:?}");
-        assert_eq!(run.notices, question_lines(), "{input:?}");
-        assert_eq!(run.stderr, ["bilbo: nothing kept"], "{input:?}");
-        sandbox.no_store_folders();
-    }
 }
 
 #[test]
@@ -1884,20 +1748,6 @@ fn a_bare_remember_with_nobody_at_the_terminal_or_with_an_option_never_asks() {
     assert_eq!((tag.code, tag.stderr), (2, with_usage(BARE)));
     assert_eq!(tag.stdout, "");
     assert!(tag.notices.is_empty(), "{:?}", tag.notices);
-    sandbox.no_store_folders();
-}
-
-#[test]
-fn the_editors_answer_with_no_editor_is_the_editors_error() {
-    let sandbox = Sandbox::new("prompt_editor");
-    let run = as_a_person(&sandbox, &[], b"2\n");
-    assert_eq!(run.code, 2);
-    assert_eq!(run.stdout, "");
-    assert_eq!(run.notices, question_lines());
-    assert_eq!(
-        run.stderr,
-        ["bilbo: --edit needs an editor: set remember.editor, VISUAL or EDITOR"]
-    );
     sandbox.no_store_folders();
 }
 

@@ -1,13 +1,18 @@
-use std::io::BufRead;
+use std::ffi::OsString;
+use std::io::{self, BufRead};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use bilbo_settings::folder::typed;
 
-use crate::console::answer::{Line, line};
 use crate::console::env::Env;
-use crate::console::message::{Detail, Message, Piece};
+use crate::console::frame::{self, Asking, Block};
+use crate::console::keys::Key;
+use crate::console::message::{line, sanitize};
 use crate::console::outcome::{Failure, Outcome};
-use crate::console::theme::Mark;
+use crate::console::terminal::{self, Cursor, Frame, Input, Session, Terminal};
+use crate::console::theme::{Glyph, Mark, Style, paint};
+use crate::console::view::View;
 
 pub trait Ways {
     fn typed(&mut self, env: &mut Env, input: &mut dyn BufRead) -> Result<Outcome, Failure>;
@@ -15,375 +20,929 @@ pub trait Ways {
     fn file(&mut self, env: &mut Env, target: PathBuf) -> Result<Outcome, Failure>;
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Answer {
+const TITLE: &str = "bilbo remember";
+const WHAT: &str = "What should bilbo keep?";
+const WHICH: &str = "Which file or folder?";
+const CHOICES: [&str; 3] = [
+    "A note typed here",
+    "A note written in the editor",
+    "A file or folder",
+];
+const REFUSED: &str = "bilbo can't use that path.";
+const UNKNOWN_KEY: &str = "it holds a key or a byte that is no text; Esc clears it";
+const NOTHING_KEPT: &str = "Nothing kept.";
+const TYPE_THE_NOTE: &str = "Type the note, then Ctrl-D on a line of its own.";
+const OPENING: &str = "Opening the editor.";
+const BODY: usize = frame::WIDTH - 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Q {
+    Choice,
+    Path,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
     Nothing,
     Typed,
     Editor,
-    File,
-    Wrong(String),
-    NotText,
+    File(PathBuf),
 }
 
-pub fn question() -> Message {
-    Message { runs: Vec::new(),
-        mark: Mark::Info,
-        text: "What should bilbo keep?\n1  a note typed here\n2  a note written in the editor\n3  a file or folder".to_owned(),
-        details: vec![Detail::Text(
-            "Type 1, 2 or 3, then Enter. An empty answer keeps nothing.".to_owned(),
-        )],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    pub q: Q,
+    pub at: usize,
+    pub text: String,
+    pub unknown: bool,
+    pub refused: Option<String>,
+    pub folded: Vec<(&'static str, String)>,
+    pub end: Option<End>,
+}
+
+pub fn start() -> State {
+    State {
+        q: Q::Choice,
+        at: 0,
+        text: String::new(),
+        unknown: false,
+        refused: None,
+        folded: Vec::new(),
+        end: None,
     }
 }
 
-pub fn answer(input: &mut dyn BufRead) -> Result<Answer, Failure> {
-    Ok(match line(input)? {
-        Line::End => Answer::Nothing,
-        Line::NotText => Answer::NotText,
-        Line::Text(text) => match text.as_str() {
-            "" => Answer::Nothing,
-            "1" => Answer::Typed,
-            "2" => Answer::Editor,
-            "3" => Answer::File,
-            _ => Answer::Wrong(text),
+fn wrapped(at: usize, key: Key) -> usize {
+    match key {
+        Key::Up => (at + CHOICES.len() - 1) % CHOICES.len(),
+        _ => (at + 1) % CHOICES.len(),
+    }
+}
+
+pub fn step(mut s: State, key: Key, var: &dyn Fn(&str) -> Option<OsString>) -> State {
+    if s.end.is_some() {
+        return s;
+    }
+    let on_a_line = s.q == Q::Path && (!s.text.is_empty() || s.unknown);
+    match key {
+        Key::Esc if on_a_line => {
+            s.text.clear();
+            s.unknown = false;
+            s.refused = None;
+            return s;
+        }
+        Key::Esc | Key::CtrlC => {
+            s.end = Some(End::Nothing);
+            return s;
+        }
+        Key::CtrlD => return s,
+        _ => {}
+    }
+    match s.q {
+        Q::Choice => match key {
+            Key::Up | Key::Down => s.at = wrapped(s.at, key),
+            Key::Enter => {
+                s.folded.push((WHAT, CHOICES[s.at].to_owned()));
+                match s.at {
+                    0 => s.end = Some(End::Typed),
+                    1 => s.end = Some(End::Editor),
+                    _ => s.q = Q::Path,
+                }
+            }
+            _ => {}
         },
-    })
-}
-
-fn nothing() -> Outcome {
-    Outcome::new("").with_diagnostics(vec![Message::info("nothing kept")])
-}
-
-fn file(env: &mut Env, input: &mut dyn BufRead, ways: &mut dyn Ways) -> Result<Outcome, Failure> {
-    loop {
-        (env.notice)(&Message::info("Which file or folder?"));
-        match line(input)? {
-            Line::End => return Ok(nothing()),
-            Line::Text(text) if text.is_empty() => return Ok(nothing()),
-            Line::Text(text) => match typed(&text, &*env.var) {
-                Ok(target) => return ways.file(env, target),
-                Err(fault) => (env.notice)(&Message::warning(&fault.to_string())),
+        Q::Path => match key {
+            Key::Char(typed_char) => {
+                s.text.push(typed_char);
+                s.refused = None;
+            }
+            Key::Backspace => {
+                s.text.pop();
+                s.refused = None;
+            }
+            Key::Other => s.unknown = true,
+            Key::Enter if s.unknown => {}
+            Key::Enter if s.text.is_empty() => s.end = Some(End::Nothing),
+            Key::Enter => match typed(&s.text, var) {
+                Ok(path) => {
+                    s.folded.push((WHICH, s.text.clone()));
+                    s.end = Some(End::File(path));
+                }
+                Err(fault) => s.refused = Some(fault.to_string()),
             },
-            Line::NotText => (env.notice)(&Message::warning("that answer is not text")),
+            _ => {}
+        },
+    }
+    s
+}
+
+fn hint(s: &State) -> &'static str {
+    if s.text.is_empty() && !s.unknown {
+        "cancel"
+    } else {
+        "clear"
+    }
+}
+
+fn marked(view: &View, text: String) -> String {
+    if view.paint {
+        text
+    } else {
+        format!("{text}  {}", Glyph::Marked.text(view.unicode))
+    }
+}
+
+fn tail(view: &View, text: &str, room: usize) -> String {
+    let count = text.chars().count();
+    if count <= room {
+        return text.to_owned();
+    }
+    let ellipsis = Glyph::Ellipsis.text(view.unicode);
+    let keep = room.saturating_sub(ellipsis.chars().count());
+    format!(
+        "{ellipsis}{}",
+        text.chars().skip(count - keep).collect::<String>()
+    )
+}
+
+fn folds(view: &View, s: &State) -> Vec<Vec<String>> {
+    let mut blocks = vec![Block::Title(TITLE.to_owned())];
+    blocks.extend(s.folded.iter().map(|(question, answer)| Block::Fold {
+        question: (*question).to_owned(),
+        answer: line(view, answer),
+    }));
+    blocks.iter().map(|block| block.drawn(view, true)).collect()
+}
+
+pub fn render(s: &State, view: &View) -> Frame {
+    let history = folds(view, s);
+    if s.end.is_some() {
+        return Frame {
+            history,
+            ..Frame::default()
+        };
+    }
+    let refused = s.refused.is_some() || s.unknown;
+    let asking = if refused {
+        Asking::Refused
+    } else {
+        Asking::Open
+    };
+    let bar = asking.bar(view);
+    let mut lines = Vec::new();
+    let mut cursor = None;
+    let mut marking = None;
+    let mut focus = 0..0;
+    let pairs: Vec<(String, &str)>;
+    match s.q {
+        Q::Choice => {
+            lines.push(format!("{}  {WHAT}", asking.lead(view)));
+            for (at, name) in CHOICES.iter().enumerate() {
+                let row = frame::choice_row(view, asking, at == s.at, name);
+                if at == s.at {
+                    lines.push(marked(view, row));
+                    marking = Some(lines.len() - 1);
+                    focus = lines.len() - 1..lines.len();
+                } else {
+                    lines.push(row);
+                }
+            }
+            pairs = vec![
+                (Glyph::UpDown.text(view.unicode).to_owned(), "move"),
+                ("Enter".to_owned(), "choose"),
+                ("Esc".to_owned(), "cancel"),
+            ];
+        }
+        Q::Path => {
+            if refused {
+                lines.push(format!(
+                    "{}  {}",
+                    asking.lead(view),
+                    paint(view, Style::Mark(Mark::Warning), REFUSED)
+                ));
+                let reason = s.refused.as_deref().unwrap_or(UNKNOWN_KEY);
+                lines.push(format!(
+                    "{bar}  {}",
+                    paint(
+                        view,
+                        Style::Note,
+                        &frame::cut(view, &line(view, reason), BODY)
+                    )
+                ));
+            } else {
+                lines.push(format!("{}  {WHICH}", asking.lead(view)));
+            }
+            let shown = tail(view, &line(view, &s.text), BODY);
+            let before = format!("{bar}  {shown}");
+            lines.push(before.clone());
+            cursor = Some(Cursor {
+                row: lines.len() - 1,
+                before,
+            });
+            focus = 0..lines.len();
+            pairs = vec![("Enter".to_owned(), "keep"), ("Esc".to_owned(), hint(s))];
+        }
+    }
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(key, label)| (key.as_str(), *label))
+        .collect();
+    lines.push(format!(
+        "{}  {}",
+        asking.corner(view),
+        frame::keys_line(view, &pairs)
+    ));
+    Frame {
+        history,
+        open: lines,
+        cursor,
+        marked: marking,
+        focus,
+    }
+}
+
+pub fn end_line(view: &View, end: &End, typed_text: &str) -> Vec<String> {
+    let text = match end {
+        End::Nothing => NOTHING_KEPT.to_owned(),
+        End::Typed => TYPE_THE_NOTE.to_owned(),
+        End::Editor => OPENING.to_owned(),
+        End::File(_) => {
+            let shown = line(view, typed_text);
+            let room = frame::WIDTH - 3 - "Keeping .".len();
+            format!("Keeping {}.", tail(view, &shown, room))
+        }
+    };
+    Block::End(text).lines(view)
+}
+
+fn turn(
+    session: &mut dyn Session,
+    view: &View,
+    var: &dyn Fn(&str) -> Option<OsString>,
+) -> (State, io::Result<bool>) {
+    let mut state = start();
+    loop {
+        if let Err(error) = session.draw(&render(&state, view)) {
+            return (state, Err(error));
+        }
+        if state.end.is_some() {
+            return (state, Ok(false));
+        }
+        match session.next() {
+            Ok(Input::Key(key)) => state = step(state, key, var),
+            Ok(Input::Wake) => {}
+            Ok(Input::End) => {
+                state.end = Some(End::Nothing);
+                return (state, Ok(true));
+            }
+            Err(error) => return (state, Err(error)),
         }
     }
 }
 
-pub fn ask(
-    env: &mut Env,
-    input: &mut dyn BufRead,
-    ways: &mut dyn Ways,
-) -> Result<Outcome, Failure> {
-    loop {
-        (env.notice)(&question());
-        match answer(input)? {
-            Answer::Nothing => return Ok(nothing()),
-            Answer::Typed => {
-                (env.notice)(&Message::info(
-                    "Type the note, then Ctrl-D on a line of its own.",
-                ));
-                return ways.typed(env, input);
-            }
-            Answer::Editor => return ways.editor(env),
-            Answer::File => return file(env, input, ways),
-            Answer::Wrong(text) => {
-                (env.notice)(&Message::escaped_of(
-                    Mark::Warning,
-                    &[
-                        Piece::Data(&format!("'{text}'")),
-                        Piece::Words(" is not 1, 2 or 3"),
-                    ],
-                ));
-            }
-            Answer::NotText => (env.notice)(&Message::warning("that answer is not text")),
+fn converse(
+    terminal: &dyn Terminal,
+    escape: Duration,
+    var: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<State, Failure> {
+    let mut session = terminal
+        .open(escape)
+        .map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
+    let view = terminal.view();
+    let (state, looped) = turn(&mut *session, &view, var);
+    let closed = session.close();
+    if matches!(looped, Ok(true)) {
+        if let Some(end) = &state.end {
+            let _ = terminal.print(&end_line(&view, end, &state.text));
         }
+        return Ok(state);
+    }
+    looped.map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
+    closed.map_err(|error| Failure::Refused(sanitize(&terminal::not_back(&error))))?;
+    if let Some(end) = &state.end {
+        let _ = terminal.print(&end_line(&view, end, &state.text));
+    }
+    Ok(state)
+}
+
+pub fn ask(env: &mut Env, escape: Duration, ways: &mut dyn Ways) -> Result<Outcome, Failure> {
+    let Some(terminal) = env.terminal.take() else {
+        return Ok(Outcome::new(""));
+    };
+    let var = std::rc::Rc::clone(&env.var);
+    let state = converse(&*terminal, escape, &*var);
+    env.terminal = Some(terminal);
+    let Some(end) = state?.end else {
+        return Ok(Outcome::new(""));
+    };
+    match end {
+        End::Nothing => Ok(Outcome::new("")),
+        End::Typed => {
+            let stdin = std::mem::replace(&mut env.stdin, Box::new(io::empty()));
+            ways.typed(env, &mut io::BufReader::new(stdin))
+        }
+        End::Editor => ways.editor(env),
+        End::File(path) => ways.file(env, path),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::collections::VecDeque;
     use std::ffi::OsString;
-    use std::io::{self, BufRead, BufReader, Cursor, Read};
+    use std::io::{self, BufRead};
     use std::path::PathBuf;
     use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
-    use super::{Answer, Ways, answer, ask};
+    use super::{CHOICES, End, Q, State, Ways, ask, end_line, render, start, step};
     use crate::console::env::{Env, Who};
-    use crate::console::message::Message;
+    use crate::console::keys::Key;
     use crate::console::outcome::{Failure, Outcome};
-    use crate::console::theme::Mark;
+    use crate::console::terminal::{Frame, Input, Session, Spinning, Terminal, Waker};
+    use crate::console::view::View;
 
-    type Said = Vec<(Mark, Vec<String>)>;
+    fn var(home: Option<&'static str>) -> impl Fn(&str) -> Option<OsString> {
+        move |name| (name == "HOME").then(|| home.map(OsString::from)).flatten()
+    }
 
-    fn cursor(bytes: &[u8]) -> Cursor<Vec<u8>> {
-        Cursor::new(bytes.to_vec())
+    fn pressed(keys: &[Key], home: Option<&'static str>) -> State {
+        let home = var(home);
+        keys.iter().fold(start(), |s, key| step(s, *key, &home))
+    }
+
+    fn typed(text: &str) -> Vec<Key> {
+        text.chars().map(Key::Char).collect()
+    }
+
+    fn painted() -> View {
+        View {
+            columns: 80,
+            home: None,
+            ..View::HUMAN
+        }
+    }
+
+    fn unpainted() -> View {
+        View {
+            paint: false,
+            ..painted()
+        }
+    }
+
+    fn rows(frame: &Frame) -> Vec<String> {
+        frame
+            .open
+            .iter()
+            .map(|row| crate::console::frame::plain(row))
+            .collect()
     }
 
     #[test]
-    fn an_answer_is_a_line_without_the_white_space_around_it() {
+    fn each_key_moves_the_question_as_its_table_says() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let cases: [(&[Key], Q, usize, Option<End>); 12] = [
+            (&[], Q::Choice, 0, None),
+            (&[Key::Down], Q::Choice, 1, None),
+            (&[Key::Up], Q::Choice, 2, None),
+            (&[Key::Down, Key::Down, Key::Down], Q::Choice, 0, None),
+            (&[Key::Left, Key::Tab, Key::Char('x')], Q::Choice, 0, None),
+            (&[Key::Enter], Q::Choice, 0, Some(End::Typed)),
+            (&[Key::Down, Key::Enter], Q::Choice, 1, Some(End::Editor)),
+            (&at_the_path, Q::Path, 2, None),
+            (&[Key::Esc], Q::Choice, 0, Some(End::Nothing)),
+            (&[Key::CtrlC], Q::Choice, 0, Some(End::Nothing)),
+            (&[Key::CtrlD], Q::Choice, 0, None),
+            (
+                &[Key::Down, Key::CtrlD, Key::Enter],
+                Q::Choice,
+                1,
+                Some(End::Editor),
+            ),
+        ];
+        for (keys, q, at, end) in cases {
+            let s = pressed(keys, None);
+            assert_eq!((s.q, s.at, s.end), (q, at, end), "{keys:?}");
+        }
+        for (keys, end) in [
+            (vec![Key::Esc], Some(End::Nothing)),
+            (vec![Key::CtrlC], Some(End::Nothing)),
+            (vec![Key::Enter], Some(End::Nothing)),
+            (typed("a"), None),
+            ([typed("ab"), vec![Key::Esc]].concat(), None),
+            (
+                [typed("ab"), vec![Key::Esc, Key::Esc]].concat(),
+                Some(End::Nothing),
+            ),
+            ([typed("ab"), vec![Key::CtrlC]].concat(), Some(End::Nothing)),
+            (
+                [typed("/x y"), vec![Key::Enter]].concat(),
+                Some(End::File(PathBuf::from("/x y"))),
+            ),
+            (
+                [
+                    typed("/x"),
+                    vec![Key::Backspace, Key::Backspace, Key::Enter],
+                ]
+                .concat(),
+                Some(End::Nothing),
+            ),
+        ] {
+            let all = [&at_the_path[..], &keys].concat();
+            let s = pressed(&all, Some("/home/me"));
+            assert_eq!(s.end, end, "{keys:?}");
+        }
+        let typed_home = [&at_the_path[..], &typed("~/notes"), &[Key::Enter]].concat();
         assert_eq!(
-            answer(&mut cursor(b"1\n")).expect("an answer"),
-            Answer::Typed
+            pressed(&typed_home, Some("/home/me")).end,
+            Some(End::File(PathBuf::from("/home/me/notes")))
+        );
+        let refused = pressed(&typed_home, None);
+        assert_eq!(refused.end, None);
+        assert_eq!(
+            refused.refused.as_deref(),
+            Some("'~/notes' needs HOME, which is not set")
+        );
+        let again = step(refused, Key::Char('x'), &var(None));
+        assert_eq!(again.refused, None);
+    }
+
+    #[test]
+    fn each_state_has_its_frame() {
+        let choice = rows(&render(&start(), &unpainted()));
+        assert_eq!(
+            choice,
+            [
+                "◈  What should bilbo keep?",
+                "│  ◉ A note typed here  ‹",
+                "│  ○ A note written in the editor",
+                "│  ○ A file or folder",
+                "└  ↑↓ move · Enter choose · Esc cancel",
+            ]
+        );
+        let ascii = View {
+            unicode: false,
+            ..unpainted()
+        };
+        let drawn = rows(&render(&start(), &ascii));
+        assert!(
+            drawn[1].starts_with("|  (*) A note typed here"),
+            "{drawn:?}"
+        );
+        assert!(drawn[2].starts_with("|  ( ) A note written"), "{drawn:?}");
+        assert!(
+            drawn[4].contains("Up/Down move") || drawn[4].contains("move"),
+            "{drawn:?}"
+        );
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let open = pressed(&at_the_path, None);
+        let frame = render(&open, &unpainted());
+        assert_eq!(
+            rows(&frame),
+            [
+                "◈  Which file or folder?",
+                "│  ",
+                "└  Enter keep · Esc cancel"
+            ]
         );
         assert_eq!(
-            answer(&mut cursor(b" 2 \r\n")).expect("an answer"),
-            Answer::Editor
+            frame
+                .history
+                .iter()
+                .map(|block| block
+                    .iter()
+                    .map(|row| crate::console::frame::plain(row))
+                    .collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            [
+                vec!["┌  bilbo remember".to_owned(), "│".to_owned()],
+                vec![
+                    "◇  What should bilbo keep?".to_owned(),
+                    "│  A file or folder".to_owned(),
+                    "│".to_owned()
+                ]
+            ]
         );
-        assert_eq!(answer(&mut cursor(b"3")).expect("an answer"), Answer::File);
+        let home = var(None);
+        let refused = [&at_the_path[..], &typed("~/x"), &[Key::Enter]]
+            .concat()
+            .iter()
+            .fold(start(), |s, key| step(s, *key, &home));
         assert_eq!(
-            answer(&mut cursor(b"\n")).expect("an answer"),
-            Answer::Nothing
+            rows(&render(&refused, &unpainted())),
+            [
+                "▲  bilbo can't use that path.",
+                "│  '~/x' needs HOME, which is not set",
+                "│  ~/x",
+                "└  Enter keep · Esc clear"
+            ]
         );
+        let ends = [
+            (End::Nothing, "└  Nothing kept."),
+            (
+                End::Typed,
+                "└  Type the note, then Ctrl-D on a line of its own.",
+            ),
+            (End::Editor, "└  Opening the editor."),
+            (
+                End::File(PathBuf::from("~/notes/garden.md")),
+                "└  Keeping ~/notes/garden.md.",
+            ),
+        ];
+        for (end, line) in ends {
+            let said: Vec<String> = end_line(&unpainted(), &end, "~/notes/garden.md");
+            assert_eq!(said, [line]);
+        }
+        for keys in [
+            vec![],
+            vec![Key::Down, Key::Down, Key::Enter],
+            [at_the_path.to_vec(), typed(&"é".repeat(200))].concat(),
+        ] {
+            let s = keys.iter().fold(start(), |s, key| step(s, *key, &home));
+            for view in [painted(), unpainted()] {
+                for row in render(&s, &view).open {
+                    assert!(
+                        crate::console::frame::plain(&row).chars().count() <= 80,
+                        "{row}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_hint_says_what_esc_does_now() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let hint = |keys: &[Key]| {
+            let s = pressed(&[&at_the_path[..], keys].concat(), None);
+            rows(&render(&s, &unpainted()))
+                .last()
+                .cloned()
+                .expect("a row")
+        };
+        assert_eq!(hint(&[]), "└  Enter keep · Esc cancel");
+        assert_eq!(hint(&typed("a")), "└  Enter keep · Esc clear");
+        assert_eq!(hint(&[Key::Other]), "└  Enter keep · Esc clear");
         assert_eq!(
-            answer(&mut cursor(b"  \n")).expect("an answer"),
-            Answer::Nothing
-        );
-        assert_eq!(
-            answer(&mut cursor(b"")).expect("an answer"),
-            Answer::Nothing
-        );
-        assert_eq!(
-            answer(&mut cursor(b"x\n")).expect("an answer"),
-            Answer::Wrong("x".to_owned())
-        );
-        assert_eq!(
-            answer(&mut cursor(b"12\n")).expect("an answer"),
-            Answer::Wrong("12".to_owned())
+            hint(&[Key::Char('a'), Key::Backspace]),
+            "└  Enter keep · Esc cancel"
         );
     }
 
-    #[derive(Default)]
-    struct Noted {
-        ran: Vec<String>,
-        left: Vec<u8>,
+    #[test]
+    fn a_key_the_line_does_not_know_refuses_the_path() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let with = |keys: &[Key]| pressed(&[&at_the_path[..], keys].concat(), Some("/home/me"));
+        let mixed = with(&[Key::Char('a'), Key::Other, Key::Char('b'), Key::Enter]);
+        assert_eq!((mixed.end.clone(), mixed.unknown), (None, true));
+        assert_eq!(mixed.text, "ab");
+        let shown = rows(&render(&mixed, &unpainted()));
+        assert_eq!(shown[0], "▲  bilbo can't use that path.");
+        assert_eq!(
+            shown[1],
+            "│  it holds a key or a byte that is no text; Esc clears it"
+        );
+        let cleared = step(mixed, Key::Esc, &var(Some("/home/me")));
+        assert_eq!((cleared.text.as_str(), cleared.unknown), ("", false));
+        let again = [typed("ab"), vec![Key::Enter]].concat();
+        let cleared = [
+            &at_the_path[..],
+            &[Key::Char('a'), Key::Other, Key::Esc],
+            &again,
+        ]
+        .concat();
+        assert_eq!(
+            pressed(&cleared, Some("/home/me")).end,
+            Some(End::File(PathBuf::from("ab")))
+        );
+        let alone = with(&[Key::Other]);
+        assert_eq!(alone.text, "");
+        let shown = rows(&render(&alone, &unpainted()));
+        assert_eq!(
+            shown.last().map(String::as_str),
+            Some("└  Enter keep · Esc clear")
+        );
+        assert_eq!(step(alone.clone(), Key::Enter, &var(None)).end, None);
+        let cleared = step(alone, Key::Esc, &var(None));
+        assert_eq!(
+            rows(&render(&cleared, &unpainted()))
+                .last()
+                .map(String::as_str),
+            Some("└  Enter keep · Esc cancel")
+        );
+        assert_eq!(step(cleared, Key::Esc, &var(None)).end, Some(End::Nothing));
     }
 
-    impl Ways for Noted {
+    #[test]
+    fn a_long_path_is_cut_in_the_frame_and_whole_in_the_call() {
+        let long = format!("/home/me/\u{202e}{}", "a".repeat(200));
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let all = [&at_the_path[..], &typed(&long), &[Key::Enter]].concat();
+        let home = var(Some("/home/me"));
+        let typing = all[..all.len() - 1]
+            .iter()
+            .fold(start(), |s, key| step(s, *key, &home));
+        for view in [painted(), unpainted()] {
+            for row in render(&typing, &view).open {
+                let plain = crate::console::frame::plain(&row);
+                assert!(plain.chars().count() <= 80, "{plain}");
+                assert!(!plain.contains('\u{202e}'), "{plain}");
+            }
+        }
+        let done = step(typing, Key::Enter, &home);
+        assert_eq!(done.end, Some(End::File(PathBuf::from(&long))));
+        for view in [painted(), unpainted()] {
+            let frame = render(&done, &view);
+            for block in &frame.history {
+                for row in block {
+                    let plain = crate::console::frame::plain(row);
+                    assert!(plain.chars().count() <= 80, "{plain}");
+                    assert!(!plain.contains('\u{202e}'), "{plain}");
+                }
+            }
+            let end = end_line(&view, done.end.as_ref().expect("an end"), &done.text);
+            assert_eq!(end.len(), 1);
+            let plain = crate::console::frame::plain(&end[0]);
+            assert!(plain.chars().count() <= 80, "{plain}");
+            assert!(plain.starts_with("└  Keeping "), "{plain}");
+            assert!(!plain.contains('\u{202e}'), "{plain}");
+        }
+    }
+
+    type Log = Arc<Mutex<Vec<String>>>;
+
+    struct Floor {
+        keys: Arc<Mutex<VecDeque<Input>>>,
+        log: Log,
+        close_fails: bool,
+        frames: Arc<Mutex<Vec<Frame>>>,
+    }
+
+    struct Seat {
+        keys: Arc<Mutex<VecDeque<Input>>>,
+        log: Log,
+        close_fails: bool,
+        frames: Arc<Mutex<Vec<Frame>>>,
+    }
+
+    impl Session for Seat {
+        fn next(&mut self) -> io::Result<Input> {
+            self.log.lock().expect("held").push("next".to_owned());
+            Ok(self
+                .keys
+                .lock()
+                .expect("held")
+                .pop_front()
+                .unwrap_or(Input::End))
+        }
+        fn draw(&mut self, frame: &Frame) -> io::Result<()> {
+            self.log.lock().expect("held").push("draw".to_owned());
+            self.frames.lock().expect("held").push(frame.clone());
+            Ok(())
+        }
+        fn waker(&self) -> Waker {
+            Waker::new(|| {})
+        }
+        fn close(&mut self) -> io::Result<()> {
+            self.log.lock().expect("held").push("close".to_owned());
+            if self.close_fails {
+                Err(io::Error::other("a mode that stays"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct Quiet;
+
+    impl Spinning for Quiet {
+        fn say(&self, _text: &str) {}
+        fn stop(self: Box<Self>) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Terminal for Floor {
+        fn open(&self, _escape: Duration) -> io::Result<Box<dyn Session>> {
+            Ok(Box::new(Seat {
+                keys: Arc::clone(&self.keys),
+                log: Arc::clone(&self.log),
+                close_fails: self.close_fails,
+                frames: Arc::clone(&self.frames),
+            }))
+        }
+        fn print(&self, lines: &[String]) -> io::Result<()> {
+            let plain: Vec<String> = lines
+                .iter()
+                .map(|line| crate::console::frame::plain(line))
+                .collect();
+            self.log
+                .lock()
+                .expect("held")
+                .push(format!("print {}", plain.join("|")));
+            Ok(())
+        }
+        fn spin(&self, _every: Duration, _text: &str) -> io::Result<Box<dyn Spinning>> {
+            Ok(Box::new(Quiet))
+        }
+        fn view(&self) -> View {
+            View {
+                paint: false,
+                ..View::HUMAN
+            }
+        }
+    }
+
+    struct Recorded {
+        log: Log,
+        left: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Ways for Recorded {
         fn typed(&mut self, _: &mut Env, input: &mut dyn BufRead) -> Result<Outcome, Failure> {
-            self.ran.push("typed".to_owned());
-            input.read_to_end(&mut self.left).expect("the note");
+            self.log.lock().expect("held").push("way typed".to_owned());
+            input
+                .read_to_end(&mut self.left.lock().expect("held"))
+                .expect("the note");
             Ok(Outcome::new(""))
         }
         fn editor(&mut self, _: &mut Env) -> Result<Outcome, Failure> {
-            self.ran.push("editor".to_owned());
+            self.log.lock().expect("held").push("way editor".to_owned());
             Ok(Outcome::new(""))
         }
         fn file(&mut self, _: &mut Env, target: PathBuf) -> Result<Outcome, Failure> {
-            self.ran.push(format!("file {}", target.display()));
+            self.log
+                .lock()
+                .expect("held")
+                .push(format!("way file {}", target.display()));
             Ok(Outcome::new(""))
         }
     }
 
-    fn env(home: Option<&str>, said: &Rc<RefCell<Said>>) -> Env {
+    struct Run {
+        result: Result<Outcome, Failure>,
+        log: Vec<String>,
+        frames: Vec<Frame>,
+        note: Vec<u8>,
+    }
+
+    fn walk(keys: Vec<Input>, close_fails: bool, home: Option<&'static str>) -> Run {
+        let log: Log = Log::default();
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let floor = Floor {
+            keys: Arc::new(Mutex::new(keys.into())),
+            log: Arc::clone(&log),
+            close_fails,
+            frames: Arc::clone(&frames),
+        };
         let home = home.map(OsString::from);
-        let said = Rc::clone(said);
-        Env {
-            terminal: None,
-            var: Rc::new(move |name| if name == "HOME" { home.clone() } else { None }),
-            stdin: Box::new(io::empty()),
+        let mut env = Env {
+            var: Rc::new(move |name| (name == "HOME").then(|| home.clone()).flatten()),
+            stdin: Box::new(io::Cursor::new(b"the note\n".to_vec())),
             who: Who::Person,
             program: None,
-            notice: Box::new(move |message: &Message| {
-                assert!(said.borrow().len() < 50, "the prompt asks again and again");
-                said.borrow_mut()
-                    .push((message.mark, message.plain_lines()));
-            }),
+            terminal: Some(Box::new(floor)),
+            notice: Box::new(|_| {}),
+        };
+        let left = Arc::new(Mutex::new(Vec::new()));
+        let mut ways = Recorded {
+            log: Arc::clone(&log),
+            left: Arc::clone(&left),
+        };
+        let result = ask(&mut env, Duration::from_millis(50), &mut ways);
+        assert!(env.terminal.is_some(), "the terminal is handed back");
+        let log = log.lock().expect("held").clone();
+        let frames = frames.lock().expect("held").clone();
+        let note = left.lock().expect("held").clone();
+        Run {
+            result,
+            log,
+            frames,
+            note,
         }
     }
 
-    fn run(home: Option<&str>, bytes: &[u8]) -> (Result<Outcome, Failure>, Noted, Said) {
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let mut env = env(home, &said);
-        let mut ways = Noted::default();
-        let result = ask(&mut env, &mut cursor(bytes), &mut ways);
-        let lines = said.borrow().clone();
-        (result, ways, lines)
+    fn keys(list: &[Key]) -> Vec<Input> {
+        list.iter().map(|key| Input::Key(*key)).collect()
     }
 
-    fn question() -> (Mark, Vec<String>) {
-        (Mark::Info, super::question().plain_lines())
-    }
-
-    fn info(line: &str) -> (Mark, Vec<String>) {
-        (Mark::Info, vec![format!("bilbo: {line}")])
-    }
-
-    fn warning(line: &str) -> (Mark, Vec<String>) {
-        (Mark::Warning, vec![format!("bilbo: {line}")])
-    }
-
-    #[test]
-    fn a_wrong_answer_is_shown_whole_in_its_quotes() {
-        let said = Rc::new(RefCell::new(Vec::new()));
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let mut env = env(Some("/home/me"), &said);
-        let sink = Rc::clone(&seen);
-        env.notice = Box::new(move |message: &Message| {
-            let wide = crate::console::view::View {
-                paint: false,
-                columns: 1000,
-                home: Some("/home/me"),
-                ..crate::console::view::View::HUMAN
-            };
-            sink.borrow_mut().push((
-                message.runs.len(),
-                message.human_lines(&wide),
-                message.plain_lines(),
-            ));
-        });
-        let mut ways = Noted::default();
-        ask(&mut env, &mut cursor(b"it's /home/me/x\n2\n"), &mut ways).expect("asked");
-        let seen = seen.borrow();
-        let wrong = seen
+    fn calls(run: &Run) -> Vec<&str> {
+        run.log
             .iter()
-            .find(|(_, _, plain)| plain[0].contains("is not 1, 2 or 3"))
-            .expect("the warning");
-        assert_eq!(wrong.0, 1);
-        assert!(
-            wrong.1[0].contains("'it's /home/me/x' is not 1, 2 or 3"),
-            "{:?}",
-            wrong.1
-        );
-        assert_eq!(wrong.2, ["bilbo: 'it's /home/me/x' is not 1, 2 or 3"]);
+            .map(String::as_str)
+            .filter(|call| *call != "next" && *call != "draw")
+            .collect()
     }
 
     #[test]
-    fn each_answer_runs_its_way_and_a_wrong_one_is_asked_again() {
-        let (result, ways, said) = run(None, b"x\n2\n");
-        assert!(result.is_ok());
-        assert_eq!(ways.ran, ["editor"]);
+    fn the_session_is_closed_before_the_end_line_and_before_a_way_is_taken() {
+        let run = walk(keys(&[Key::Enter]), false, None);
+        assert!(run.result.is_ok());
         assert_eq!(
-            said,
-            [question(), warning("'x' is not 1, 2 or 3"), question()]
+            calls(&run),
+            [
+                "close",
+                "print └  Type the note, then Ctrl-D on a line of its own.",
+                "way typed"
+            ]
         );
+        assert_eq!(run.note, b"the note\n");
+        let run = walk(keys(&[Key::Down, Key::Enter]), false, None);
+        assert_eq!(
+            calls(&run),
+            ["close", "print └  Opening the editor.", "way editor"]
+        );
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
+        let run = walk(
+            keys(&[&at_the_path[..], &typed("~/notes"), &[Key::Enter]].concat()),
+            false,
+            Some("/home/me"),
+        );
+        assert_eq!(
+            calls(&run),
+            [
+                "close",
+                "print └  Keeping ~/notes.",
+                "way file /home/me/notes"
+            ]
+        );
+        let cancelled = walk(keys(&[Key::Esc]), false, None);
+        assert_eq!(calls(&cancelled), ["close", "print └  Nothing kept."]);
+        assert!(cancelled.result.is_ok());
 
+        let failing = walk(keys(&[Key::Enter]), true, None);
+        assert_eq!(calls(&failing), ["close"]);
+        match failing.result {
+            Err(Failure::Refused(said)) => assert_eq!(
+                said,
+                "the terminal could not be put back as it was: a mode that stays; run stty sane"
+            ),
+            other => panic!("{other:?}"),
+        }
+        let failing = walk(keys(&[Key::Down, Key::Enter]), true, None);
+        assert_eq!(calls(&failing), ["close"]);
+        let hung_up = walk(Vec::new(), true, None);
+        assert!(hung_up.result.is_ok(), "{:?}", hung_up.result.err());
+        assert!(!calls(&hung_up).contains(&"way typed"));
+        let hung_up = walk(keys(&[Key::Down, Key::Down, Key::Enter]), true, None);
+        assert!(hung_up.result.is_ok());
+        assert_eq!(
+            calls(&hung_up)
+                .iter()
+                .filter(|call| call.starts_with("way"))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn what_was_read_after_the_accepting_key_is_dropped() {
+        let alone = walk(keys(&[Key::Enter]), false, None);
+        let with_tail = walk(
+            keys(&[Key::Enter, Key::Char('7'), Key::Char('Z'), Key::Char('Z')]),
+            false,
+            None,
+        );
+        assert_eq!(calls(&with_tail), calls(&alone));
+        assert_eq!(with_tail.frames, alone.frames);
+        assert_eq!(
+            with_tail.log.iter().filter(|call| *call == "next").count(),
+            1,
+            "the prompt asks for no key after the accepting one"
+        );
+        assert_eq!(with_tail.note, b"the note\n");
+        assert_eq!(
+            with_tail
+                .log
+                .iter()
+                .filter(|call| call.starts_with("way"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_path_answer_takes_the_way_a_direct_target_takes() {
+        let at_the_path = [Key::Down, Key::Down, Key::Enter];
         for (answer, path) in [
             ("~/notes", "/home/me/notes"),
-            ("~//notes", "/home/me/notes"),
-            ("~/", "/home/me/"),
-            ("~", "~"),
-            ("~notes", "~notes"),
             ("/etc/x y", "/etc/x y"),
             ("notes/../x", "notes/../x"),
         ] {
-            let (_, ways, said) = run(Some("/home/me"), format!("3\n{answer}\n").as_bytes());
-            assert_eq!(ways.ran, [format!("file {path}")], "{answer}");
-            assert_eq!(
-                said,
-                [question(), info("Which file or folder?")],
-                "{answer}"
+            let run = walk(
+                keys(&[&at_the_path[..], &typed(answer), &[Key::Enter]].concat()),
+                false,
+                Some("/home/me"),
             );
+            assert!(run.result.is_ok());
+            let ways: Vec<&String> = run
+                .log
+                .iter()
+                .filter(|call| call.starts_with("way"))
+                .collect();
+            assert_eq!(ways, [&format!("way file {path}")], "{answer}");
         }
-        for (home, said_of_home) in [
-            (None, "is not set"),
-            (Some(""), "is empty"),
-            (Some("home"), "is not an absolute path: home"),
-            (Some("/x/../me"), "has a . or .. component: /x/../me"),
-        ] {
-            let (_, ways, said) = run(home, b"3\n~/notes\n/x\n");
-            assert_eq!(ways.ran, ["file /x"], "{home:?}");
-            assert_eq!(
-                said,
-                [
-                    question(),
-                    info("Which file or folder?"),
-                    warning(&format!("'~/notes' needs HOME, which {said_of_home}")),
-                    info("Which file or folder?")
-                ],
-                "{home:?}"
-            );
-        }
-
-        let (result, ways, said) = run(None, b"3\n\n");
-        let nothing = result.expect("an outcome");
-        assert!(ways.ran.is_empty());
-        assert_eq!(
-            nothing.stderr_lines(&crate::console::view::View::PLAIN),
-            ["bilbo: nothing kept"]
-        );
-        assert_eq!(said.len(), 2);
-
-        let (_, ways, said) = run(None, b"1\nThe beet seeds\nare in the drawer.\n");
-        assert_eq!(ways.ran, ["typed"]);
-        assert_eq!(ways.left, b"The beet seeds\nare in the drawer.\n");
-        assert_eq!(
-            said[1],
-            info("Type the note, then Ctrl-D on a line of its own.")
-        );
-    }
-
-    struct Failing(&'static [u8]);
-
-    impl Read for Failing {
-        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-            if self.0.is_empty() {
-                return Err(io::Error::other("the terminal closed"));
-            }
-            let count = self.0.len().min(buffer.len());
-            buffer[..count].copy_from_slice(&self.0[..count]);
-            self.0 = &self.0[count..];
-            Ok(count)
-        }
-    }
-
-    #[test]
-    fn the_end_of_input_a_failed_read_and_bytes_that_are_no_text_at_a_question() {
-        let (result, ways, _) = run(None, b"1\n");
-        assert!(result.is_ok());
-        assert_eq!(ways.ran, ["typed"]);
-        assert!(ways.left.is_empty());
-
-        let failing = |prefix: &'static [u8]| {
-            let said = Rc::new(RefCell::new(Vec::new()));
-            let mut env = env(None, &said);
-            let mut ways = Noted::default();
-            let mut input = BufReader::new(Failing(prefix));
-            let failure = ask(&mut env, &mut input, &mut ways).expect_err("a failure");
-            assert_eq!(
-                failure,
-                Failure::Refused("cannot read the answer: the terminal closed".to_owned())
-            );
-            assert!(ways.ran.is_empty());
-            said.take()
-        };
-        assert_eq!(failing(b""), [question()]);
-
-        let (result, ways, said) = run(None, b"3\n");
-        let nothing = result.expect("an outcome");
-        assert!(ways.ran.is_empty());
-        assert_eq!(
-            nothing.stderr_lines(&crate::console::view::View::PLAIN),
-            ["bilbo: nothing kept"]
-        );
-        assert_eq!(nothing.exit_code(), 0);
-        assert_eq!(said, [question(), info("Which file or folder?")]);
-
-        assert_eq!(failing(b"3\n"), [question(), info("Which file or folder?")]);
-
-        let (result, ways, said) = run(None, b"\xff\xfe\n3\n/x\n");
-        assert!(result.is_ok());
-        assert_eq!(ways.ran, ["file /x"]);
-        assert_eq!(
-            said,
-            [
-                question(),
-                warning("that answer is not text"),
-                question(),
-                info("Which file or folder?")
-            ]
-        );
-
-        let (result, ways, said) = run(None, b"3\n\xff\xfe\n/x\n");
-        assert!(result.is_ok());
-        assert_eq!(ways.ran, ["file /x"]);
-        assert_eq!(
-            said,
-            [
-                question(),
-                info("Which file or folder?"),
-                warning("that answer is not text"),
-                info("Which file or folder?")
-            ]
-        );
+        let _ = CHOICES;
     }
 }

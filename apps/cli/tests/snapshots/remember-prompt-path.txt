@@ -1,0 +1,8 @@
++  bilbo remember
+|
+o  What should bilbo keep?
+|  A file or folder
+|
+?  Which file or folder?
+|  ~/garden.md
++  Enter keep | Esc clear

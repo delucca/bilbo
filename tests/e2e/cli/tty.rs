@@ -1315,3 +1315,365 @@ fn a_reindex_of_a_store_never_written_says_nothing_is_kept_yet_each_time() {
         );
     }
 }
+
+const TO_THE_PATH: &[u8] = b"\x1b[B\x1b[B\r";
+const TO_THE_EDITOR: &[u8] = b"\x1b[B\r";
+const ENTER: &[u8] = b"\r";
+const ESCAPE_KEY: &[u8] = b"\x1b";
+const WHAT: &str = "What should bilbo keep?";
+const WHICH: &str = "Which file or folder?";
+
+fn at_the_prompt(
+    scratch: &super::scratch::Scratch,
+    extra: &[(&str, &str)],
+    steps: Vec<Step<'_>>,
+) -> Talk {
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .envs(extra.iter().copied())
+        .arg("remember");
+    converse(command, steps, Duration::from_secs(60))
+}
+
+fn nothing_is_kept(scratch: &super::scratch::Scratch) {
+    assert!(
+        !std::path::Path::new(&scratch.path("store")).exists(),
+        "a store was made"
+    );
+    assert!(
+        !std::path::Path::new(&scratch.path("state/bilbo/open.seg")).exists(),
+        "a record was kept"
+    );
+}
+
+fn read_back(scratch: &super::scratch::Scratch, word: &str) -> String {
+    let found = scratch.run(&["recall", "--", word]);
+    assert_eq!(found.code, 0, "{}", found.stderr);
+    found.stdout
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn a_bare_remember_at_a_terminal_asks_on_the_rail() {
+    let scratch = super::scratch::Scratch::new("prompt-rail");
+    std::fs::create_dir_all(scratch.dir.join("home")).expect("home");
+    std::fs::write(
+        scratch.dir.join("home/garden.md"),
+        "# Garden\n\nThe beet seeds are in the drawer.\n",
+    )
+    .expect("a file");
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![
+            Step::Look(Look {
+                shows: &[
+                    "┌  bilbo remember",
+                    WHAT,
+                    "◉ A note typed here",
+                    "○ A file or folder",
+                    "↑↓ move · Enter choose · Esc cancel",
+                ],
+                ..Look::default()
+            }),
+            Step::Bytes(TO_THE_PATH),
+            Step::Look(Look {
+                shows: &[WHICH, "Enter keep · Esc cancel"],
+                lacks: &["↑↓ move"],
+                ..Look::default()
+            }),
+            Step::Bytes(b"~/garden.md"),
+            Step::Look(Look {
+                shows: &["│  ~/garden.md", "Enter keep · Esc clear"],
+                ..Look::default()
+            }),
+            Step::Bytes(ENTER),
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let screen = talk.screen();
+    let rows: Vec<&str> = screen
+        .rows
+        .iter()
+        .map(|row| row.trim_end())
+        .filter(|row| !row.is_empty())
+        .collect();
+    assert_eq!(
+        rows[rows.len().saturating_sub(10)..]
+            .iter()
+            .copied()
+            .filter(|row| row.starts_with(['┌', '│', '◇', '└']))
+            .collect::<Vec<_>>(),
+        [
+            "┌  bilbo remember",
+            "│",
+            "◇  What should bilbo keep?",
+            "│  A file or folder",
+            "│",
+            "◇  Which file or folder?",
+            "│  ~/garden.md",
+            "│",
+            "└  Keeping ~/garden.md.",
+        ],
+        "{rows:?}"
+    );
+    assert!(
+        talk.piped.starts_with("new 1, appended 0, "),
+        "{}",
+        talk.piped
+    );
+    assert!(read_back(&scratch, "beet").contains("The beet seeds are in the drawer."));
+}
+
+#[test]
+fn a_forgotten_file_named_at_the_prompt_is_brought_back() {
+    let scratch = super::scratch::Scratch::new("prompt-way-back");
+    std::fs::create_dir_all(scratch.dir.join("home")).expect("home");
+    let file = scratch.dir.join("home/garden.md");
+    std::fs::write(&file, "# Garden\n\nThe beet seeds are in the drawer.\n").expect("a file");
+    let path = file.to_str().expect("UTF-8");
+    let kept = scratch.run(&["remember", path]);
+    assert_eq!(kept.code, 0, "{}", kept.stderr);
+    let found = scratch.run(&["recall", "--", "beet"]);
+    let entry = super::recall::hit_refs(&found.stdout)
+        .first()
+        .and_then(|reference| reference.split('#').next())
+        .expect("a hit")
+        .to_owned();
+    let id = scratch
+        .run(&["read", &entry])
+        .stdout
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("bilbo:"))
+        .expect("an id line")
+        .to_owned();
+    assert_eq!(scratch.run(&["forget", &id]).code, 0);
+
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![
+            Step::Wait(WHAT),
+            Step::Bytes(TO_THE_PATH),
+            Step::Wait(WHICH),
+            Step::Bytes(b"~/garden.md"),
+            Step::Bytes(ENTER),
+        ],
+    );
+
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let said = one_line(&talk.terminal);
+    assert!(
+        said.contains(&format!(
+            "kept ~/garden.md again: its entry {id} was forgotten"
+        )),
+        "{said}"
+    );
+    let later = scratch.run(&["remember", path]);
+    assert_eq!(later.code, 0, "{}", later.stderr);
+    assert!(later.stdout.contains("unchanged 1"), "{}", later.stdout);
+    assert!(!later.stderr.contains("again"), "{}", later.stderr);
+}
+
+#[test]
+fn a_bare_remember_cancelled_keeps_nothing() {
+    for answered in [false, true] {
+        let scratch = super::scratch::Scratch::new("prompt-cancel");
+        let mut steps = vec![Step::Wait(WHAT)];
+        if answered {
+            steps.push(Step::Bytes(TO_THE_PATH));
+            steps.push(Step::Wait(WHICH));
+            steps.push(Step::Bytes(b"ab"));
+            steps.push(Step::Look(Look {
+                shows: &["│  ab", "Esc clear"],
+                ..Look::default()
+            }));
+            steps.push(Step::Bytes(ESCAPE_KEY));
+            steps.push(Step::Look(Look {
+                shows: &["Esc cancel"],
+                ..Look::default()
+            }));
+        }
+        steps.push(Step::Bytes(ESCAPE_KEY));
+        let talk = at_the_prompt(&scratch, &[], steps);
+        assert_eq!(
+            (talk.code, talk.signal),
+            (Some(0), None),
+            "{}",
+            talk.terminal
+        );
+        assert!(
+            talk.terminal.contains("└  Nothing kept."),
+            "{}",
+            talk.terminal
+        );
+        assert_eq!(talk.piped, "");
+        nothing_is_kept(&scratch);
+    }
+}
+
+#[test]
+fn a_hang_up_at_the_question_keeps_nothing() {
+    let scratch = super::scratch::Scratch::new("prompt-hang-up");
+    let talk = at_the_prompt(&scratch, &[], vec![Step::Wait(WHAT), Step::HangUp]);
+    assert_eq!(talk.code, Some(0));
+    assert_eq!(talk.piped, "");
+    nothing_is_kept(&scratch);
+    let scratch = super::scratch::Scratch::new("prompt-hang-up-path");
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![
+            Step::Wait(WHAT),
+            Step::Bytes(TO_THE_PATH),
+            Step::Wait(WHICH),
+            Step::HangUp,
+        ],
+    );
+    assert_eq!(talk.code, Some(0));
+    assert_eq!(talk.piped, "");
+    nothing_is_kept(&scratch);
+}
+
+#[test]
+fn a_typed_note_through_the_prompt_is_kept() {
+    let scratch = super::scratch::Scratch::new("prompt-typed");
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![
+            Step::Wait(WHAT),
+            Step::Bytes(ENTER),
+            Step::Wait("Type the note, then Ctrl-D on a line of its own."),
+            Step::Bytes(b"The beet seeds are in the drawer.\nA second line.\n"),
+            Step::End,
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    assert!(talk.piped.starts_with("new 1, "), "{}", talk.piped);
+    let note = read_back(&scratch, "beet");
+    assert!(
+        note.contains("The beet seeds are in the drawer.\nA second line.\n"),
+        "{note}"
+    );
+}
+
+#[test]
+fn letters_typed_with_the_accepting_enter_are_never_shown_and_the_note_is_what_follows() {
+    let scratch = super::scratch::Scratch::new("prompt-tail");
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![
+            Step::Wait(WHAT),
+            Step::Bytes(b"\rbeet"),
+            Step::Wait("Type the note, then Ctrl-D on a line of its own."),
+            Step::Bytes(b"seeds\n"),
+            Step::End,
+        ],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    assert!(
+        !String::from_utf8_lossy(&talk.raw).contains("beet"),
+        "{}",
+        talk.terminal
+    );
+    let note = read_back(&scratch, "seeds");
+    assert!(note.contains("seeds"), "{note:?}");
+    assert!(
+        !note.contains("beet") || note.contains("beetseeds"),
+        "{note:?}"
+    );
+}
+
+#[test]
+fn the_editor_gets_the_terminal_as_it_was_found() {
+    let scratch = super::scratch::Scratch::new("prompt-editor");
+    let script = scratch.dir.join("editor.sh");
+    let marker = scratch.dir.join("editor-saw");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nstate=$(stty -a < /dev/tty)\ncase \" $state \" in\n  *\" -icanon \"*|*\" -echo \"*) echo questions > \"$MARKER\" ;;\n  *) echo found > \"$MARKER\" ;;\nesac\nprintf 'The beet seeds were written in the editor.\\n' > \"$1\"\n",
+    )
+    .expect("a script");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+    }
+    let talk = at_the_prompt(
+        &scratch,
+        &[
+            ("EDITOR", script.to_str().expect("UTF-8")),
+            ("MARKER", marker.to_str().expect("UTF-8")),
+        ],
+        vec![Step::Wait(WHAT), Step::Bytes(TO_THE_EDITOR)],
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    assert!(
+        talk.terminal.contains("└  Opening the editor."),
+        "{}",
+        talk.terminal
+    );
+    assert_eq!(
+        std::fs::read_to_string(&marker)
+            .expect("the script ran")
+            .trim(),
+        "found"
+    );
+    assert!(read_back(&scratch, "beet").contains("The beet seeds were written in the editor."));
+}
+
+#[test]
+fn the_editor_answer_with_no_editor_is_the_editors_error() {
+    let scratch = super::scratch::Scratch::new("prompt-no-editor");
+    let talk = at_the_prompt(
+        &scratch,
+        &[],
+        vec![Step::Wait(WHAT), Step::Bytes(TO_THE_EDITOR)],
+    );
+    assert_eq!(talk.code, Some(2), "{}", talk.terminal);
+    assert!(
+        one_line(&talk.terminal)
+            .contains("--edit needs an editor: set remember.editor, VISUAL or EDITOR"),
+        "{}",
+        talk.terminal
+    );
+    nothing_is_kept(&scratch);
+}

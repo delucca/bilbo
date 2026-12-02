@@ -1183,6 +1183,7 @@ fn nothing_is_sent_while_the_index_is_behind_the_store() {
 
 #[test]
 fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
+    use bilbo_cli::console::streams::Emit;
     use bilbo_cli::console::view::View;
     let sandbox = Sandbox::filled("derive-dry-behind", false);
     let provider = Provider::start(Vec::new());
@@ -1209,8 +1210,11 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
             ""
         };
         assert_eq!(
-            bilbo_cli::console::streams::written(&outcome, &View::PLAIN),
-            format!("bilbo: {behind}\n{first_lines}{kinds}\n"),
+            bilbo_cli::console::streams::plan_outcome(&outcome, &View::PLAIN, &View::PLAIN).writes,
+            [
+                Emit::Stderr(format!("bilbo: {behind}")),
+                Emit::Stdout(format!("{first_lines}{kinds}\n")),
+            ],
             "plain, off {off}"
         );
         let person_head = if off {
@@ -1219,10 +1223,17 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
             ""
         };
         assert_eq!(
-            bilbo_cli::console::streams::written(&outcome, &View::HUMAN),
-            format!(
-                "{person_head}\x1b[2mkinds:\x1b[22m session (built in, {id})\n\x1b[31m■\x1b[39m  the index is behind the store, so labels may be missing; \x1b[36mbilbo refresh\x1b[39m brings\n   it up to date\n"
-            ),
+            bilbo_cli::console::streams::plan_outcome(&outcome, &View::HUMAN, &View::HUMAN).writes,
+            [
+                Emit::Stdout(format!(
+                    "{person_head}\x1b[2mkinds:\x1b[22m session (built in, {id})\n"
+                )),
+                Emit::Stderr(
+                    "\x1b[31m■\x1b[39m  the index is behind the store, so labels may be missing; \x1b[36mbilbo refresh\x1b[39m brings"
+                        .to_owned()
+                ),
+                Emit::Stderr("   it up to date".to_owned()),
+            ],
             "person, off {off}"
         );
     }

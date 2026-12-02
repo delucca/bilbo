@@ -103,7 +103,11 @@ bilbo_rust_test(
     env = {"SNAPSHOTS": "$(rlocationpath tests/snapshots/overview.human.ansi)"},
     layer = "snapshot",
     lint_config = ":lints",
-    deps = all_crate_deps(normal_dev = True),
+    deps = all_crate_deps(normal_dev = True) + [
+        ":bilbo_cli",
+        "//libs/entries:rust",
+        "//libs/setup:rust",
+    ],
 )
 
 bilbo_rust_test(

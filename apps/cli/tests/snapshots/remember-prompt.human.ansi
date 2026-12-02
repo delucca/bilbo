@@ -1,5 +1,7 @@
-[34m●[39m  What should bilbo keep?
-   1  a note typed here
-   2  a note written in the editor
-   3  a file or folder
-   [2mType 1, 2 or 3, then Enter. An empty answer keeps nothing.[22m
+[2m┌[22m  bilbo remember
+[2m│[22m
+[36m◈[39m  What should bilbo keep?
+[36m│[39m  [32m◉[39m A note typed here
+[36m│[39m  [2m○ A note written in the editor[22m
+[36m│[39m  [2m○ A file or folder[22m
+[36m└[39m  [36m↑↓[39m [2mmove[22m[2m · [22m[36mEnter[39m [2mchoose[22m[2m · [22m[36mEsc[39m [2mcancel[22m

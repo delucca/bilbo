@@ -26,7 +26,6 @@ enum Family {
     Message,
     Table,
     Rail,
-    Prompt,
     Report,
     Config,
     Records,
@@ -71,11 +70,29 @@ const BASELINES: &[Baseline] = &[
     ),
     listed("derive-dropped", Family::Message),
     listed("derive-dry-run-rows", Family::Mixed),
-    listed("derive-dry-run-summaries", Family::Mixed),
-    listed("derive-dry-run-tags", Family::Mixed),
+    with_data(
+        "derive-dry-run-summaries",
+        Family::Mixed,
+        &["https://api.anthropic.com/v1/messages"],
+    ),
+    with_data(
+        "derive-dry-run-tags",
+        Family::Mixed,
+        &[
+            "~/notes/markdown.txt",
+            "https://api.anthropic.com/v1/messages",
+        ],
+    ),
     listed("derive-dry-run-untrusted-off", Family::Mixed),
     listed("derive-dry-run-untrusted", Family::Mixed),
-    listed("derive-dry-run", Family::Mixed),
+    with_data(
+        "derive-dry-run",
+        Family::Mixed,
+        &[
+            "~/notes/markdown.txt",
+            "https://api.anthropic.com/v1/messages",
+        ],
+    ),
     listed("derive-ended-early", Family::Message),
     listed("derive-failed", Family::Message),
     listed("derive-help", Family::Records),
@@ -104,7 +121,7 @@ const BASELINES: &[Baseline] = &[
         family: Family::Message,
         width: 40,
         literal: false,
-        data: &["/notes/garden/nothere.md:"],
+        data: &["/notes/garden/nothere.md"],
     },
     listed("overview", Family::Records),
     listed("read-claude-cut", Family::Records),
@@ -124,8 +141,16 @@ const BASELINES: &[Baseline] = &[
     listed("recall-output", Family::Records),
     listed("refresh-done", Family::Message),
     listed("refresh-help", Family::Records),
-    listed("refresh-nothing", Family::Message),
-    listed("refresh-trouble", Family::Message),
+    with_data(
+        "refresh-nothing",
+        Family::Message,
+        &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
+    ),
+    with_data(
+        "refresh-trouble",
+        Family::Message,
+        &["/bilbo-no-such-folder/notes"],
+    ),
     listed("reindex-done", Family::Message),
     listed("reindex-empty", Family::Message),
     listed("reindex-help", Family::Records),
@@ -151,7 +176,10 @@ const BASELINES: &[Baseline] = &[
     listed("remember-help", Family::Records),
     listed("remember-nothing-new", Family::Message),
     listed("remember-output", Family::Message),
-    listed("remember-prompt", Family::Prompt),
+    listed("remember-prompt-done", Family::Rail),
+    listed("remember-prompt-path", Family::Rail),
+    listed("remember-prompt-refused", Family::Rail),
+    listed("remember-prompt", Family::Rail),
     with_data(
         "remember-refused-held",
         Family::Message,
@@ -164,7 +192,14 @@ const BASELINES: &[Baseline] = &[
     listed("setup-walk", Family::Rail),
     listed("tag-changed", Family::Message),
     listed("tag-close-failed", Family::Message),
-    listed("tag-entries", Family::Table),
+    with_data(
+        "tag-entries",
+        Family::Table,
+        &[
+            "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
+            "file:/home/me/notes/garden-log.md",
+        ],
+    ),
     listed("tag-help", Family::Records),
     listed("tag-list-one", Family::Table),
     listed("tag-list", Family::Table),
@@ -200,6 +235,13 @@ fn parse(line: &str) -> Parsed {
     let mut style = Style::default();
     let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
+        if ('\u{80}'..='\u{9f}').contains(&ch) {
+            faults.push(format!(
+                "G1: the control character U+{:04X} is not the palette's",
+                u32::from(ch)
+            ));
+            continue;
+        }
         if ch != '\u{1b}' {
             cells.push(Cell { ch, style });
             continue;
@@ -369,8 +411,53 @@ fn colours(line: &Parsed, report: bool, faults: &mut Vec<String>) {
     }
 }
 
+fn closing_quote(chars: &[char], open: usize) -> Option<usize> {
+    let quote = chars[open];
+    let mut at = open + 1;
+    while at < chars.len() {
+        if quote == '\'' {
+            if chars[at..].starts_with(&['\'', '\\', '\'', '\'']) {
+                at += 4;
+                continue;
+            }
+            if chars[at] == '\'' {
+                return Some(at);
+            }
+        } else if chars[at] == '"' {
+            let slashes = chars[open + 1..at]
+                .iter()
+                .rev()
+                .take_while(|ch| **ch == '\\')
+                .count();
+            if slashes % 2 == 0 {
+                return Some(at);
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+fn quoted_runs(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let opens = matches!(chars[at], '\'' | '"')
+            && (at == 0 || matches!(chars[at - 1], ' ' | '(' | '='));
+        match opens.then(|| closing_quote(chars, at)).flatten() {
+            Some(end) => {
+                found.push((at, end));
+                at = end + 1;
+            }
+            None => at += 1,
+        }
+    }
+    found
+}
+
 fn bilbo_commands(line: &Parsed, mask: &[bool], faults: &mut Vec<String>) {
     let chars: Vec<char> = line.plain.chars().collect();
+    let quoted = quoted_runs(&chars);
     for at in 0..chars.len() {
         let rest: String = chars[at..].iter().collect();
         if !rest.starts_with("bilbo ") {
@@ -388,9 +475,8 @@ fn bilbo_commands(line: &Parsed, mask: &[bool], faults: &mut Vec<String>) {
         };
         let end = at + "bilbo ".len() + verb.len();
         let before: String = chars[..at].iter().collect();
-        let quotes = before.chars().filter(|ch| *ch == '\'').count();
-        if quotes % 2 == 1 || before.ends_with("another ") || mask[at..end].iter().any(|flag| *flag)
-        {
+        let inside = quoted.iter().any(|(from, to)| *from < at && at < *to);
+        if inside || before.ends_with("another ") || mask[at..end].iter().any(|flag| *flag) {
             continue;
         }
         if !line.cells[at..end]
@@ -406,25 +492,35 @@ fn bilbo_commands(line: &Parsed, mask: &[bool], faults: &mut Vec<String>) {
 }
 
 fn one_word(line: &Parsed, mask: &[bool]) -> bool {
+    let chars: Vec<char> = line.plain.chars().collect();
     let indent = leading_spaces(&line.plain);
-    let rest: Vec<Cell> = line.cells[indent..].to_vec();
-    if rest.is_empty() {
+    let mut from = indent;
+    let mut to = chars.len();
+    while to > from && matches!(chars[to - 1], '.' | ',' | ':' | ';' | ')') {
+        to -= 1;
+    }
+    while from < to && chars[from] == '(' {
+        from += 1;
+    }
+    if from >= to {
         return true;
     }
-    let text: String = rest.iter().map(|cell| cell.ch).collect();
-    let bare = text.trim_end_matches(['.', ',', ':', ';', ')']);
-    if !bare.contains(' ') {
+    let core = &chars[from..to];
+    if !core.contains(&' ') {
         return true;
     }
-    let punct = text.len() - bare.len();
-    let kept = rest.len() - punct;
-    if rest[..kept].iter().all(|cell| cell.style.colour == 36) {
+    if quoted_runs(&chars).contains(&(from, to - 1)) {
         return true;
     }
-    if bare.starts_with('\'') && bare.ends_with('\'') && bare.len() > 1 {
+    let text: String = core.iter().collect();
+    if text.starts_with("bilbo ")
+        && line.cells[from..to]
+            .iter()
+            .all(|cell| cell.style.colour == 36)
+    {
         return true;
     }
-    mask[indent..indent + kept].iter().all(|flag| *flag)
+    mask[from..to].iter().all(|flag| *flag)
 }
 
 fn number_before_plural(plain: &str, mask: &[bool], faults: &mut Vec<String>) {
@@ -459,7 +555,7 @@ fn number_before_plural(plain: &str, mask: &[bool], faults: &mut Vec<String>) {
         }
         at = end;
     }
-    if let Some(at) = plain.find("(os error") {
+    for (at, _) in plain.match_indices("(os error") {
         let char_at = plain[..at].chars().count();
         if !mask.get(char_at).copied().unwrap_or(false) {
             faults.push("G9: an OS error's number is in the line".to_owned());
@@ -558,7 +654,7 @@ fn message_lines(
             if rules.g6 && !exempt {
                 bilbo_commands(&line, &mask, &mut faults);
             }
-            if rules.g7 && !exempt && line.cells.len() > base.width && !one_word(&line, &mask) {
+            if rules.g7 && !literal && line.cells.len() > base.width && !one_word(&line, &mask) {
                 faults.push(format!(
                     "G7: the line is {} columns, the width {}",
                     line.cells.len(),
@@ -581,14 +677,11 @@ fn message_lines(
                 }
                 let end = plain.trim_end();
                 let last = end.chars().count().saturating_sub(1);
-                if end.ends_with('.')
-                    && !end.ends_with("...")
-                    && !mask.get(last).copied().unwrap_or(false)
-                {
+                if end.ends_with('.') && !mask.get(last).copied().unwrap_or(false) {
                     faults.push("G8: the line ends in a period".to_owned());
                 }
             }
-            if rules.g9 && !exempt {
+            if rules.g9 && !literal {
                 number_before_plural(plain, &mask, &mut faults);
             }
             if rules.g11 && first && plain.starts_with('◆') {
@@ -608,6 +701,15 @@ fn message_lines(
                 .into_iter()
                 .map(|fault| format!("line {at}: {fault}")),
         );
+    }
+}
+
+fn leading_glyph(line: &Parsed, faults: &mut Vec<String>) {
+    if let Some(cell) = line.cells.first()
+        && (is_mark(cell.ch) || RAIL_GLYPHS.contains(&cell.ch))
+        && !coloured_right(cell)
+    {
+        faults.push(format!("G4: the glyph `{}` has the wrong colour", cell.ch));
     }
 }
 
@@ -635,9 +737,11 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
         let first = parsed.plain.chars().next().is_some_and(is_mark);
         if first {
             let mut end = at + 1;
-            while end < lines.len() && lines[end].starts_with(' ')
-                || end < lines.len() && lines[end].is_empty()
-            {
+            while end < lines.len() {
+                let plain = parse(lines[end]).plain;
+                if !(plain.starts_with(' ') || plain.is_empty()) {
+                    break;
+                }
                 end += 1;
             }
             let mut section = Vec::new();
@@ -668,6 +772,7 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
         }
         let mut faults = Vec::new();
         colours(&parsed, false, &mut faults);
+        leading_glyph(&parsed, &mut faults);
         number_before_plural(&parsed.plain, &mask, &mut faults);
         out.extend(
             faults
@@ -678,39 +783,97 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
     }
 }
 
-fn check_rail(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
+const FRAME_LEADS: [char; 5] = ['┌', '│', '└', '├', '◈'];
+const CONTROLS: [char; 4] = ['◉', '○', '◼', '◻'];
+const KEY_WORDS: [&str; 11] = [
+    "↑↓",
+    "←→",
+    "enter",
+    "esc",
+    "tab",
+    "space",
+    "backspace",
+    "delete",
+    "ctrl-c",
+    "ctrl-d",
+    "any key",
+];
+
+fn frame_bar_colour(style: Style) -> bool {
+    style.dim && style.colour == 0 || matches!(style.colour, 31 | 33 | 36)
+}
+
+fn check_rail(lines: &[&str], out: &mut Vec<String>) {
     for (number, raw) in lines.iter().enumerate() {
         let at = number + 1;
         let line = parse(raw);
         let mut faults = Vec::new();
         let whole_dim = all_dim(&line.cells);
-        for cell in &line.cells {
-            if !(is_mark(cell.ch) || RAIL_GLYPHS.contains(&cell.ch)) {
-                continue;
+        if let Some(lead) = line.cells.first() {
+            if whole_dim && lead.style.dim {
+            } else if is_mark(lead.ch) || lead.ch == '◈' {
+                if !coloured_right(lead) {
+                    faults.push(format!("G4: the glyph `{}` has the wrong colour", lead.ch));
+                }
+            } else if matches!(lead.ch, '┌' | '│' | '└' | '├') && !frame_bar_colour(lead.style)
+            {
+                faults.push(format!(
+                    "G4: the frame's `{}` is in a colour the rail does not give it",
+                    lead.ch
+                ));
             }
-            if whole_dim && cell.style.dim {
-                continue;
-            }
-            if !coloured_right(cell) {
-                faults.push(format!("G4: the glyph `{}` has the wrong colour", cell.ch));
+            let on_a_row = matches!(lead.ch, '│' | '└')
+                && line.cells.get(1).is_some_and(|cell| cell.ch == ' ')
+                && line.cells.get(2).is_some_and(|cell| cell.ch == ' ');
+            if on_a_row && !whole_dim {
+                for (index, cell) in line.cells.iter().enumerate().skip(3) {
+                    let leads = index == 3 || line.plain.chars().nth(index - 2) == Some('/');
+                    if CONTROLS.contains(&cell.ch) && leads && !coloured_right(cell) {
+                        faults.push(format!(
+                            "G4: the control `{}` has the wrong colour",
+                            cell.ch
+                        ));
+                    }
+                }
             }
         }
+        let corner = line.cells.first().is_some_and(|cell| cell.ch == '└');
         for (from, to, style) in runs(&line.cells) {
             if style.colour == 35 {
                 faults.push("G5: magenta never appears".to_owned());
             }
-            if style.colour == 36 {
-                let text = text_of(&line.cells, from, to);
-                let frame = text.chars().all(|ch| "┌│└├╮╯─ ◈".contains(ch));
-                if !frame && !text.trim_start().starts_with("bilbo ") && to - from > 3 {
-                    faults.push(format!("G5: the cyan run `{text}` is no command"));
-                }
+            let single = to - from == 1;
+            let led_by_a_warning = line.cells[0].ch == '▲';
+            let allowed = match style.colour {
+                31 => from == 0,
+                32 | 34 => single && (from == 0 || from == 3),
+                33 => (single && (from == 0 || from == 3)) || led_by_a_warning,
+                _ => true,
+            };
+            if !allowed {
+                faults.push(format!(
+                    "G5: the run `{}` holds a colour the rail gives to a lead or a control only",
+                    text_of(&line.cells, from, to)
+                ));
+            }
+            if style.colour != 36 {
+                continue;
+            }
+            let text = text_of(&line.cells, from, to);
+            let frame = from == 0 && to == 1 && FRAME_LEADS.contains(&line.cells[0].ch);
+            let command = text.trim_start().starts_with("bilbo ");
+            let plus = from == 3 && text == "+" && line.cells[0].ch == '│';
+            let key = corner
+                && from >= 3
+                && KEY_WORDS.contains(&text.to_lowercase().as_str())
+                && line.cells[from - 1].ch == ' ';
+            if !(frame || command || key || plus) {
+                faults.push(format!("G5: the cyan run `{text}` is no command or key"));
             }
         }
         if line.cells.len() > 80 {
             faults.push(format!("G7: a rail line of {} columns", line.cells.len()));
         }
-        let _ = base;
         out.extend(
             line.faults
                 .iter()
@@ -724,6 +887,145 @@ fn check_rail(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
     }
 }
 
+fn check_config(lines: &[&str], out: &mut Vec<String>) {
+    for (number, raw) in lines.iter().enumerate() {
+        let at = number + 1;
+        let line = parse(raw);
+        out.extend(
+            line.faults
+                .iter()
+                .map(|fault| format!("line {at}: {fault}")),
+        );
+        if line.plain.is_empty() {
+            continue;
+        }
+        let origin = line
+            .plain
+            .rfind("  (")
+            .filter(|_| line.plain.ends_with(')'))
+            .map(|byte| line.plain[..byte].chars().count() + 2);
+        let Some(origin) = origin else {
+            out.push(format!("line {at}: a row has no origin"));
+            continue;
+        };
+        for (index, cell) in line.cells.iter().enumerate() {
+            let plain_cell = !cell.style.dim && !cell.style.bold && cell.style.colour == 0;
+            let origin_cell = cell.style.dim && !cell.style.bold && cell.style.colour == 0;
+            if index < origin && !plain_cell {
+                out.push(format!(
+                    "line {at}: only the origin is styled, not `{}` at column {index}",
+                    cell.ch
+                ));
+                break;
+            }
+            if index >= origin && !origin_cell {
+                out.push(format!(
+                    "line {at}: the origin is not dim at column {index}"
+                ));
+                break;
+            }
+        }
+    }
+}
+
+fn check_report(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
+    let split = lines
+        .iter()
+        .position(|line| line.is_empty())
+        .unwrap_or(lines.len());
+    let mut column = None;
+    for (number, raw) in lines[..split].iter().enumerate() {
+        let at = number + 1;
+        let line = parse(raw);
+        let mut faults = Vec::new();
+        let mask = data_mask(&line.plain, base.data);
+        let glyph = line.cells.first().copied();
+        let Some(glyph) = glyph.filter(|cell| is_mark(cell.ch)) else {
+            faults.push("a row of the report starts with no mark".to_owned());
+            out.extend(
+                faults
+                    .into_iter()
+                    .map(|fault| format!("line {at}: {fault}")),
+            );
+            continue;
+        };
+        if !coloured_right(&glyph) {
+            faults.push(format!("G4: the glyph `{}` has the wrong colour", glyph.ch));
+        }
+        let spaced = line
+            .cells
+            .get(1)
+            .zip(line.cells.get(2))
+            .is_some_and(|(a, b)| {
+                a.ch == ' '
+                    && b.ch == ' '
+                    && a.style == Style::default()
+                    && b.style == Style::default()
+            });
+        let label = runs(&line.cells).into_iter().find(|run| run.0 == 3);
+        match label {
+            Some((from, to, style))
+                if spaced
+                    && !style.bold
+                    && style.dim == glyph.style.dim
+                    && (style.dim || style.colour != 0) =>
+            {
+                if text_of(&line.cells, from, to).trim().is_empty() {
+                    faults.push("the label is empty".to_owned());
+                }
+                match column {
+                    None => column = Some(to),
+                    Some(expected) if expected != to => {
+                        faults.push(format!("the label column ends at {to}, not at {expected}"));
+                    }
+                    Some(_) => {}
+                }
+                let rest = &line.cells[to.min(line.cells.len())..];
+                let gap = rest.get(..2).is_some_and(|gap| {
+                    gap.iter()
+                        .all(|cell| cell.ch == ' ' && cell.style == Style::default())
+                });
+                let sentence = rest.iter().skip(2).any(|cell| cell.ch != ' ');
+                if !gap || !sentence || rest.iter().any(|cell| cell.style != Style::default()) {
+                    faults.push(
+                        "the sentence after the label is not plain, two spaces from it".to_owned(),
+                    );
+                }
+            }
+            _ => faults.push("a row's label is not in its mark's style".to_owned()),
+        }
+        colours(&line, true, &mut faults);
+        bilbo_commands(&line, &mask, &mut faults);
+        number_before_plural(&line.plain, &mask, &mut faults);
+        out.extend(
+            line.faults
+                .iter()
+                .map(|fault| format!("line {at}: {fault}")),
+        );
+        out.extend(
+            faults
+                .into_iter()
+                .map(|fault| format!("line {at}: {fault}")),
+        );
+    }
+    if split + 1 < lines.len() {
+        let mut after = Vec::new();
+        let rules = Rules {
+            g3: false,
+            g7: false,
+            g8: false,
+            g11: false,
+            ..MESSAGE
+        };
+        message_lines(&lines[split + 1..], base, &rules, false, &mut after);
+        out.extend(after.into_iter().map(|fault| {
+            let (head, rest) = fault.split_once(": ").unwrap_or(("line 0", &fault));
+            let number: usize = head.trim_start_matches("line ").parse().unwrap_or(0);
+            format!("line {}: {rest}", number + split + 1)
+        }));
+    }
+}
+
 fn check(text: &str, base: &Baseline) -> Vec<String> {
     let lines: Vec<&str> = text
         .strip_suffix('\n')
@@ -733,40 +1035,15 @@ fn check(text: &str, base: &Baseline) -> Vec<String> {
     let mut out = Vec::new();
     match base.family {
         Family::Message => message_lines(&lines, base, &MESSAGE, false, &mut out),
-        Family::Prompt => message_lines(
-            &lines,
-            base,
-            &Rules {
-                g6: false,
-                g7: false,
-                g8: false,
-                g9: false,
-                g11: false,
-                ..MESSAGE
-            },
-            false,
-            &mut out,
-        ),
-        Family::Report => message_lines(
-            &lines,
-            base,
-            &Rules {
-                g3: false,
-                g7: false,
-                g8: false,
-                g11: false,
-                ..MESSAGE
-            },
-            true,
-            &mut out,
-        ),
+        Family::Report => check_report(&lines, base, &mut out),
         Family::Mixed => check_mixed(&lines, base, &mut out),
-        Family::Rail => check_rail(&lines, base, &mut out),
+        Family::Rail => check_rail(&lines, &mut out),
         Family::Table => {
             for (number, raw) in lines.iter().enumerate() {
                 let line = parse(raw);
                 let mut faults = Vec::new();
                 colours(&line, false, &mut faults);
+                leading_glyph(&line, &mut faults);
                 number_before_plural(&line.plain, &data_mask(&line.plain, base.data), &mut faults);
                 out.extend(
                     line.faults
@@ -780,31 +1057,7 @@ fn check(text: &str, base: &Baseline) -> Vec<String> {
                 );
             }
         }
-        Family::Config => {
-            for (number, raw) in lines.iter().enumerate() {
-                let line = parse(raw);
-                out.extend(
-                    line.faults
-                        .iter()
-                        .map(|fault| format!("line {}: {fault}", number + 1)),
-                );
-                for (from, to, style) in runs(&line.cells) {
-                    let text = text_of(&line.cells, from, to);
-                    if style.colour != 0 || style.bold {
-                        out.push(format!(
-                            "line {}: only the origin is styled, not `{text}`",
-                            number + 1
-                        ));
-                    }
-                    if style.dim && !(text.starts_with('(') && text.ends_with(')')) {
-                        out.push(format!(
-                            "line {}: the dim run `{text}` is no origin",
-                            number + 1
-                        ));
-                    }
-                }
-            }
-        }
+        Family::Config => check_config(&lines, &mut out),
         Family::Records => {
             for (number, raw) in lines.iter().enumerate() {
                 let line = parse(raw);
@@ -838,20 +1091,28 @@ fn folder() -> PathBuf {
     }
 }
 
-fn files() -> Vec<String> {
-    let mut found: Vec<String> = fs::read_dir(folder())
-        .expect("the baselines' folder")
-        .flatten()
-        .filter_map(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_suffix(".human.ansi"))
-                .map(str::to_owned)
-        })
-        .collect();
+fn baseline_names(
+    items: impl IntoIterator<Item = std::io::Result<std::ffi::OsString>>,
+) -> std::io::Result<Vec<String>> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut found = Vec::new();
+    for item in items {
+        let name = item?;
+        if !name.as_bytes().ends_with(b".human.ansi") {
+            continue;
+        }
+        let text = name.to_string_lossy();
+        let stem = text.strip_suffix(".human.ansi").unwrap_or(&text);
+        found.push(stem.to_owned());
+    }
     found.sort();
-    found
+    Ok(found)
+}
+
+fn files() -> Vec<String> {
+    let entries = fs::read_dir(folder()).expect("the baselines' folder");
+    baseline_names(entries.map(|entry| entry.map(|entry| entry.file_name())))
+        .expect("every entry of the baselines' folder is read")
 }
 
 #[test]
@@ -1071,30 +1332,6 @@ fn no_done_line_says_nothing() {
 }
 
 #[test]
-fn the_numbered_prompt_is_held_to_its_own_row() {
-    let text = format!(
-        "{BLUE}●{OFF}  What should bilbo keep?\n   1  a note typed here\n   2  a note written in the editor\n   3  a file or folder\n   {DIM}Type 1, 2 or 3, then Enter. An empty answer keeps nothing.{PLAIN_OFF}\n"
-    );
-    let prompt = base(Family::Prompt);
-    assert!(
-        check(&text, &prompt).is_empty(),
-        "{:?}",
-        check(&text, &prompt)
-    );
-    let indented = text.replace("   2  a note", "  2  a note");
-    assert!(has(&check(&indented, &prompt), "G3"));
-    let as_message = check(&text, &base(Family::Message));
-    assert_eq!(
-        as_message
-            .iter()
-            .filter(|fault| fault.contains("G8"))
-            .count(),
-        2,
-        "{as_message:?}"
-    );
-}
-
-#[test]
 fn a_line_with_a_wrong_prefix_is_still_a_messages_line() {
     let wrong = found(&format!(
         "{GREEN}◆{OFF} remembered\n  {DIM}two{PLAIN_OFF}\n{DIM}none{PLAIN_OFF}\n"
@@ -1118,7 +1355,8 @@ fn a_line_with_a_wrong_prefix_is_still_a_messages_line() {
 fn a_dimmed_line_is_let_through_on_the_rail_only() {
     let dimmed = found(&format!("{DIM}▲  refused{PLAIN_OFF}\n"));
     assert!(has(&dimmed, "G4"), "{dimmed:?}");
-    let rail = format!("┌  Which?\n{DIM}▲  refused{PLAIN_OFF}\n└\n");
+    let rail =
+        format!("{DIM}┌{PLAIN_OFF}  Which?\n{DIM}▲  refused{PLAIN_OFF}\n{DIM}└{PLAIN_OFF}\n");
     assert!(
         check(&rail, &base(Family::Rail)).is_empty(),
         "{:?}",
@@ -1284,4 +1522,485 @@ fn a_real_baseline_with_one_wrong_colour_is_found() {
     assert!(check(&text, done).is_empty());
     let wrong = text.replacen("\x1b[32m◆", "\x1b[34m◆", 1);
     assert!(has(&check(&wrong, done), "G4"));
+}
+
+fn real(name: &str) -> (String, &'static Baseline) {
+    let text = fs::read_to_string(folder().join(format!("{name}.human.ansi"))).expect("a baseline");
+    let base = BASELINES
+        .iter()
+        .find(|base| base.name == name)
+        .expect("listed");
+    (text, base)
+}
+
+fn open_frame(keys: &str) -> String {
+    format!(
+        "{CYAN}◈{OFF}  What should bilbo keep?\n{CYAN}│{OFF}  {GREEN}◉{OFF} A note typed here\n{CYAN}│{OFF}  {DIM}○ A note written in the editor{PLAIN_OFF}\n{CYAN}└{OFF}  {keys}\n"
+    )
+}
+
+#[test]
+fn the_rails_keys_frame_and_controls_are_read_where_they_stand() {
+    let rail = base(Family::Rail);
+    let keys = format!(
+        "{CYAN}↑↓{OFF} {DIM}move{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}Enter{OFF} {DIM}choose{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}Esc{OFF} {DIM}cancel{PLAIN_OFF}"
+    );
+    let ok = open_frame(&keys);
+    assert!(check(&ok, &rail).is_empty(), "{:?}", check(&ok, &rail));
+    let other_word = ok.replace(&format!("{CYAN}Enter{OFF}"), &format!("{CYAN}kind{OFF}"));
+    assert!(
+        has(&check(&other_word, &rail), "G5"),
+        "a short cyan word on the keys line"
+    );
+    let in_prose = ok.replace("A note typed here", &format!("press {CYAN}Enter{OFF} now"));
+    assert!(
+        has(&check(&in_prose, &rail), "G5"),
+        "a key word off the keys line"
+    );
+    let green_bar = ok.replacen(&format!("{CYAN}│{OFF}"), &format!("{GREEN}│{OFF}"), 1);
+    assert!(has(&check(&green_bar, &rail), "G4"), "a green bar");
+    let blue_control = ok.replacen(&format!("{GREEN}◉{OFF}"), &format!("{BLUE}◉{OFF}"), 1);
+    assert!(has(&check(&blue_control, &rail), "G4"), "a blue control");
+    let whole_line = ok.replacen(
+        &format!("{CYAN}│{OFF}  {DIM}○ A note written in the editor{PLAIN_OFF}"),
+        &format!("{CYAN}│  a long cyan line{OFF}"),
+        1,
+    );
+    assert!(has(&check(&whole_line, &rail), "G5"), "a cyan line");
+    let path = format!(
+        "{CYAN}◈{OFF}  Which file or folder?\n{CYAN}│{OFF}  ~/notes/◉ ○ ◼ ◻ here\n{CYAN}└{OFF}  {CYAN}Enter{OFF} {DIM}keep{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}Esc{OFF} {DIM}cancel{PLAIN_OFF}\n"
+    );
+    assert!(check(&path, &rail).is_empty(), "{:?}", check(&path, &rail));
+    let yes_no = format!(
+        "{CYAN}◈{OFF}  Search your own notes too?\n{CYAN}│{OFF}  {GREEN}◉{OFF} Yes / {DIM}○{PLAIN_OFF} No\n{CYAN}└{OFF}  {CYAN}enter{OFF} {DIM}continue{PLAIN_OFF}\n"
+    );
+    assert!(
+        check(&yes_no, &rail).is_empty(),
+        "{:?}",
+        check(&yes_no, &rail)
+    );
+    let wrong_second = yes_no.replace(&format!("{DIM}○{PLAIN_OFF}"), &format!("{GREEN}○{OFF}"));
+    assert!(has(&check(&wrong_second, &rail), "G4"));
+}
+
+#[test]
+fn a_quote_is_a_whole_run_by_the_text_rules() {
+    let unpainted = format!("{RED}■{OFF}  bilbo couldn't confirm the key; run bilbo setup --ask\n");
+    assert!(has(&found(&unpainted), "G6"), "{:?}", found(&unpainted));
+    let typed = format!("{YELLOW}▲{OFF}  --in \"bilbo read\" names no entry\n");
+    assert!(found(&typed).is_empty(), "{:?}", found(&typed));
+    let after = format!("{YELLOW}▲{OFF}  --in 'it'\\''s' names no entry; run bilbo refresh\n");
+    assert!(has(&found(&after), "G6"), "{:?}", found(&after));
+    let escaped = format!("{YELLOW}▲{OFF}  --in \"a\\\\\" bilbo read\n");
+    assert!(has(&found(&escaped), "G6"), "{:?}", found(&escaped));
+    let open = format!("{YELLOW}▲{OFF}  it's bilbo read\n");
+    assert!(has(&found(&open), "G6"));
+}
+
+#[test]
+fn a_line_over_the_width_is_one_word_one_quoted_run_one_command_or_one_data_span() {
+    let long = "a ".repeat(50);
+    let quoted = format!("{RED}■{OFF}  cannot read\n   \"/home/me/{long}x\":\n");
+    assert!(found(&quoted).is_empty(), "{:?}", found(&quoted));
+    let two =
+        format!("{RED}■{OFF}  cannot read\n   '/home/me/{long}x' and then '/home/me/{long}y'\n");
+    assert!(has(&found(&two), "G7"), "{:?}", found(&two));
+    let named = Baseline {
+        data: &["/home/me/aaaaaaaaaa"],
+        ..base(Family::Message)
+    };
+    let padded = format!(
+        "{RED}■{OFF}  cannot read\n   /home/me/aaaaaaaaaa and some other words that go on and on until the width is spent here\n"
+    );
+    assert!(has(&check(&padded, &named), "G7"));
+}
+
+#[test]
+fn a_usage_section_lifts_the_command_and_the_period_rules_only() {
+    let wide = "word ".repeat(19);
+    let usage =
+        format!("{RED}■{OFF}  missing <query>\n   {DIM}usage: bilbo recall {wide}{PLAIN_OFF}\n");
+    assert!(has(&found(&usage), "G7"), "{:?}", found(&usage));
+    let raw = format!(
+        "{RED}■{OFF}  missing <query>\n   {DIM}usage: bilbo recall (os error 2){PLAIN_OFF}\n"
+    );
+    assert!(has(&found(&raw), "OS error"), "{:?}", found(&raw));
+    let (text, usage_base) = real("usage-unknown-verb");
+    assert!(check(&text, usage_base).is_empty());
+}
+
+#[test]
+fn a_mixed_sections_lines_are_told_apart_by_their_decoded_text() {
+    let mixed = base(Family::Mixed);
+    let ok =
+        format!("{DIM}○{PLAIN_OFF}  derive is off\n   {DIM}derive.enabled is false{PLAIN_OFF}\n");
+    assert!(check(&ok, &mixed).is_empty(), "{:?}", check(&ok, &mixed));
+    let early =
+        format!("{DIM}○{PLAIN_OFF}  derive is off\n{DIM}  derive.enabled is false{PLAIN_OFF}\n");
+    assert!(
+        has(&check(&early, &mixed), "G3"),
+        "{:?}",
+        check(&early, &mixed)
+    );
+}
+
+#[test]
+fn setups_report_locates_its_label_column() {
+    let (text, report) = real("setup-report");
+    assert!(
+        check(&text, report).is_empty(),
+        "{:?}",
+        check(&text, report)
+    );
+    let row = "\x1b[32m◆\x1b[39m  \x1b[32mAgents' notes     \x1b[39m  Created ~/notes";
+    assert!(text.contains(row));
+    let whole = text.replacen(
+        row,
+        "\x1b[32m◆\x1b[39m  \x1b[32mAgents' notes       Created ~/notes\x1b[39m",
+        1,
+    );
+    assert!(
+        !check(&whole, report).is_empty(),
+        "the whole row in the label's colour"
+    );
+    let bare = text.replacen(
+        row,
+        "\x1b[32m◆\x1b[39m  Agents' notes       Created ~/notes",
+        1,
+    );
+    assert!(!check(&bare, report).is_empty(), "a label with no colour");
+    let short = text.replacen(
+        row,
+        "\x1b[32m◆\x1b[39m  \x1b[32mAgents' notes\x1b[39m  Created ~/notes",
+        1,
+    );
+    assert!(
+        !check(&short, report).is_empty(),
+        "a label column that ends elsewhere"
+    );
+    let wrong = text.replacen(
+        row,
+        "\x1b[32m◆\x1b[39m  \x1b[34mAgents' notes     \x1b[39m  Created ~/notes",
+        1,
+    );
+    assert!(
+        !check(&wrong, report).is_empty(),
+        "a label in another colour"
+    );
+    let summary = text.split("\n\n").nth(1).expect("the summary");
+    let alone = |row: &str| format!("{row}\n\n{summary}");
+    assert!(check(&alone(row), report).is_empty(), "one row, as it is");
+    let whole_alone =
+        alone("\x1b[32m◆\x1b[39m  \x1b[32mAgents' notes       Created ~/notes\x1b[39m");
+    assert!(
+        !check(&whole_alone, report).is_empty(),
+        "one row, whole in the label's colour"
+    );
+    let unlabelled = alone("\x1b[32m◆\x1b[39m  Agents' notes       Created ~/notes");
+    assert!(
+        !check(&unlabelled, report).is_empty(),
+        "one row, no label colour"
+    );
+    let dim_label = alone("\x1b[32m◆\x1b[39m  \x1b[2mAgents' notes     \x1b[22m  Created ~/notes");
+    assert!(
+        !check(&dim_label, report).is_empty(),
+        "one row, a dim label on a done mark"
+    );
+    let styled_sentence = alone(
+        "\x1b[32m◆\x1b[39m  \x1b[32mAgents' notes     \x1b[39m  \x1b[1mCreated\x1b[22m ~/notes",
+    );
+    assert!(
+        !check(&styled_sentence, report).is_empty(),
+        "one row, a bold word in the sentence"
+    );
+}
+
+#[test]
+fn the_report_of_a_failed_step_passes_its_bold_tally() {
+    use bilbo_cli::setup::plan::Case;
+    use bilbo_cli::setup::screen::{Place, Scheduler};
+    use bilbo_cli::setup::view::{KeyLine, Person, sentences};
+    use bilbo_setup::report::{Report, Status};
+    let mut report = Report::default();
+    for (step, status, detail) in [
+        ("notes", Status::Installed, "made /home/me/notes"),
+        ("claude", Status::Installed, "bilbo@bilbo"),
+        (
+            "refresh-timer",
+            Status::Failed,
+            "launchctl bootstrap failed",
+        ),
+        ("derive-timer", Status::Installed, "every 30m"),
+    ] {
+        report.push(step, status, detail.to_owned());
+    }
+    let person = Person {
+        notes: "~/notes".to_owned(),
+        notes_made: true,
+        notes_followed: false,
+        refresh: 10,
+        derive: 30,
+        scheduler: Scheduler::Found,
+        home: std::path::PathBuf::from("/home/me"),
+        model: Case::Sends,
+        key: Some(KeyLine::Saved(Place::Keychain)),
+        found: vec!["claude"],
+    };
+    let painted = bilbo_cli::console::view::View {
+        columns: 80,
+        home: None,
+        ..bilbo_cli::console::view::View::HUMAN
+    };
+    let text = format!("{}\n", sentences(&report, &person, &painted).join("\n"));
+    assert!(text.contains("\x1b[1m"), "the tally is bold: {text:?}");
+    assert!(
+        text.contains("steps failed") || text.contains("step failed"),
+        "{text:?}"
+    );
+    let faults = check(&text, &base(Family::Report));
+    assert!(faults.is_empty(), "{faults:?}");
+    let plain_label = text.replacen("\x1b[31m", "", 1);
+    assert!(!check(&plain_label, &base(Family::Report)).is_empty());
+}
+
+#[test]
+fn the_config_listing_dims_its_last_field_exactly() {
+    let (text, config) = real("config-output");
+    assert!(
+        check(&text, config).is_empty(),
+        "{:?}",
+        check(&text, config)
+    );
+    let undimmed = text.replace("\x1b[2m(default)\x1b[22m", "(default)");
+    assert!(!check(&undimmed, config).is_empty(), "no origin is dim");
+    let inside = text.replacen(
+        "\"/home/u/.local/share/bilbo/store\"",
+        "\"\x1b[2m(custom)\x1b[22m\"",
+        1,
+    );
+    assert!(
+        !check(&inside, config).is_empty(),
+        "a dim word inside a value"
+    );
+    let swapped = text.replacen(
+        "\"/home/u/.local/share/bilbo/store\"  \x1b[2m(default)\x1b[22m",
+        "\x1b[2m\"/home/u/.local/share/bilbo/store\"\x1b[22m  (default)",
+        1,
+    );
+    assert!(
+        !check(&swapped, config).is_empty(),
+        "the value dim and the origin plain"
+    );
+}
+
+#[test]
+fn a_table_or_fact_rows_leading_glyph_has_its_colour() {
+    let (text, entries) = real("tag-entries");
+    assert!(check(&text, entries).is_empty());
+    let wrong = format!("{RED}●{OFF}  {}", text);
+    assert!(
+        has(&check(&wrong, entries), "G4"),
+        "{:?}",
+        check(&wrong, entries)
+    );
+    let rows = format!("{BOLD}entries:{PLAIN_OFF}\n{RED}●{OFF}  covered\n");
+    assert!(has(&check(&rows, &base(Family::Mixed)), "G4"));
+}
+
+#[test]
+fn every_raw_os_error_on_a_line_is_checked_against_its_own_data_span() {
+    let named = Baseline {
+        data: &["/notes/a (os error 2).md"],
+        ..base(Family::Message)
+    };
+    let hidden = format!(
+        "{RED}■{OFF}  cannot read /notes/a (os error 2).md: Permission denied (os error 13)\n"
+    );
+    assert!(
+        has(&check(&hidden, &named), "OS error"),
+        "{:?}",
+        check(&hidden, &named)
+    );
+    let only = format!("{RED}■{OFF}  cannot read /notes/a (os error 2).md: permission denied\n");
+    assert!(
+        check(&only, &named).is_empty(),
+        "{:?}",
+        check(&only, &named)
+    );
+}
+
+#[test]
+fn three_dots_end_no_prose_line() {
+    assert!(has(
+        &found(&format!("{DIM}○{PLAIN_OFF}  nothing matched...\n")),
+        "G8"
+    ));
+    let named = Baseline {
+        data: &["wait for..."],
+        ..base(Family::Message)
+    };
+    assert!(check(&format!("{BLUE}●{OFF}  asked: wait for...\n"), &named).is_empty());
+}
+
+#[test]
+fn the_c1_controls_are_no_palette() {
+    let records = base(Family::Records);
+    assert!(has(&check("x\u{9b}2Jy\n", &records), "G1"));
+    assert!(has(&check("x\u{85}y\n", &records), "G1"));
+    let (text, base) = real("read-claude-page");
+    assert!(check(&text, base).is_empty());
+    assert!(has(&check(&format!("\u{9b}2J{text}"), base), "G1"));
+}
+
+#[test]
+fn the_folders_names_are_read_whole_and_a_bad_one_is_reported() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let items = || -> Vec<std::io::Result<OsString>> {
+        vec![
+            Ok(OsString::from("b.human.ansi")),
+            Ok(OsString::from("a.human.ansi")),
+            Ok(OsString::from("a.txt")),
+        ]
+    };
+    assert_eq!(baseline_names(items()).expect("names"), ["a", "b"]);
+    let mut failing = items();
+    failing.push(Err(std::io::Error::other("a listing error")));
+    assert!(baseline_names(failing).is_err());
+    let mut bad = items();
+    let mut raw = vec![0xff, 0xfe];
+    raw.extend_from_slice(b".human.ansi");
+    bad.push(Ok(OsString::from_vec(raw)));
+    let names = baseline_names(bad).expect("names");
+    let listed: Vec<&str> = BASELINES.iter().map(|base| base.name).collect();
+    let (unlisted, _) = mismatches(&names, &listed);
+    assert_eq!(unlisted.len(), 3, "{unlisted:?}");
+    assert!(unlisted.iter().any(|name| name.contains('\u{fffd}')));
+}
+
+#[test]
+fn every_named_text_is_in_its_baseline_as_rendered() {
+    for base in BASELINES {
+        let text = fs::read_to_string(folder().join(format!("{}.human.ansi", base.name)))
+            .expect("a baseline");
+        let plain: String = text
+            .lines()
+            .map(|line| parse(line).plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for named in base.data {
+            assert!(
+                plain.contains(named),
+                "{}: `{named}` is not shown",
+                base.name
+            );
+            assert!(
+                !named.ends_with(':'),
+                "{}: `{named}` holds the colon bilbo writes after it",
+                base.name
+            );
+        }
+    }
+}
+
+#[test]
+fn the_two_refusals_of_a_follow_are_literals_beside_their_ordinary_neighbours() {
+    use bilbo_cli::console::view::View;
+    use bilbo_cli::remember::save::{Refusal, Remedy};
+    let config = std::path::PathBuf::from("/home/me/.config/bilbo/config.toml");
+    let at = bilbo_entries::follows::Follow {
+        path: std::path::PathBuf::from("/home/me/notes/garden"),
+        kind: Some("markdown".to_owned()),
+    };
+    let long = bilbo_entries::follows::Follow {
+        path: std::path::PathBuf::from(
+            "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on",
+        ),
+        kind: Some("markdown".to_owned()),
+    };
+    let tables = Refusal {
+        config: config.clone(),
+        reason: "it is a symbolic link".to_owned(),
+        remedy: Remedy::Tables(bilbo_cli::remember::save::table(&at)),
+    }
+    .message();
+    let inline = Refusal {
+        config,
+        reason: "it declares follow as an inline array".to_owned(),
+        remedy: Remedy::ArrayItem(bilbo_cli::console::settings::inline_follow(&long)),
+    }
+    .message();
+    for (name, message) in [
+        ("remember-follow-refused", &tables),
+        ("remember-follow-refused-inline", &inline),
+    ] {
+        let rendered = format!("{}\n", message.lines(&View::HUMAN).join("\n"));
+        let (on_disk, literal) = real(name);
+        assert_eq!(rendered, on_disk, "{name} is the verb's own refusal");
+        assert!(
+            check(&rendered, literal).is_empty(),
+            "{name}: {:?}",
+            check(&rendered, literal)
+        );
+        let ordinary = Baseline {
+            literal: false,
+            ..base(Family::Message)
+        };
+        let faults = check(&rendered, &ordinary);
+        assert_eq!(
+            !faults.is_empty(),
+            name.ends_with("inline"),
+            "{name}: {faults:?}"
+        );
+        let neighbour = format!("{rendered}   {}\n", "word ".repeat(19));
+        assert!(has(&check(&neighbour, literal), "G7"), "{name}");
+    }
+}
+
+#[test]
+fn the_prompts_baselines_are_a_rail_with_their_keys_in_cyan() {
+    for name in [
+        "remember-prompt",
+        "remember-prompt-path",
+        "remember-prompt-refused",
+        "remember-prompt-done",
+    ] {
+        let (text, rail) = real(name);
+        assert_eq!(rail.family, Family::Rail, "{name}");
+        assert!(
+            check(&text, rail).is_empty(),
+            "{name}: {:?}",
+            check(&text, rail)
+        );
+    }
+    let (text, rail) = real("remember-prompt");
+    assert!(text.contains("\x1b[36mEnter\x1b[39m"));
+    for (wrong, why) in [
+        (
+            text.replacen("\x1b[36mEnter\x1b[39m", "\x1b[32mEnter\x1b[39m", 1),
+            "a green key",
+        ),
+        (
+            text.replacen("\x1b[36mEnter\x1b[39m", "\x1b[36mEntry\x1b[39m", 1),
+            "a cyan word that is no key",
+        ),
+        (
+            text.replacen("\x1b[36m│\x1b[39m", "\x1b[32m│\x1b[39m", 1),
+            "a green bar",
+        ),
+        (
+            text.replacen("\x1b[32m◉\x1b[39m", "\x1b[34m◉\x1b[39m", 1),
+            "a blue control",
+        ),
+        (
+            text.replacen("\x1b[36m◈\x1b[39m", "\x1b[34m◈\x1b[39m", 1),
+            "a blue lead",
+        ),
+    ] {
+        assert_ne!(wrong, text, "{why}");
+        assert!(!check(&wrong, rail).is_empty(), "{why}");
+    }
+    let (text, rail) = real("remember-prompt-refused");
+    let green = text.replacen("\x1b[33m▲\x1b[39m", "\x1b[32m▲\x1b[39m", 1);
+    assert!(!check(&green, rail).is_empty(), "a green warning lead");
 }

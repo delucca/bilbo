@@ -9,7 +9,7 @@ pub mod save;
 pub mod view;
 
 use std::collections::BTreeSet;
-use std::io::{self, BufRead, BufReader};
+use std::io::BufRead;
 use std::path::PathBuf;
 
 use bilbo_entries::follows::Follow;
@@ -24,7 +24,7 @@ use clap::builder::NonEmptyStringValueParser;
 
 use crate::console::args::{Misuse, usage, usage_misuse, usage_said};
 use crate::console::closing::Closing;
-use crate::console::env::{Env, Who};
+use crate::console::env::Env;
 use crate::console::indexing::Indexing;
 use crate::console::message::{Message, Piece, not_a_tag, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
@@ -113,7 +113,7 @@ pub fn run(
 ) -> Result<Outcome, Failure> {
     let written = handed.written;
     if args.target.is_none() && !args.edit {
-        if args.tags.is_empty() && env.who == Who::Person {
+        if args.tags.is_empty() && env.terminal.is_some() {
             return prompted(root, env, settings, kinds, indexing, handed);
         }
         return Err(usage_said(
@@ -313,8 +313,7 @@ fn prompted(
             cap: settings.tag_cap.value,
         },
     };
-    let stdin = std::mem::replace(&mut env.stdin, Box::new(io::empty()));
-    prompt::ask(env, &mut BufReader::new(stdin), &mut ways)
+    prompt::ask(env, settings.escape.value, &mut ways)
 }
 
 fn keep_files(

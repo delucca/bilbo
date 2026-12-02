@@ -1,0 +1,9 @@
+[2m┌[22m  bilbo remember
+[2m│[22m
+[2m◇  What should bilbo keep?[22m
+[2m│  A file or folder[22m
+[2m│[22m
+[33m▲[39m  [33mbilbo can't use that path.[39m
+[33m│[39m  [2m'~/x' needs HOME, which is not set[22m
+[33m│[39m  ~/x
+[33m└[39m  [36mEnter[39m [2mkeep[22m[2m · [22m[36mEsc[39m [2mclear[22m
