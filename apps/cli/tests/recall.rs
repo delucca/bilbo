@@ -86,6 +86,7 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str]) -> Run {
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
         let dir = scratch::scratch_dir(test);
+        runner::claim(&dir);
         for folder in ["home", "config", "sessions", "notes"] {
             fs::create_dir_all(dir.join(folder)).expect("create scratch");
         }

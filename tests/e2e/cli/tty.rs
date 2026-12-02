@@ -1779,9 +1779,21 @@ fn a_long_run_spins_and_leaves_no_line() {
         )
         .env("BILBO_TERMINAL_SPIN_AFTER", "0ms")
         .arg("reindex");
+    let state = scratch.path("state/bilbo");
+    let lock = File::open(format!("{state}/store.lock")).expect("the lock file");
+    lock.lock().expect("hold the store");
+    let writer = File::open(format!("{state}/store.writer")).expect("the writer's lock file");
+    writer.lock().expect("as a writer does");
+    let release = || {
+        writer.unlock().expect("release");
+        lock.unlock().expect("release");
+    };
     let talk = converse_in(
         command,
-        Vec::new(),
+        vec![
+            Step::Screen(&["rebuilding the catalog"]),
+            Step::Do(&release),
+        ],
         Duration::from_secs(60),
         Options {
             all_on_the_pty: true,
@@ -1795,9 +1807,18 @@ fn a_long_run_spins_and_leaves_no_line() {
         talk.terminal
     );
     let raw = String::from_utf8_lossy(&talk.raw).into_owned();
+    let phase = raw
+        .find("  rebuilding the catalog")
+        .expect("the live frame of the held run");
     assert!(
-        raw.contains("\x1b[2K"),
-        "a frame is drawn over a line it erased: {raw:?}"
+        ['◒', '◐', '◓', '◑']
+            .iter()
+            .any(|glyph| raw[..phase].ends_with(&format!("{glyph}\x1b[39m"))),
+        "a frame is a turning mark and the phase: {raw:?}"
+    );
+    assert!(
+        raw[phase..].contains("\x1b[2K"),
+        "the line is erased after the frame: {raw:?}"
     );
     let rows = talk.screen().rows;
     let shown: Vec<&String> = rows.iter().filter(|row| !row.trim().is_empty()).collect();
@@ -1828,13 +1849,13 @@ fn a_run_with_a_piped_standard_error_spins_nothing() {
                 .map(|(name, value)| (*name, value.as_str())),
         )
         .env("BILBO_TERMINAL_SPIN_AFTER", "0ms")
-        .env("BILBO_TERMINAL_SPIN", "10ms")
         .arg("reindex");
     let talk = converse_in(
         command,
         Vec::new(),
         Duration::from_secs(60),
         Options {
+            all_on_the_pty: true,
             stderr_to_a_pipe: true,
             ..Options::default()
         },
@@ -1846,21 +1867,22 @@ fn a_run_with_a_piped_standard_error_spins_nothing() {
         talk.piped_err
     );
     assert_eq!(talk.piped_err, "", "standard error, byte for byte");
-    assert_eq!(
-        talk.terminal, "",
-        "nothing is drawn on the terminal at standard input"
-    );
-    let (head, rest) = talk
-        .piped
-        .split_once("index bytes ")
-        .expect("the measure line");
-    assert_eq!(head, "entries 1, chunks 1, unread 0, failed 0\n");
+    assert_eq!(talk.piped, "", "standard output is the terminal");
     assert!(
-        rest.split_once(", milliseconds ")
-            .is_some_and(|(bytes, ms)| bytes.parse::<u64>().is_ok()
-                && ms
-                    .strip_suffix('\n')
-                    .is_some_and(|ms| ms.parse::<u64>().is_ok())),
-        "{rest:?}"
+        !talk.terminal.contains('\x1b') || !talk.terminal.contains("rebuilding"),
+        "no frame of progress: {:?}",
+        talk.terminal
+    );
+    let rows = talk.screen().rows;
+    let shown: Vec<&str> = rows
+        .iter()
+        .map(|row| row.trim_end())
+        .filter(|row| !row.is_empty())
+        .collect();
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(&shown[..2], ["◆  indexed 1 entry", "   1 chunk"]);
+    assert!(
+        shown[2].starts_with("   ") && shown[2].contains(" index in "),
+        "{shown:?}"
     );
 }

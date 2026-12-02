@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bilbo_settings::edit;
 
-use crate::scratch::{Scratch, chmod};
+use crate::scratch::{Scratch, chmod, claim};
 
 #[test]
 fn read_regular_reads_a_file_or_a_link_to_one() {
@@ -103,10 +103,19 @@ fn a_config_that_cannot_be_looked_at_is_said_in_words() {
     );
     let write_only = scratch.path("config.toml");
     fs::write(&write_only, b"x").expect("a file");
-    chmod(&write_only, 0o200);
     let _restored = Restored(write_only.clone(), 0o600);
+    chmod(&write_only, 0o200);
     if fs::read(&write_only).is_ok() {
         return;
     }
     assert_eq!(edit::read(&write_only), Err("permission denied".to_owned()));
+}
+
+#[test]
+#[should_panic(expected = "which is not there yet")]
+fn a_scratch_folder_that_is_there_already_is_refused_and_so_not_removed() {
+    let scratch = Scratch::new("claimed");
+    let kept = scratch.path("kept");
+    fs::write(&kept, b"x").expect("a file");
+    claim(&scratch.path(""));
 }

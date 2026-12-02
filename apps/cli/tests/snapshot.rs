@@ -2205,11 +2205,11 @@ fn walking(parts: &[&str]) -> bilbo_cli::setup::screen::State {
     let now = Now {
         ask: false,
         home: home.clone(),
-        config: home.join(".config/bilbo/config.toml"),
+        config: home.join(outside_home("setup-walk", 5)),
         root: home.join(".local/share/bilbo"),
         root_id: home.join(".local/share/bilbo"),
-        default_notes: home.join(".local/share/bilbo/notes"),
-        notes: Some(home.join(".local/share/bilbo/notes")),
+        default_notes: home.join(outside_home("setup-walk", 4)),
+        notes: Some(home.join(outside_home("setup-walk", 4))),
         session: "session".to_owned(),
         markdown: "markdown".to_owned(),
         tools: vec![
@@ -2302,7 +2302,7 @@ fn asked_after(parts: &[&str], view: &View) -> String {
     format!("{}\n", frame.open.join("\n"))
 }
 
-const OPEN_SCREENS: [(&str, &[&str], &str, &str); 10] = [
+const OPEN_SCREENS: [(&str, &[&str], &str, &str); 11] = [
     (
         "setup-tools",
         &["down", " "],
@@ -2340,6 +2340,21 @@ const OPEN_SCREENS: [(&str, &[&str], &str, &str); 10] = [
         ],
         include_str!("snapshots/setup-folders-typed.human.ansi"),
         include_str!("snapshots/setup-folders-typed.txt"),
+    ),
+    (
+        "setup-folders-typed-add-words",
+        &[
+            "down",
+            " ",
+            "enter",
+            "y",
+            "down",
+            " ",
+            "down",
+            "Add a folder",
+        ],
+        include_str!("snapshots/setup-folders-typed-add-words.human.ansi"),
+        include_str!("snapshots/setup-folders-typed-add-words.txt"),
     ),
     (
         "setup-folders-refused",

@@ -48,7 +48,11 @@ fn tune(
 
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
-        let dir = scratch::scratch_dir(test);
+        Sandbox::at(scratch::scratch_dir(test))
+    }
+
+    fn at(dir: PathBuf) -> Sandbox {
+        runner::claim(&dir);
         for folder in ["home", "config", "garden notes"] {
             fs::create_dir_all(dir.join(folder)).expect("create scratch");
         }
@@ -1488,4 +1492,87 @@ fn a_ref_that_names_nothing_in_a_store_that_cannot_tell_keeps_its_sentence() {
     assert_eq!(none.code, 1, "{:?}", none.stderr);
     assert_eq!(none.stdout, "");
     assert_eq!(none.stderr, [format!("bilbo: no entry {missing}")]);
+}
+
+struct Untouched(Rc<std::cell::Cell<usize>>);
+
+impl bilbo_cli::console::terminal::Terminal for Untouched {
+    fn open(
+        &self,
+        _: std::time::Duration,
+    ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Session>> {
+        self.0.set(self.0.get() + 1);
+        Err(io::Error::other("touched"))
+    }
+
+    fn print(&self, _: &[String]) -> io::Result<()> {
+        self.0.set(self.0.get() + 1);
+        Ok(())
+    }
+
+    fn spin(
+        &self,
+        _: std::time::Duration,
+        _: Option<std::time::Duration>,
+        _: &str,
+    ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
+        self.0.set(self.0.get() + 1);
+        Err(io::Error::other("touched"))
+    }
+
+    fn view(&self) -> bilbo_cli::console::view::View {
+        self.0.set(self.0.get() + 1);
+        bilbo_cli::console::view::View::HUMAN
+    }
+}
+
+#[test]
+fn forget_and_tag_at_a_terminal_hold_no_terminal_and_build_no_progress_text() {
+    for args in [["forget", "nothing-here"], ["tag", "nothing-here"]] {
+        let sandbox = Sandbox::new("quiet_at_a_terminal");
+        let touched = Rc::new(std::cell::Cell::new(0));
+        let vars = sandbox.vars();
+        let argv: Vec<OsString> = std::iter::once("bilbo")
+            .chain(args)
+            .map(OsString::from)
+            .collect();
+        let mut env = Env {
+            terminal: Some(Rc::new(Untouched(Rc::clone(&touched)))),
+            var: Rc::new(move |name| vars.get(name).cloned()),
+            stdin: Box::new(io::empty()),
+            who: Who::Person,
+            program: None,
+            notice: Box::new(|_| {}),
+        };
+        let settings = settings::load(
+            &*env.var,
+            &|path| fs::read(path),
+            &bilbo_cli::kind_keys(),
+            &bilbo_cli::provider_keys(),
+        )
+        .map_err(Failure::from);
+        let _ = bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, &tune);
+        assert_eq!(
+            touched.get(),
+            0,
+            "{args:?} touched the terminal it was handed"
+        );
+    }
+}
+
+#[test]
+fn a_scratch_root_that_is_taken_is_refused_and_keeps_what_it_holds() {
+    let taken = scratch::scratch_dir("taken_root");
+    runner::claim(&taken);
+    let sentinel = taken.join("sentinel");
+    fs::write(&sentinel, b"kept").expect("a sentinel");
+    let refused = std::panic::catch_unwind(|| {
+        let _ = Sandbox::at(taken.clone());
+    });
+    assert!(
+        refused.is_err(),
+        "a constructor took a folder that was there"
+    );
+    assert_eq!(fs::read(&sentinel).expect("the sentinel stays"), b"kept");
+    let _ = fs::remove_dir_all(&taken);
 }

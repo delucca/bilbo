@@ -1,5 +1,9 @@
 pub const VALUES: &[(&str, &[&str])] = &[
     (
+        "setup-folders-typed-add-words",
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    (
         "setup-apply",
         &["~/vault", "~/Field Notes", "~/.local/share/bilbo/notes"],
     ),

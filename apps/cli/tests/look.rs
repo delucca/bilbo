@@ -250,6 +250,11 @@ const BASELINES: &[Baseline] = &[
         ],
     ),
     with_data(
+        "setup-folders-typed-add-words",
+        Family::Rail,
+        &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],
+    ),
+    with_data(
         "setup-folders-typed",
         Family::Rail,
         &[
@@ -960,7 +965,59 @@ fn second_position(chars: &[char]) -> Option<usize> {
     (index + 1 < chars.len()).then_some(index)
 }
 
-fn control_faults(ask: Ask, chars: &[char], cells: &[Cell]) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Control,
+    ToolBox,
+    FolderBox,
+    AddAtRest,
+    AddBeingTyped,
+    AddRefused,
+    Detail,
+}
+
+fn row_kinds(ask: Ask, parsed: &[Parsed], lead: usize, corner: usize) -> Vec<(usize, Kind)> {
+    let rows: Vec<usize> = (lead + 1..corner)
+        .filter(|at| parsed[*at].plain.chars().count() > 1)
+        .collect();
+    let led_by_space = |at: usize| parsed[at].plain.chars().nth(3) == Some(' ');
+    let keys = &parsed[corner].plain;
+    let refused = parsed[lead]
+        .cells
+        .first()
+        .is_some_and(|cell| cell.ch == '▲');
+    let add = rows.iter().copied().rfind(|at| !led_by_space(*at));
+    let mut details = 0;
+    rows.iter()
+        .map(|at| {
+            let kind = match ask {
+                Ask::Folders if Some(*at) == add => {
+                    if refused {
+                        Kind::AddRefused
+                    } else if keys.contains("space check or uncheck") {
+                        Kind::AddAtRest
+                    } else {
+                        Kind::AddBeingTyped
+                    }
+                }
+                Ask::Folders if add.is_some_and(|add| *at > add) => Kind::Detail,
+                Ask::Folders => Kind::FolderBox,
+                Ask::Tools if refused && led_by_space(*at) && details < 2 && *at > rows[0] => {
+                    details += 1;
+                    Kind::Detail
+                }
+                Ask::Tools => {
+                    details = 0;
+                    Kind::ToolBox
+                }
+                _ => Kind::Control,
+            };
+            (*at, kind)
+        })
+        .collect()
+}
+
+fn control_faults(ask: Ask, kind: Kind, chars: &[char], cells: &[Cell]) -> Vec<String> {
     let mut faults = Vec::new();
     if ask == Ask::Typed {
         return faults;
@@ -986,32 +1043,47 @@ fn control_faults(ask: Ask, chars: &[char], cells: &[Cell]) -> Vec<String> {
             ));
         }
     };
-    let detail = chars.get(3) == Some(&' ') && chars.get(4) == Some(&' ');
-    let rest: String = chars.iter().skip(3).collect();
-    match chars.get(3) {
-        Some(' ') if detail && matches!(ask, Ask::Tools | Ask::Folders) => {}
-        Some('+') if ask == Ask::Folders && rest == "+ Add a folder" => {
-            if !cells[3..]
-                .iter()
-                .filter(|cell| cell.ch != ' ')
-                .all(|cell| cell.style.dim)
+    let bare = |faults: &mut Vec<String>| {
+        if chars.get(4) != Some(&' ') {
+            faults.push("G4: a control is followed by one space".to_owned());
+        }
+    };
+    match kind {
+        Kind::Detail => {}
+        Kind::AddAtRest => {
+            let rest: String = chars.iter().skip(3).collect();
+            if rest != "+ Add a folder"
+                || !cells[3..]
+                    .iter()
+                    .filter(|cell| cell.ch != ' ')
+                    .all(|cell| cell.style.dim)
             {
-                faults.push("G4: the add row at rest is not dim".to_owned());
+                faults.push("G4: the add row at rest is `+ Add a folder`, dim whole".to_owned());
             }
         }
-        Some('+') if ask == Ask::Folders => {
-            if cells[3].style.colour != 36 {
-                faults.push("G4: the add row's `+` is not cyan".to_owned());
+        Kind::AddBeingTyped => {
+            if chars.get(3) != Some(&'+') || cells[3].style.colour != 36 || cells[3].style.dim {
+                faults.push("G4: the add row being typed leads with a cyan `+`".to_owned());
             }
+            bare(&mut faults);
         }
-        Some('▲') if ask == Ask::Folders => {
-            if cells[3].style.colour != 33 {
-                faults.push("G4: a refused add row's `▲` is not yellow".to_owned());
+        Kind::AddRefused => {
+            if chars.get(3) != Some(&'▲') || cells[3].style.colour != 33 || cells[3].style.dim {
+                faults.push("G4: a refused add row leads with a yellow `▲`".to_owned());
             }
+            bare(&mut faults);
         }
-        Some(_) => glyph_at(3, &mut faults),
-        None => {
-            faults.push("G4: a row of a question holds nothing at its first position".to_owned());
+        Kind::ToolBox | Kind::FolderBox | Kind::Control => {
+            if chars.get(3).is_none_or(|ch| *ch == ' ') {
+                faults.push(
+                    "G4: a row of a question holds no control at its first position".to_owned(),
+                );
+            } else {
+                glyph_at(3, &mut faults);
+                if kind != Kind::Control {
+                    bare(&mut faults);
+                }
+            }
         }
     }
     if ask == Ask::YesNo && chars.get(3).is_some_and(|ch| *ch != ' ') {
@@ -1055,6 +1127,7 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
     let mut lead: Option<(char, u8)> = None;
     let mut open = false;
     let mut ask: Option<Ask> = None;
+    let mut kinds: Vec<(usize, Kind)> = Vec::new();
     for (number, line) in parsed.iter().enumerate() {
         let at = number + 1;
         let mut faults = Vec::new();
@@ -1068,6 +1141,10 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
             open = block_corner(&parsed, number).is_some();
             let question: String = chars.iter().skip(3).collect();
             ask = open.then(|| ask_of(&question));
+            kinds = match (ask, block_corner(&parsed, number)) {
+                (Some(ask), Some(corner)) => row_kinds(ask, &parsed, number, corner),
+                _ => Vec::new(),
+            };
         }
         if let Some(lead_cell) = first {
             let in_block = open && matches!(lead_cell.ch, '│' | '└');
@@ -1106,7 +1183,11 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
             && chars[0] == '│'
             && let Some(ask) = ask
         {
-            faults.extend(control_faults(ask, &chars, &line.cells));
+            let kind = kinds
+                .iter()
+                .find(|(at, _)| *at == number)
+                .map_or(Kind::Control, |(_, kind)| *kind);
+            faults.extend(control_faults(ask, kind, &chars, &line.cells));
         }
         let corner = chars.first() == Some(&'└');
         let keyed = corner
@@ -2618,6 +2699,7 @@ fn every_registration_is_the_list_of_the_values_its_fixture_shows() {
 
 #[test]
 fn every_outside_value_a_fixture_shows_stands_in_its_baseline_whole() {
+    let mut faults = Vec::new();
     for (name, values) in outside::VALUES {
         let text =
             fs::read_to_string(folder().join(format!("{name}.human.ansi"))).expect("a baseline");
@@ -2627,9 +2709,49 @@ fn every_outside_value_a_fixture_shows_stands_in_its_baseline_whole() {
             .collect::<Vec<_>>()
             .join("\n");
         for value in *values {
-            assert!(plain.contains(value), "{name} does not show `{value}`");
+            if !stands_whole(&plain, value) {
+                faults.push(format!("{name}: `{value}`"));
+            }
         }
     }
+    assert!(
+        faults.is_empty(),
+        "not shown as a whole field:\n{}",
+        faults.join("\n")
+    );
+}
+
+fn stands_whole(plain: &str, value: &str) -> bool {
+    const ENDS: [&str; 9] = [
+        " and ", " in ", " with ", " or ", " to ", " is ", " (", " ·", "  ",
+    ];
+    plain.lines().any(|line| {
+        line.match_indices(value).any(|(at, _)| {
+            let before = line[..at].chars().next_back();
+            let after = &line[at + value.len()..];
+            before.is_none_or(|ch| ch == ' ' || ch == '(' || ch == '"')
+                && (after.trim_start().is_empty()
+                    || after.trim_start().starts_with('│')
+                    || after.starts_with([',', ';', ')', ':', '"'])
+                    || (after.starts_with('/') && after[1..].trim_start().is_empty())
+                    || (after.starts_with('.')
+                        && (after.len() == 1 || after[1..].starts_with(' ')))
+                    || ENDS.iter().any(|end| after.starts_with(end)))
+        })
+    })
+}
+
+#[test]
+fn a_value_is_a_whole_field_only_between_the_frames_own_separators() {
+    assert!(stands_whole("│  ◼ ~/Field Notes", "~/Field Notes"));
+    assert!(stands_whole(
+        "Search your notes in ~/vault and ~/Field Notes, and never",
+        "~/Field Notes"
+    ));
+    assert!(stands_whole("in ~/Field Notes.", "~/Field Notes"));
+    assert!(!stands_whole("│  ◼ ~/Field Notes archive", "~/Field Notes"));
+    assert!(!stands_whole("│  ◼ x~/Field Notes", "~/Field Notes"));
+    assert!(!stands_whole("│  ◼ ~/Field Notes/inner", "~/Field Notes"));
 }
 
 #[test]
@@ -2675,8 +2797,16 @@ fn rows_of(question: &str, rows: &[String], keys: &str) -> String {
 fn keys_of(view: &bilbo_cli::console::view::View) -> String {
     bilbo_cli::console::frame::keys_line(
         view,
-        &[("Enter", "add typed path"), ("Esc", "clear the path")],
+        &[
+            ("↑↓", "move"),
+            ("space", "check or uncheck"),
+            ("enter", "continue"),
+        ],
     )
+}
+
+fn add_row_at_rest() -> String {
+    format!("{CYAN}│{OFF}  \x1b[2m+ Add a folder\x1b[22m")
 }
 
 #[test]
@@ -2689,6 +2819,7 @@ fn a_checked_row_a_production_function_drew_is_a_control_and_its_label_is_no_sec
         vec![
             list_row(&view, Asking::Open, true, label, true),
             list_row(&view, Asking::Open, false, "~/Field Notes", false),
+            add_row_at_rest(),
         ]
     };
     for label in ["~/vault", "~/beds / ◉ seed", "~/ ◉seed"] {
@@ -2705,13 +2836,18 @@ fn a_checked_row_a_production_function_drew_is_a_control_and_its_label_is_no_sec
         &[
             drawn[0].replacen("\x1b[32m", "\x1b[34m", 1),
             drawn[1].clone(),
+            drawn[2].clone(),
         ],
         &keys_of(&view),
     );
     assert!(!check(&blue, &rail).is_empty(), "a blue checked folder");
     let radio_glyph = rows_of(
         question,
-        &[drawn[0].replacen("◼", "◉", 1), drawn[1].clone()],
+        &[
+            drawn[0].replacen("◼", "◉", 1),
+            drawn[1].clone(),
+            drawn[2].clone(),
+        ],
         &keys_of(&view),
     );
     assert!(
@@ -2829,6 +2965,30 @@ fn each_row_kind_production_draws_has_its_glyph_and_its_colour() {
             "\x1b[32m◼\x1b[39m",
             "\x1b[32m ",
             "a folder's checkbox as a green space",
+        ),
+        (
+            "setup-folders",
+            "\x1b[32m◼\x1b[39m \x1b[2m~/vault",
+            "\x1b[36m+\x1b[39m \x1b[2m~/vault",
+            "a folder's checkbox as a cyan plus",
+        ),
+        (
+            "setup-folders",
+            "\x1b[32m◼\x1b[39m \x1b[2m~/vault",
+            "\x1b[32m \x1b[39m \x1b[2m~/vault",
+            "a folder's checkbox as a green space closed before the separator",
+        ),
+        (
+            "setup-folders",
+            "\x1b[2m+ Add a folder\x1b[22m",
+            "\x1b[36m+\x1b[39m Add a folder",
+            "the add row at rest drawn as if it were being typed",
+        ),
+        (
+            "setup-folders-typed-add-words",
+            "\x1b[36m+\x1b[39m Add a folder",
+            "\x1b[2m+ Add a folder\x1b[22m",
+            "the add row with typed words drawn as if it were at rest",
         ),
         (
             "setup-folders-typing",

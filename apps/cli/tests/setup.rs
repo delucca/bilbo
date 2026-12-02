@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use bilbo_cli::console::env::{Env, Who};
@@ -542,6 +542,41 @@ fn a_failed_step_of_setup_says_its_error_in_words() {
         .unwrap_or_else(|| panic!("the notes row: {:?} {}", run.stdout, run.stderr.join("\n")));
     let shown = format!("{row}\n").replace(sandbox.dir.to_str().expect("UTF-8"), "/home/me");
     assert_eq!(shown, include_str!("snapshots/setup-failed.txt"));
+}
+
+#[test]
+fn a_notes_folder_under_a_regular_file_fails_its_row_whole_through_the_real_keeper() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use bilbo_cli::setup::notes::{Answer, Decision, Keeper, Plan};
+    use bilbo_setup::report::Status;
+    use bilbo_setup::steps::Notes;
+
+    let sandbox = Sandbox::new("notes-under-a-file");
+    let in_the_way = sandbox.dir.join("in-the-way");
+    fs::write(&in_the_way, "x").expect("a file");
+    let folder = in_the_way.join("notes");
+    let save = |_: &Path| -> Answer { panic!("a decision that plans no save asks for one") };
+    let keeper = Keeper {
+        decision: Decision {
+            plan: Plan::Keep,
+            folder: folder.clone(),
+            followed: true,
+        },
+        kind: "markdown",
+        config: sandbox.dir.join("config.toml"),
+        save: &save,
+        said: Rc::new(RefCell::new(Vec::new())),
+        made: Rc::new(Cell::new(false)),
+    };
+    let line = keeper.see_to();
+    assert_eq!(line.step, "notes");
+    assert_eq!(line.status, Status::Failed, "{line:?}");
+    assert_eq!(
+        line.detail,
+        format!("cannot make {}: it is not a folder", folder.display())
+    );
 }
 
 fn first_row(run: &Run) -> (String, String, String) {

@@ -238,7 +238,11 @@ fn config(url: &str, extra: &str) -> String {
 
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
-        let dir = scratch::scratch_dir(test);
+        Sandbox::at(scratch::scratch_dir(test))
+    }
+
+    fn at(dir: PathBuf) -> Sandbox {
+        runner::claim(&dir);
         for folder in ["home", "config", "sessions", "notes"] {
             fs::create_dir_all(dir.join(folder)).expect("create scratch");
         }
@@ -1765,23 +1769,31 @@ fn a_busy_provider_is_asked_again_after_the_wait_it_names() {
     );
 }
 
+type Seen = Rc<RefCell<Vec<(String, usize)>>>;
+type Slot = std::sync::Arc<std::sync::Mutex<Option<bilbo_cli::console::terminal::Source>>>;
+type Returned = std::sync::Arc<dyn Fn() -> usize + Send + Sync>;
+
 struct Watching {
-    heard: Rc<RefCell<Vec<String>>>,
-    source: Rc<RefCell<Option<bilbo_cli::console::terminal::Source>>>,
+    heard: Seen,
+    returned: Returned,
+    slot: Slot,
 }
 
 struct Watched {
-    heard: Rc<RefCell<Vec<String>>>,
-    source: Rc<RefCell<Option<bilbo_cli::console::terminal::Source>>>,
+    heard: Seen,
+    returned: Returned,
+    slot: Slot,
 }
 
 impl bilbo_cli::console::terminal::Spinning for Watched {
     fn say(&self, text: &str) {
-        self.heard.borrow_mut().push(text.to_owned());
+        self.heard
+            .borrow_mut()
+            .push((text.to_owned(), (self.returned)()));
     }
 
     fn follow(&self, source: bilbo_cli::console::terminal::Source) {
-        *self.source.borrow_mut() = Some(source);
+        *self.slot.lock().expect("the slot") = Some(source);
     }
 
     fn stop(self: Box<Self>) -> io::Result<()> {
@@ -1804,10 +1816,13 @@ impl bilbo_cli::console::terminal::Terminal for Watching {
         _: Option<Duration>,
         text: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
-        self.heard.borrow_mut().push(text.to_owned());
+        self.heard
+            .borrow_mut()
+            .push((text.to_owned(), (self.returned)()));
         Ok(Box::new(Watched {
             heard: Rc::clone(&self.heard),
-            source: Rc::clone(&self.source),
+            returned: std::sync::Arc::clone(&self.returned),
+            slot: std::sync::Arc::clone(&self.slot),
         }))
     }
 
@@ -1816,89 +1831,52 @@ impl bilbo_cli::console::terminal::Terminal for Watching {
     }
 }
 
-fn derive_at_a_terminal(sandbox: &Sandbox) -> (u8, String) {
-    use bilbo_cli::console::progress::{Progress, Wall};
-    let heard = Rc::new(RefCell::new(Vec::new()));
-    let source = Rc::new(RefCell::new(None));
-    let vars = sandbox.vars();
-    let settings = settings::load(
-        &|name| vars.get(name).cloned(),
-        &|path| fs::read(path),
-        &bilbo_cli::kind_keys(),
-        &bilbo_cli::provider_keys(),
-    )
-    .expect("settings");
-    let readers = bilbo_cli::readers(&settings).expect("the readers");
-    let rendering = bilbo_cli::rendering(&settings).expect("the rendering");
-    let disk = |cache: &Path| bilbo_cli::index(cache, &settings.search);
-    let mut indexing = bilbo_cli::indexing(
-        &settings,
-        &readers,
-        &rendering,
-        &runner::shared_tokenizer,
-        &disk,
-    );
-    let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
-    let committed = |cache: &Path| bilbo_cli::lookup(cache, &settings.search);
-    let progress = Progress::new(
-        Some(Rc::new(Watching {
-            heard: Rc::clone(&heard),
-            source: Rc::clone(&source),
-        })),
-        Box::new(|_| {}),
-        Duration::ZERO,
-        Duration::ZERO,
-        Box::new(Wall),
-    );
-    indexing.progress = progress.clone();
-    let note = bilbo_cli::notes();
-    let writer = bilbo_cli::counted_writer(&settings, &progress);
-    let hand = bilbo_cli::derive::Hand {
-        readers: &readers,
-        tokenizer: indexing.tokenizer,
-        lookup: &committed,
-        chunk: indexing.request.chunk,
-        render: &rendering,
-        format: bilbo_derive::view::Format {
-            kind: note.kind,
-            write: &note.line,
-            read: &note.paragraph,
-        },
-        writer: &writer,
-        progress: progress.clone(),
-        finish: &|store, kept| {
-            bilbo_cli::remember::follows::finish(
-                store,
-                &settings.follow.value,
-                &kinds,
-                &indexing,
-                kept,
-            )
-        },
-    };
+struct AtATerminal {
+    code: u8,
+    heard: Vec<(String, usize)>,
+    stderr: Vec<String>,
+}
+
+fn counted(provider: &std::sync::Arc<Provider>) -> Returned {
+    let provider = std::sync::Arc::clone(provider);
+    std::sync::Arc::new(move || provider.requests().len())
+}
+
+fn derive_at_a_terminal(sandbox: &Sandbox, returned: Returned, slot: &Slot) -> AtATerminal {
+    let heard: Seen = Rc::default();
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let mut vars = sandbox.vars();
+    vars.insert("BILBO_TERMINAL_SPIN_AFTER".to_owned(), "0ms".into());
+    let sink = Rc::clone(&said);
     let mut env = Env {
-        terminal: None,
+        terminal: Some(Rc::new(Watching {
+            heard: Rc::clone(&heard),
+            returned,
+            slot: std::sync::Arc::clone(slot),
+        })),
         var: Rc::new(move |name| vars.get(name).cloned()),
         stdin: Box::new(io::empty()),
         who: Who::Nobody,
         program: None,
-        notice: Box::new(|_| {}),
+        notice: Box::new(move |message| sink.borrow_mut().extend(message.plain_lines())),
     };
-    let args = bilbo_cli::derive::Args {
-        dry_run: false,
-        redo: false,
-        calls: None,
-        entries: Vec::new(),
-    };
-    let outcome = bilbo_cli::derive::run(&bilbo_cli::bilbo(), &args, &mut env, &settings, &hand)
+    let settings = settings::load(
+        &*env.var,
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .map_err(bilbo_cli::console::outcome::Failure::from);
+    let argv: Vec<OsString> = vec!["bilbo".into(), "derive".into()];
+    let outcome = bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, &tune)
         .expect("an outcome");
-    progress.asking();
-    let shown = source
-        .borrow()
-        .as_ref()
-        .map(|text| text())
-        .unwrap_or_default();
-    (outcome.exit_code(), shown)
+    let heard = heard.borrow().clone();
+    let stderr = said.borrow().clone();
+    AtATerminal {
+        code: outcome.exit_code(),
+        heard,
+        stderr,
+    }
 }
 
 #[test]
@@ -1940,39 +1918,103 @@ fn a_run_gives_the_notice_sink_back_to_its_env_when_it_returns() {
 
 #[test]
 fn the_count_shown_is_the_calls_that_returned_at_the_port_in_each_case() {
+    use std::sync::Arc;
+
     let _alone = alone();
     let sandbox = Sandbox::filled("derive-counted-calls", false);
-    let provider = Provider::start(vec![
+    let (held, release) = Reply::held(&message("garden"));
+    let provider = Arc::new(Provider::start(vec![
         Reply::answer(529, &error_body("overloaded_error", "x")).with_header("retry-after", "1"),
         answer(NOTE_TEXT),
-    ]);
+        held,
+    ]));
     let first = sandbox.session(FIRST);
-    sandbox.configure(&only(first, &provider.url()));
-    let (code, shown) = derive_at_a_terminal(&sandbox);
-    assert_eq!(code, 0);
-    assert_eq!(requests(&provider).len(), 2);
-    assert_eq!(shown, "asking the model: 2 calls made", "a retry is a call");
+    sandbox.configure(&with_tags(&provider.url(), first, TAGS_ON));
+    let slot: Slot = Arc::default();
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let watcher = {
+        let (provider, slot, seen) = (Arc::clone(&provider), Arc::clone(&slot), Arc::clone(&seen));
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while std::time::Instant::now() < deadline {
+                let source = slot.lock().expect("the slot").clone();
+                if provider.requests().len() >= 3
+                    && let Some(source) = source
+                {
+                    *seen.lock().expect("the text") = source();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            release.release();
+        })
+    };
+    let run = derive_at_a_terminal(&sandbox, counted(&provider), &slot);
+    watcher.join().expect("the watcher");
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(requests(&provider).len(), 3);
+    assert_eq!(
+        *seen.lock().expect("the text"),
+        "asking the model: 2 calls made",
+        "the writer's retry is a call and the tagger's, in flight, is not yet"
+    );
+
+    let refused = Sandbox::filled("derive-counted-refused", false);
+    let (held, release) = Reply::held(&message("x"));
+    let two = Arc::new(Provider::start(vec![refusal("cyber"), held]));
+    let ids = [refused.session(FIRST), refused.session(SECOND)];
+    refused.configure(&only_ids(&two.url(), &ids, "derive.tries = 1\n"));
+    let slot: Slot = Arc::default();
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let watcher = {
+        let (provider, slot, seen) = (Arc::clone(&two), Arc::clone(&slot), Arc::clone(&seen));
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while std::time::Instant::now() < deadline {
+                let source = slot.lock().expect("the slot").clone();
+                if provider.requests().len() >= 2
+                    && let Some(source) = source
+                {
+                    *seen.lock().expect("the text") = source();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            release.release();
+        })
+    };
+    let _ = derive_at_a_terminal(&refused, counted(&two), &slot);
+    watcher.join().expect("the watcher");
+    assert_eq!(
+        *seen.lock().expect("the text"),
+        "asking the model: 1 call made",
+        "a refusal that came back is a call, the next one in flight is not"
+    );
 
     let passed = Sandbox::filled("derive-counted-passed", false);
-    let refusing = Provider::start(vec![refusal("cyber"), refusal("cyber"), refusal("cyber")]);
+    let refusing = Arc::new(Provider::start(vec![
+        refusal("cyber"),
+        refusal("cyber"),
+        refusal("cyber"),
+    ]));
     let id = passed.session(FIRST);
     passed.configure(&only(id, &refusing.url()));
     for _ in 0..3 {
-        let (code, shown) = derive_at_a_terminal(&passed);
-        assert_eq!(code, 0);
-        assert_eq!(
-            shown, "asking the model: 1 call made",
-            "a refusal came back"
-        );
+        let run = derive_at_a_terminal(&passed, counted(&refusing), &Slot::default());
+        assert_eq!(run.code, 0);
     }
-    let (code, shown) = derive_at_a_terminal(&passed);
-    assert_eq!(code, 0);
+    let run = derive_at_a_terminal(&passed, counted(&refusing), &Slot::default());
+    assert_eq!(run.code, 0);
     assert_eq!(
         requests(&refusing).len(),
         3,
         "a window passed over is no call"
     );
-    assert_eq!(shown, "asking the model", "{shown:?}");
+    assert!(
+        run.heard.iter().all(|(text, _)| !text.contains("call")),
+        "{:?}",
+        run.heard
+    );
 }
 
 #[test]
@@ -5346,8 +5388,11 @@ struct StateDir(PathBuf);
 
 impl StateDir {
     fn new(test: &str) -> StateDir {
-        let path = scratch::scratch_dir(test);
-        fs::create_dir_all(&path).expect("a state folder");
+        StateDir::at(scratch::scratch_dir(test))
+    }
+
+    fn at(path: PathBuf) -> StateDir {
+        runner::claim(&path);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).expect("a mode");
         StateDir(path)
     }
@@ -6909,10 +6954,16 @@ fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
     let withdrawn = sandbox.run(&["refresh"]);
     assert_eq!(withdrawn.code, 0, "{:?}", withdrawn.stderr);
     seal_follow(&sandbox);
-    let (code, shown) = derive_at_a_terminal(&sandbox);
-    assert_eq!(code, 0);
+    let provider = std::sync::Arc::new(provider);
+    let run = derive_at_a_terminal(&sandbox, counted(&provider), &Slot::default());
+    assert_eq!(run.code, 0);
+    assert!(run.stderr.is_empty(), "{:?}", run.stderr);
     assert_eq!(requests(&provider).len(), 2);
-    assert_eq!(shown, "asking the model", "a retirement is no call");
+    assert!(
+        run.heard.iter().all(|(text, _)| !text.contains("call")),
+        "a retirement is no call: {:?}",
+        run.heard
+    );
     let records = summary_records(&sandbox, gone_id);
     assert_eq!(records.len(), 2, "{records:?}");
     let first = bilbo_derive::summary::record::read(records[0].as_bytes()).expect("a summary");
@@ -7519,4 +7570,38 @@ fn a_key_files_command_gives_derive_its_key() {
         run.stderr
     );
     assert!(requests(&other).is_empty());
+}
+
+#[test]
+fn a_scratch_root_that_is_taken_is_refused_and_keeps_what_it_holds() {
+    let taken = scratch::scratch_dir("taken_root");
+    runner::claim(&taken);
+    let sentinel = taken.join("sentinel");
+    fs::write(&sentinel, b"kept").expect("a sentinel");
+    let refused = std::panic::catch_unwind(|| {
+        let _ = Sandbox::at(taken.clone());
+    });
+    assert!(
+        refused.is_err(),
+        "a constructor took a folder that was there"
+    );
+    assert_eq!(fs::read(&sentinel).expect("the sentinel stays"), b"kept");
+    let _ = fs::remove_dir_all(&taken);
+}
+
+#[test]
+fn a_state_folder_that_is_taken_is_refused_and_keeps_what_it_holds() {
+    let taken = scratch::scratch_dir("taken_state");
+    runner::claim(&taken);
+    let sentinel = taken.join("sentinel");
+    fs::write(&sentinel, b"kept").expect("a sentinel");
+    let refused = std::panic::catch_unwind(|| {
+        let _ = StateDir::at(taken.clone());
+    });
+    assert!(
+        refused.is_err(),
+        "a constructor took a folder that was there"
+    );
+    assert_eq!(fs::read(&sentinel).expect("the sentinel stays"), b"kept");
+    let _ = fs::remove_dir_all(&taken);
 }

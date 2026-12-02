@@ -25,7 +25,7 @@ impl Scratch {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        fs::create_dir_all(&dir).expect("create scratch");
+        claim(&dir);
         Scratch { dir }
     }
 
@@ -38,6 +38,10 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+pub fn claim(dir: &Path) {
+    fs::create_dir(dir).expect("a scratch folder this test claims, which is not there yet");
 }
 
 pub fn chmod(path: &Path, mode: u32) {

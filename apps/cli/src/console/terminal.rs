@@ -264,19 +264,30 @@ impl Terminal for Tty {
                 let mut first = true;
                 while !stopped {
                     let next = spinner_turn(Instant::now(), wait_end, every);
-                    if next.draws && failed.is_none() {
-                        if pending_stop(&receive) {
-                            stopped = true;
-                            continue;
-                        }
-                        let source = followed.lock().ok().and_then(|held| held.clone());
-                        let text = match source {
-                            Some(source) => source(),
-                            None => shared.lock().map(|text| text.clone()).unwrap_or_default(),
-                        };
-                        if !text.is_empty() {
-                            draw(&text, &mut turn, &mut failed);
-                            drawn = failed.is_none();
+                    if failed.is_none() {
+                        let frame = frame_due(
+                            next,
+                            || pending_stop(&receive),
+                            || {
+                                let source = followed.lock().ok().and_then(|held| held.clone());
+                                match source {
+                                    Some(source) => source(),
+                                    None => {
+                                        shared.lock().map(|text| text.clone()).unwrap_or_default()
+                                    }
+                                }
+                            },
+                        );
+                        match frame {
+                            Spin::Stopped => {
+                                stopped = true;
+                                continue;
+                            }
+                            Spin::Due(text) if !text.is_empty() => {
+                                draw(&text, &mut turn, &mut failed);
+                                drawn = failed.is_none();
+                            }
+                            Spin::Due(_) | Spin::Waiting => {}
                         }
                     }
                     if first && handshake {
@@ -336,6 +347,27 @@ pub fn spinner_turn(now: Instant, wait_end: Instant, pace: Duration) -> Beat {
     Beat {
         draws: true,
         sleep: pace,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Spin {
+    Waiting,
+    Stopped,
+    Due(String),
+}
+
+pub fn frame_due(
+    beat: Beat,
+    stop_pending: impl FnOnce() -> bool,
+    text: impl FnOnce() -> String,
+) -> Spin {
+    if !beat.draws {
+        Spin::Waiting
+    } else if stop_pending() {
+        Spin::Stopped
+    } else {
+        Spin::Due(text())
     }
 }
 
@@ -706,6 +738,51 @@ mod tests {
                 "{at}"
             );
         }
+    }
+
+    #[test]
+    fn the_first_frame_is_the_latest_text_at_the_waits_end() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+
+        use super::{Spin, frame_due, spinner_turn};
+        let start = Instant::now();
+        let after = |millis: u64| start + Duration::from_millis(millis);
+        let pace = Duration::from_millis(100);
+        let end = after(500);
+        let latest = Mutex::new("A".to_owned());
+        let said = |text: &str| text.clone_into(&mut latest.lock().expect("held"));
+        let taken = || latest.lock().expect("held").clone();
+        said("A");
+        said("B");
+        for at in [0, 100, 300, 499] {
+            assert_eq!(
+                frame_due(
+                    spinner_turn(after(at), end, pace),
+                    || panic!("a stop is not asked before the wait ends"),
+                    || panic!("no text is taken before the wait ends")
+                ),
+                Spin::Waiting,
+                "{at}"
+            );
+        }
+        assert_eq!(
+            frame_due(spinner_turn(after(500), end, pace), || false, taken),
+            Spin::Due("B".to_owned())
+        );
+        said("C");
+        assert_eq!(
+            frame_due(spinner_turn(after(530), end, pace), || false, taken),
+            Spin::Due("C".to_owned())
+        );
+        assert_eq!(
+            frame_due(
+                spinner_turn(after(600), end, pace),
+                || true,
+                || panic!("a pending stop is decided before a text is taken")
+            ),
+            Spin::Stopped
+        );
     }
 
     #[test]

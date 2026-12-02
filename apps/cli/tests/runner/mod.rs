@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bilbo_cli::console::env::{Env, Var, Who};
@@ -97,6 +97,10 @@ pub fn bilbo_with(var: Var, args: &[&str], tune: &bilbo_cli::Tune) -> Run {
         stdout,
         stderr,
     }
+}
+
+pub fn claim(dir: &Path) {
+    fs::create_dir(dir).expect("a scratch root this test claims, which is not there yet");
 }
 
 pub struct Sandbox {

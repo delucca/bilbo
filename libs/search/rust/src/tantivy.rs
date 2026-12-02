@@ -362,8 +362,12 @@ impl Said for tantivy::TantivyError {
         match nested {
             Some(error) if error.raw_os_error().is_some() => {
                 let said = bilbo_settings::fault::words(error);
-                text.replace(&format!("{error:?}"), &said)
-                    .replace(&error.to_string(), &said)
+                let field = format!("{error:?}");
+                if text.contains(&field) {
+                    text.replacen(&field, &said, 1)
+                } else {
+                    text.replacen(&error.to_string(), &said, 1)
+                }
             }
             _ => text,
         }
@@ -1496,6 +1500,23 @@ mod tests {
             })
             .said(),
             "Failed to open the directory: 'IoError { io_error: permission denied, directory_path: \"/i\" }'"
+        );
+        let same_words = "/i/Permission denied (os error 13)/Os { code: 13, kind: PermissionDenied, message: \"Permission denied\" }.idx";
+        assert_eq!(
+            T::OpenReadError(OpenReadError::IoError {
+                io_error: denied(),
+                filepath: PathBuf::from(same_words),
+            })
+            .said(),
+            "Failed to open file for read: 'IoError { io_error: permission denied, filepath: \"/i/Permission denied (os error 13)/Os { code: 13, kind: PermissionDenied, message: \\\"Permission denied\\\" }.idx\" }'"
+        );
+        assert_eq!(
+            T::OpenDirectoryError(OpenDirectoryError::IoError {
+                io_error: denied(),
+                directory_path: PathBuf::from(same_words),
+            })
+            .said(),
+            "Failed to open the directory: 'IoError { io_error: permission denied, directory_path: \"/i/Permission denied (os error 13)/Os { code: 13, kind: PermissionDenied, message: \\\"Permission denied\\\" }.idx\" }'"
         );
     }
 

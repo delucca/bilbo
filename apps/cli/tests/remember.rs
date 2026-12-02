@@ -47,9 +47,14 @@ struct Sandbox {
     dir: PathBuf,
 }
 
+fn claim(dir: &Path) {
+    fs::create_dir(dir).expect("a folder this test claims, which is not there yet");
+}
+
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
         let dir = scratch_dir(test);
+        claim(&dir);
         for sub in ["home", "notes", "config"] {
             fs::create_dir_all(dir.join(sub)).expect("create scratch");
         }
@@ -1260,6 +1265,16 @@ struct Sampling {
     refuse: Rc<Cell<bool>>,
 }
 
+impl Sampling {
+    fn text(&self) -> String {
+        self.followed
+            .borrow()
+            .as_ref()
+            .map(|source| source())
+            .unwrap_or_default()
+    }
+}
+
 impl bilbo_search::index::Index for Sampling {
     fn position(
         &mut self,
@@ -1275,12 +1290,7 @@ impl bilbo_search::index::Index for Sampling {
         &mut self,
         doc: &bilbo_search::index::Doc<'_>,
     ) -> Result<(), bilbo_search::index::IndexError> {
-        let text = self
-            .followed
-            .borrow()
-            .as_ref()
-            .map(|source| source())
-            .unwrap_or_default();
+        let text = self.text();
         self.seen.borrow_mut().push(text);
         if self.refuse.replace(false) {
             return Err(bilbo_search::index::IndexError::Inconsistent(
@@ -1309,6 +1319,8 @@ impl bilbo_search::index::Index for Sampling {
     }
 
     fn rollback(&mut self) {
+        let text = self.text();
+        self.seen.borrow_mut().push(format!("rollback: {text}"));
         self.inner.rollback();
     }
 }
@@ -1385,19 +1397,20 @@ fn the_bound_index_counts_each_update_from_none_and_counts_only_what_it_took() {
     };
     keep_and_finish(false);
     let first = seen.borrow().clone();
-    assert_eq!(first, ["indexing", "indexing: 1 chunk"], "{first:?}");
+    assert_eq!(
+        first,
+        ["indexing", "indexing: 1 chunk"],
+        "the count rises with each document the index took: {first:?}"
+    );
     seen.borrow_mut().clear();
     sandbox.write("c.md", "# C\n\nthe third\n");
     sandbox.write("d.md", "# D\n\nthe fourth\n");
     keep_and_finish(true);
     let second = seen.borrow().clone();
     assert_eq!(
-        second[0], "indexing",
-        "the count starts from none again: {second:?}"
-    );
-    assert!(
-        second.iter().all(|text| text == "indexing"),
-        "a refused document is no chunk, so the count never rose: {second:?}"
+        second,
+        ["indexing", "rollback: indexing"],
+        "the count starts from none again, and a refused document is no chunk, seen after its refusal while the phase is still said: {second:?}"
     );
 }
 
@@ -2322,10 +2335,10 @@ fn a_folder_the_system_refuses_keeps_its_code_in_a_fault() {
     use bilbo_cli::console::private;
     let sandbox = Sandbox::new("refused_folder_fault");
     let base = sandbox.dir.join("held");
-    fs::create_dir_all(&base).expect("a folder");
+    claim(&base);
+    let _restored = Restored(base.clone(), 0o700);
     let opened = private::parent(&base).expect("a folder");
     fs::set_permissions(&base, fs::Permissions::from_mode(0o500)).expect("read-only");
-    let _restored = Restored(base.clone(), 0o700);
     if fs::create_dir(base.join("probe")).is_ok() {
         return;
     }
@@ -2336,4 +2349,11 @@ fn a_folder_the_system_refuses_keeps_its_code_in_a_fault() {
         assert_eq!(unmade.error.to_string(), "permission denied");
         assert!(unmade.removal.is_none());
     }
+}
+
+#[test]
+#[should_panic(expected = "which is not there yet")]
+fn a_scratch_folder_that_is_there_already_is_refused() {
+    let sandbox = Sandbox::new("claimed_twice");
+    claim(&sandbox.dir);
 }

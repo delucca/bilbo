@@ -101,7 +101,7 @@ pub struct Progress {
 }
 
 fn drawing(inside: &Inside) -> bool {
-    inside.terminal.is_some() && !inside.gave_up
+    inside.terminal.is_some() && inside.armed && !inside.gave_up
 }
 
 fn start_or_say(inside: &mut Inside, text: &str) {
@@ -378,7 +378,7 @@ impl Model for CountedModel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::io;
     use std::path::Path;
@@ -390,7 +390,7 @@ mod tests {
     use crate::console::terminal::{Frame, Session, Spinning, Terminal};
     use crate::console::view::View;
 
-    type Log = Rc<RefCell<Vec<String>>>;
+    pub(crate) type Log = Rc<RefCell<Vec<String>>>;
 
     thread_local! {
         static SOURCE: RefCell<Option<crate::console::terminal::Source>> = const { RefCell::new(None) };
@@ -473,7 +473,7 @@ mod tests {
         }
     }
 
-    fn made(fails: bool) -> (Progress, Log, Rc<Cell<Instant>>) {
+    pub(crate) fn made(fails: bool) -> (Progress, Log, Rc<Cell<Instant>>) {
         let log: Log = Rc::default();
         let now = Rc::new(Cell::new(Instant::now()));
         let said = Rc::clone(&log);
@@ -540,21 +540,47 @@ mod tests {
 
     #[test]
     fn a_count_is_sent_at_most_once_a_pace() {
+        use std::time::Duration;
+
+        use crate::console::terminal::{Spin, frame_due, spinner_turn};
         let (progress, log, now) = made(false);
         progress.indexing();
+        assert_eq!(*log.borrow(), ["spin 100ms after 500ms: indexing"]);
+        let start = now.get();
+        let pace = Duration::from_millis(100);
+        let wait_end = start + Duration::from_millis(500);
+        let samples = Cell::new(0);
+        let tick = |at: u64| {
+            let source = SOURCE.with(|held| held.borrow().clone()).expect("a source");
+            frame_due(
+                spinner_turn(start + Duration::from_millis(at), wait_end, pace),
+                || false,
+                || {
+                    samples.set(samples.get() + 1);
+                    source()
+                },
+            )
+        };
         for _ in 0..1000 {
             progress.chunk();
-            later(&now, 0);
         }
+        assert_eq!(tick(499), Spin::Waiting);
+        assert_eq!(samples.get(), 0, "no sample before the wait ends");
+        assert_eq!(tick(500), Spin::Due("indexing: 1,000 chunks".to_owned()));
+        for _ in 0..500 {
+            progress.chunk();
+        }
+        assert_eq!(tick(600), Spin::Due("indexing: 1,500 chunks".to_owned()));
+        assert_eq!(
+            tick(700),
+            Spin::Due("indexing: 1,500 chunks".to_owned()),
+            "the last count is drawn again when no later event comes"
+        );
+        assert_eq!(samples.get(), 3, "one sample a tick, never one a chunk");
         assert_eq!(
             *log.borrow(),
             ["spin 100ms after 500ms: indexing"],
-            "no text goes to the terminal for a count: it holds a number"
-        );
-        assert_eq!(
-            shown(),
-            "indexing: 1,000 chunks",
-            "the spinner's own tick asks for the text, once, with the last count"
+            "no text goes to the terminal for a count"
         );
     }
 
@@ -741,11 +767,8 @@ mod tests {
         progress.phase(|| "looking for files under ~/vault".to_owned());
         assert_eq!(
             *log.borrow(),
-            [
-                "spin 100ms after 500ms: indexing: 1 chunk",
-                "say looking for files under ~/vault"
-            ],
-            "what was said before it began shows at the beginning, and the wait counts from there"
+            ["spin 100ms after 400ms: looking for files under ~/vault"],
+            "nothing said before it began is kept, and the wait counts from there"
         );
     }
 
@@ -789,6 +812,30 @@ mod tests {
     }
 
     #[test]
+    fn a_progress_that_has_not_begun_formats_nothing_though_it_holds_a_terminal() {
+        let log: Log = Rc::default();
+        let progress = Progress::waiting(
+            Some(Rc::new(Floor {
+                log: Rc::clone(&log),
+                fails: Cell::new(false),
+                breaks_on_stop: Cell::new(false),
+            })),
+            Box::new(|_| {}),
+            Duration::from_millis(100),
+            Duration::from_millis(500),
+            Box::new(super::Wall),
+        );
+        progress.phase(|| panic!("a phase text was built before the progress began"));
+        progress.phase_at("looking for files under", Path::new("/a"));
+        progress.indexing();
+        progress.chunk();
+        progress.asking();
+        progress.call();
+        assert_eq!(progress.saying(), None);
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    }
+
+    #[test]
     fn a_progress_with_no_terminal_formats_nothing_it_would_draw() {
         for progress in [Progress::quiet(), Progress::quiet_into(Box::new(|_| {}))] {
             progress.phase(|| panic!("a phase's words were built for no terminal"));
@@ -809,12 +856,14 @@ mod tests {
     fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
         let (progress, log, _) = made(false);
         progress.phase(|| "writing what an earlier run left".to_owned());
-        let before = progress.saying();
+        let finish_before = progress.saying();
         progress.indexing();
+        let close_before = progress.saying();
         progress.phase(|| "looking for files in 1 follow".to_owned());
         progress.phase(|| "keeping 2 files".to_owned());
         progress.indexing();
-        progress.say_again(before);
+        progress.say_again(close_before);
+        progress.say_again(finish_before);
         assert_eq!(
             *log.borrow(),
             [
@@ -824,7 +873,8 @@ mod tests {
                 "say keeping 2 files",
                 "say indexing",
                 "say writing what an earlier run left",
-            ]
+            ],
+            "the inner level gives back what the index update said, the outer the phase before the finish"
         );
     }
 

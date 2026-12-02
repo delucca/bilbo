@@ -389,8 +389,29 @@ mod tests {
 
     #[test]
     fn a_pass_says_its_follows_by_number() {
-        assert_eq!(super::looking_words(0), "looking for files in 0 follows");
-        assert_eq!(super::looking_words(1), "looking for files in 1 follow");
-        assert_eq!(super::looking_words(3), "looking for files in 3 follows");
+        use std::path::PathBuf;
+
+        use bilbo_entries::follows::Follow;
+
+        use crate::console::progress::tests::made;
+        for (count, said) in [
+            (0, "looking for files in 0 follows"),
+            (1, "looking for files in 1 follow"),
+            (3, "looking for files in 3 follows"),
+        ] {
+            let (progress, log, _) = made(false);
+            let follows: Vec<Follow> = (0..count)
+                .map(|at| Follow {
+                    path: PathBuf::from(format!("/home/me/followed-{at}")),
+                    kind: None,
+                })
+                .collect();
+            super::looking(&progress, &follows);
+            assert_eq!(
+                *log.borrow(),
+                [format!("spin 100ms after 500ms: {said}")],
+                "{count}"
+            );
+        }
     }
 }

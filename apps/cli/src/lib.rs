@@ -529,6 +529,14 @@ pub fn indexing<'a>(
     }
 }
 
+fn quietly(env: &mut Env) -> Progress {
+    let sink = std::mem::replace(&mut env.notice, Box::new(|_| {}));
+    let progress = Progress::quiet_into(sink);
+    let said = progress.clone();
+    env.notice = Box::new(move |message| said.said(message));
+    progress
+}
+
 fn progressing(env: &mut Env, settings: &Settings, shown: bool) -> Progress {
     let sink = std::mem::replace(&mut env.notice, Box::new(|_| {}));
     let progress = if shown {
@@ -973,7 +981,7 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, false);
+                    let progress = quietly(env);
                     let counted = counting(&disk, &progress);
                     let mut indexing = tune(indexing(
                         &settings, &readers, &rendering, &tokenizer, &counted,
@@ -998,7 +1006,7 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, false);
+                    let progress = quietly(env);
                     let counted = counting(&disk, &progress);
                     let mut indexing = tune(indexing(
                         &settings, &readers, &rendering, &tokenizer, &counted,
