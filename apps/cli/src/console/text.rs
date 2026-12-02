@@ -45,38 +45,79 @@ pub fn span(millis: u64) -> String {
     }
 }
 
-pub fn home(text: &str, home: Option<&str>) -> String {
-    let Some(home) = home.filter(|home| home.starts_with('/') && *home != "/") else {
-        return text.to_owned();
-    };
-    let mut shortened = String::with_capacity(text.len());
-    let mut at = 0;
-    let mut before: Option<char> = None;
-    while at < text.len() {
-        let rest = &text[at..];
-        let c = rest.chars().next().unwrap_or(' ');
-        if c == '\'' || c == '"' {
-            let end = rest[1..].find(c).map_or(rest.len(), |close| close + 2);
-            shortened.push_str(&rest[..end]);
-            before = rest[..end].chars().next_back();
-            at += end;
-            continue;
+fn quoted(chars: &[char], at_start: bool) -> Vec<bool> {
+    let mut inside = vec![false; chars.len()];
+    let mut i = 0;
+    while i < chars.len() {
+        let quote = chars[i];
+        let opens = (quote == '\'' || quote == '"')
+            && if i == 0 {
+                at_start
+            } else {
+                matches!(chars[i - 1], ' ' | '(' | '=')
+            };
+        let close = if opens { closing(chars, i) } else { None };
+        match close {
+            Some(end) => {
+                inside[i..=end].fill(true);
+                i = end + 1;
+            }
+            None => i += 1,
         }
-        if let Some(after) = rest.strip_prefix(home) {
-            let ends = after
-                .chars()
-                .next()
-                .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.')));
-            if before.is_none_or(|c| c == ' ' || c == '(') && ends {
-                shortened.push('~');
-                before = Some('~');
-                at += home.len();
-                continue;
+    }
+    inside
+}
+
+fn closing(chars: &[char], open: usize) -> Option<usize> {
+    let quote = chars[open];
+    let mut k = open + 1;
+    let mut backslashes = 0;
+    while k < chars.len() {
+        let c = chars[k];
+        if c == quote {
+            if quote == '\'' {
+                if chars[k + 1..].starts_with(&['\\', '\'', '\'']) {
+                    k += 4;
+                    continue;
+                }
+                return Some(k);
+            }
+            if backslashes % 2 == 0 {
+                return Some(k);
             }
         }
-        shortened.push(c);
-        before = Some(c);
-        at += c.len_utf8();
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        k += 1;
+    }
+    None
+}
+
+pub fn home(text: &str, home: Option<&str>) -> String {
+    let home: Vec<char> = match home.map(|home| home.trim_end_matches('/')) {
+        Some(home) if home.starts_with('/') => home.chars().collect(),
+        _ => return text.to_owned(),
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let inside = quoted(&chars, true);
+    let mut shortened = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let after = i + home.len();
+        let shortens = !inside[i]
+            && chars[i..].starts_with(&home)
+            && (i == 0 || matches!(chars[i - 1], ' ' | '('))
+            && match chars.get(after) {
+                None | Some('/' | ' ') => true,
+                Some(':') => chars.get(after + 1).is_none_or(|c| *c == ' '),
+                Some(_) => false,
+            };
+        if shortens {
+            shortened.push('~');
+            i = after;
+        } else {
+            shortened.push(chars[i]);
+            i += 1;
+        }
     }
     shortened
 }
@@ -93,72 +134,84 @@ pub enum Piece {
     Whole(String),
 }
 
-struct Token<'a> {
-    gap: usize,
-    text: &'a str,
-    whole: bool,
+enum Atom {
+    Space,
+    Text(Piece),
 }
 
-fn tokens<'a>(parts: &[Part<'a>]) -> Vec<Token<'a>> {
-    let mut tokens = Vec::new();
-    let mut gap = 0;
+fn atoms(parts: &[Part]) -> Vec<Atom> {
+    let mut atoms = Vec::new();
+    let mut run = String::new();
+    let flush = |run: &mut String, at_start: bool, atoms: &mut Vec<Atom>| {
+        let chars: Vec<char> = run.chars().collect();
+        let inside = quoted(&chars, at_start);
+        let mut text = String::new();
+        for (c, inside) in chars.into_iter().zip(inside) {
+            if c == ' ' && !inside {
+                if !text.is_empty() {
+                    atoms.push(Atom::Text(Piece::Words(std::mem::take(&mut text))));
+                }
+                atoms.push(Atom::Space);
+            } else {
+                text.push(c);
+            }
+        }
+        if !text.is_empty() {
+            atoms.push(Atom::Text(Piece::Words(text)));
+        }
+        run.clear();
+    };
+    let mut at_start = true;
     for part in parts {
         match *part {
+            Part::Words(text) => run.push_str(text),
             Part::Whole(text) => {
-                tokens.push(Token {
-                    gap,
-                    text,
-                    whole: true,
-                });
-                gap = 0;
-            }
-            Part::Words(text) => {
-                let mut at = 0;
-                while at < text.len() {
-                    let rest = &text[at..];
-                    if rest.starts_with(' ') {
-                        gap += 1;
-                        at += 1;
-                        continue;
-                    }
-                    let mut end = 0;
-                    let mut quote = None;
-                    for (i, c) in rest.char_indices() {
-                        if let Some(q) = quote {
-                            if c == q {
-                                quote = None;
-                            }
-                        } else if c == ' ' {
-                            break;
-                        } else if i == 0 && (c == '\'' || c == '"') && rest[1..].contains(c) {
-                            quote = Some(c);
-                        }
-                        end = i + c.len_utf8();
-                    }
-                    tokens.push(Token {
-                        gap,
-                        text: &rest[..end],
-                        whole: false,
-                    });
-                    gap = 0;
-                    at += end;
-                }
+                flush(&mut run, at_start, &mut atoms);
+                at_start = false;
+                atoms.push(Atom::Text(Piece::Whole(text.to_owned())));
             }
         }
     }
-    tokens
+    flush(&mut run, at_start, &mut atoms);
+    atoms
+}
+
+fn width_of(piece: &Piece) -> usize {
+    match piece {
+        Piece::Words(text) | Piece::Whole(text) => text.chars().count(),
+    }
 }
 
 pub fn wrap(parts: &[Part], width: usize, indent: usize) -> Vec<Vec<Piece>> {
     let room = width.saturating_sub(indent).max(1);
-    let tokens = tokens(parts);
+    let mut words: Vec<(usize, Vec<Piece>)> = Vec::new();
+    let mut gap = 0;
+    let mut open = false;
+    for atom in atoms(parts) {
+        match atom {
+            Atom::Space => {
+                gap += 1;
+                open = false;
+            }
+            Atom::Text(piece) if open => {
+                if let Some((_, pieces)) = words.last_mut() {
+                    pieces.push(piece);
+                }
+            }
+            Atom::Text(piece) => {
+                words.push((gap, vec![piece]));
+                gap = 0;
+                open = true;
+            }
+        }
+    }
     let mut lines: Vec<Vec<Piece>> = vec![Vec::new()];
     let mut used = 0;
-    for token in tokens {
-        let length = token.text.chars().count();
+    for (gap, pieces) in words {
+        let length: usize = pieces.iter().map(width_of).sum();
         let first = used == 0 && lines.len() == 1;
-        let breaks = !first && token.gap > 0 && used + token.gap + length > room;
-        let gap = if breaks { token.gap - 1 } else { token.gap };
+        let breaks = !first && used + gap + length > room;
+        let gap = if breaks { gap - 1 } else { gap };
         if breaks {
             lines.push(vec![Piece::Words(" ".repeat(indent))]);
             used = 0;
@@ -167,14 +220,12 @@ pub fn wrap(parts: &[Part], width: usize, indent: usize) -> Vec<Vec<Piece>> {
             line.push(Piece::Words(" ".repeat(gap)));
         }
         used += gap + length;
-        let text = token.text.to_owned();
         if let Some(line) = lines.last_mut() {
-            line.push(if token.whole {
-                Piece::Whole(text)
-            } else {
-                Piece::Words(text)
-            });
+            line.extend(pieces);
         }
+    }
+    if let (true, Some(line)) = (gap > 0, lines.last_mut()) {
+        line.push(Piece::Words(" ".repeat(gap)));
     }
     for line in &mut lines {
         let mut merged: Vec<Piece> = Vec::new();
@@ -307,11 +358,28 @@ mod tests {
                 "\"x /home/me/y\" and /home/me/z",
                 "\"x /home/me/y\" and ~/z",
             ),
-            ("'unclosed /home/me/x", "'unclosed /home/me/x"),
+            ("'unclosed /home/me/x", "'unclosed ~/x"),
+            ("got 'a /home/me/x", "got 'a ~/x"),
+            ("see /home/me+archive/a.md", "see /home/me+archive/a.md"),
+            ("see /home/me.old/a.md", "see /home/me.old/a.md"),
+            (
+                "cannot read /home/me: it is a folder",
+                "cannot read ~: it is a folder",
+            ),
+            (
+                "see /home/me,archive/a.md and /home/me:old/b.md",
+                "see /home/me,archive/a.md and /home/me:old/b.md",
+            ),
+            ("cannot read /home/me:", "cannot read ~:"),
         ];
         for (text, expected) in cases {
             assert_eq!(home(text, Some("/home/me")), expected, "{text}");
         }
+        assert_eq!(home("see /home/me/notes", Some("/home/me/")), "see ~/notes");
+        assert_eq!(
+            home("see /home/me/notes", Some("/home/me//")),
+            "see ~/notes"
+        );
     }
 
     #[test]
@@ -322,32 +390,135 @@ mod tests {
         }
         assert_eq!(home("/x", Some("/")), "/x");
         assert_eq!(home("see / and (/)", Some("/")), "see / and (/)");
+        assert_eq!(home("see / and (/)", Some("//")), "see / and (/)");
+    }
+
+    #[test]
+    fn an_apostrophe_inside_a_word_opens_no_quote() {
+        let cases = [
+            (
+                "cannot make the note's folder /home/me/notes/.bilbo-note-7: permission denied",
+                "cannot make the note's folder ~/notes/.bilbo-note-7: permission denied",
+            ),
+            (
+                "the note's folder /home/me/x and the skill's file",
+                "the note's folder ~/x and the skill's file",
+            ),
+            (
+                "the entries' labels are under /home/me/x",
+                "the entries' labels are under ~/x",
+            ),
+            (
+                "it's in '/home/me/a b' and /home/me/c",
+                "it's in '/home/me/a b' and ~/c",
+            ),
+            ("--in='/home/me/a b'", "--in='/home/me/a b'"),
+            (
+                "('/home/me/a b') and /home/me/c",
+                "('/home/me/a b') and ~/c",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(home(text, Some("/home/me")), expected, "{text}");
+        }
+        assert_eq!(
+            words("the note's folder and the skill's file are in place", 30),
+            ["the note's folder and the", "   skill's file are in place"]
+        );
+        assert_eq!(
+            words("it names --in='/home/me/a b' twice", 30),
+            ["it names", "   --in='/home/me/a b' twice"]
+        );
+        assert_eq!(
+            words("it also names ('/home/me/a b') twice", 30),
+            ["it also names", "   ('/home/me/a b') twice"]
+        );
+    }
+
+    #[test]
+    fn a_shell_word_with_an_apostrophe_is_one_quoted_run() {
+        let cases = [
+            (
+                "bilbo remember '/home/me/it'\\''s /home/me/b' keeps /home/me/c",
+                "bilbo remember '/home/me/it'\\''s /home/me/b' keeps ~/c",
+            ),
+            (
+                "got \"a \\\" /home/me/x\" and /home/me/z",
+                "got \"a \\\" /home/me/x\" and ~/z",
+            ),
+            (
+                "got \"a\\\\\" and /home/me/z \"b\"",
+                "got \"a\\\\\" and ~/z \"b\"",
+            ),
+            (
+                "got \"a \\\\\\\" /home/me/x\" and /home/me/z",
+                "got \"a \\\\\\\" /home/me/x\" and ~/z",
+            ),
+            (
+                "got \"a\\\\\\\\\" and /home/me/z \"b\"",
+                "got \"a\\\\\\\\\" and ~/z \"b\"",
+            ),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(home(text, Some("/home/me")), expected, "{text}");
+        }
+        assert_eq!(
+            words(
+                "passed over '/home/me/it'\\''s here/a.md': its entry was forgotten",
+                30
+            ),
+            [
+                "passed over",
+                "   '/home/me/it'\\''s here/a.md':",
+                "   its entry was forgotten"
+            ]
+        );
+        assert_eq!(
+            words("it got \"a\\\\\" and then the rest of a long \"line\"", 30),
+            [
+                "it got \"a\\\\\" and then the",
+                "   rest of a long \"line\""
+            ]
+        );
     }
 
     #[test]
     fn a_text_wraps_by_words_and_a_long_word_stands_alone() {
+        let text = "cannot read ~/notes/garden/nothere.md: no such file or folder";
         assert_eq!(
-            words(
-                "cannot read ~/notes/garden/nothere.md: no such file or folder",
-                40
-            ),
+            words(text, 40),
             [
                 "cannot read",
                 "   ~/notes/garden/nothere.md: no such",
                 "   file or folder"
             ]
         );
-        let long = "/home/me/notes/garden/a-very-long-name-that-will-not-fit-in-the-room.md";
+        let path = "~/notes/garden/beds/2026-11/what-grows-in-the-south-bed-4.md";
+        let refused = format!("refused {path}: too large");
+        let wrapped = words(&refused, 40);
         assert_eq!(
-            words(&format!("refused {long}: too large"), 40),
+            wrapped,
             [
                 "refused".to_owned(),
-                format!("   {long}:"),
+                format!("   {path}:"),
                 "   too large".to_owned()
             ]
         );
+        for (text, wrapped) in [(text, words(text, 40)), (refused.as_str(), wrapped)] {
+            let joined: Vec<&str> = wrapped.iter().map(|line| line.trim_start()).collect();
+            assert_eq!(joined.join(" "), text);
+        }
         assert_eq!(words("short", 40), ["short"]);
         assert_eq!(words("", 40), [""]);
+        let detail = wrap(&[Part::Words("one two three four")], 14, 5);
+        assert_eq!(
+            detail,
+            [
+                vec![Piece::Words("one two".into())],
+                vec![Piece::Words("     three".into())],
+                vec![Piece::Words("     four".into())],
+            ]
+        );
     }
 
     #[test]
@@ -357,6 +528,8 @@ mod tests {
         for width in [2, 3] {
             assert_eq!(words("one two three", width), ["one", "   two", "   three"]);
         }
+        assert_eq!(lines(&[Part::Words("ok  ")], 40, 3), ["ok  "]);
+        assert_eq!(lines(&[Part::Words("   ")], 40, 3), ["   "]);
     }
 
     #[test]
@@ -375,6 +548,11 @@ mod tests {
         assert_eq!(
             words("got \"a b c d e f g h\"", 10),
             ["got", "   \"a b c d e f g h\""]
+        );
+        assert_eq!(words("'a b c", 7), ["'a b", "   c"]);
+        assert_eq!(
+            lines(&[Part::Words("x 'a "), Part::Words("b' y")], 9, 3),
+            ["x", "   'a b'", "   y"]
         );
     }
 
@@ -411,6 +589,16 @@ mod tests {
                 3
             ),
             ["see", "   bilbo read 01M8PBGSNP1V5M2XH197XRVRJ6#g1"]
+        );
+        let touching = [Part::Words("go "), Part::Whole("read"), Part::Words(":")];
+        assert_eq!(lines(&touching, 10, 3), ["go", "   read:"]);
+        assert_eq!(
+            wrap(&touching, 10, 3)[1],
+            [
+                Piece::Words("   ".into()),
+                Piece::Whole("read".into()),
+                Piece::Words(":".into())
+            ]
         );
     }
 }
