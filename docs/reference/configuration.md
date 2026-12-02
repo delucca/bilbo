@@ -271,12 +271,16 @@ bilbo takes no setting from a variable this page does not list. Such a variable 
 
 ### Terminal view
 
+Three things are decided apart, each from the stream it concerns: paint (colour), redraw (the cursor and erase codes of a screen or a spinner) and Unicode (the marks' glyphs). [Output](../output.md) says what each draws.
+
 | Variable | Effect |
 | --- | --- |
-| `AI_AGENT`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI`, `ANTIGRAVITY_AGENT` | When one is set and not empty, an agent runs bilbo: it prints the plain view on a terminal too, `bilbo setup` shows no screen and asks nothing, and a bare `bilbo remember` asks nothing and is a usage error ([The prompt](commands.md#the-prompt)). `CLAUDECODE` is not one. |
-| `NO_COLOR`, `CLICOLOR` | No colour in the terminal view when `NO_COLOR` is set and not empty, or `CLICOLOR` is `0`. `bilbo setup`'s screens still move the cursor with escapes. |
-| `TERM` | Unset, empty or `dumb`: no escapes in the terminal view, and `bilbo setup` shows no screen and asks nothing. |
+| `AI_AGENT`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI`, `ANTIGRAVITY_AGENT` | When one is set and not empty, an agent runs bilbo: it prints the plain view on a terminal too, with control characters of kept text escaped, `bilbo setup` shows no screen and asks nothing, a bare `bilbo remember` asks nothing and is a usage error ([The prompt](commands.md#the-prompt)), and no run shows progress. `CLAUDECODE` is not one. |
+| `NO_COLOR`, `CLICOLOR` | No colour in the terminal view when `NO_COLOR` is set and not empty, or `CLICOLOR` is `0`. The marks and the layout stay, and so do the cursor and erase codes of `bilbo setup`'s screens, of the prompt of a bare `bilbo remember` and of a run's progress. |
+| `TERM` | Unset, empty or `dumb`: no colour in the terminal view, and no screen, no prompt of a bare `bilbo remember` and no progress: those need a `TERM` that can draw. |
 | `LC_ALL`, `LC_CTYPE`, `LANG` | Outside macOS, the terminal view's marks are ASCII unless the first of them that is set and not empty holds a codeset of `UTF-8` or `utf8`, in any case, as in `en_US.UTF-8` or `de_DE.utf8@euro`. On macOS the marks are always Unicode. |
+
+The screens, the prompt and progress also need one device at standard input and standard error. `terminal.escape`, `terminal.spin` and `terminal.spin_after` set the wait after an Escape byte, how often the spinner's mark turns, and how long a run works before it shows progress.
 
 ## See also
 

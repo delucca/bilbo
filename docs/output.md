@@ -1,0 +1,164 @@
+# Output
+
+Read this page before adding or changing a line a verb prints. It says how bilbo writes to a terminal and to a pipe, which module holds each rule, and what the guard checks. What each verb prints is in [Commands](reference/commands.md).
+
+## Two looks
+
+A stream is written one of two ways.
+
+- **The plain view** goes to a pipe, a file and an agent. Every diagnostic line starts with `bilbo: `, a result is the bytes each verb's "Output" gives, and nothing is coloured or drawn.
+- **The human view** goes to a person's terminal. A diagnostic keeps its words and takes a mark in place of `bilbo: `; a result is drawn for a person; a path under the home folder starts at `~`; messages and summaries wrap at the window.
+
+Each stream is judged alone. `bilbo recall x | less` paints standard error and leaves standard output plain. A person is a stream that is a terminal when none of `AI_AGENT`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI` and `ANTIGRAVITY_AGENT` is set and not empty. An agent's terminal gets the plain view, with a control character of kept text or of a file's name shown escaped, which is not byte for byte a pipe's.
+
+Three things are decided apart ([Terminal view](reference/configuration.md#terminal-view)):
+
+- **Paint**, the colour codes of the palette below, is off when `NO_COLOR` is set and not empty, when `CLICOLOR` is `0`, or when `TERM` is unset, empty or `dumb`. The layout and the marks stay.
+- **Redraw**, the cursor and erase codes of the rail and of the spinner, needs one device at standard input and standard error, a `TERM` that draws and no agent's marker. It is used also when paint is off.
+- **Unicode** is on for macOS and, elsewhere, when the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set and not empty names a UTF-8 codeset. Otherwise the marks have an ASCII form.
+
+## The palette
+
+A view names a role, never a tone. `console/theme.rs` holds the tones and the roles, and `paint` is the one painter. Eight tones, each with one meaning.
+
+| Tone | Its one meaning | Roles that take it |
+|---|---|---|
+| bold | the name of the thing | a help heading, a ref, a tag or an id that leads a row, a table's first column |
+| dim | second in importance, or settled | a detail line, `usage:` forms, a row's metadata, `more:` and `end:` leads, the `◇` and `○` marks, an answered block of the rail |
+| cyan | your turn | a command to type, a key name in a hint, the open question and its bar, the `+` of the row that takes a path |
+| green | yes: done, or chosen | the `◆` mark, a checked box, a chosen option |
+| yellow | needs your attention | the `▲` mark, the head of a refusal on the rail |
+| red | failed | the `■` mark, a stopped rail |
+| blue | a note | the `●` mark alone |
+| magenta | working | the spinner's frame alone |
+
+No other tone: no bright colour, no 256-colour, no background, no underline, no italic. A colour sits on a mark or on a word that says the same in letters, so a view without colour loses nothing. A style is closed on the line where it opened.
+
+## The marks and what takes which
+
+A mark is the first glyph of a line, then two spaces. Ask what the person would say happened.
+
+| Glyph | ASCII | Colour | Meaning |
+|---|---|---|---|
+| `■` | `x` | red | it failed: the run stopped, or did not do what was asked |
+| `▲` | `!` | yellow | it ran, and something needs your attention |
+| `◆` | `*` | green | done: bilbo changed something |
+| `◇` | `o` | dim | nothing to do: it was already so |
+| `○` | `-` | dim | nothing there: nothing matched, nothing to act on |
+| `●` | `i` | blue | a note beside the result, or while bilbo works |
+
+A summary takes the first of these that is true, whatever the exit code: `▲` when anything was refused or failed (a line the run says with its result carries `▲` or `■`, or the close was refused or failed); `◆` when the run changed what the summary is about; `◇` when it looked and changed nothing; `○` when it had nothing to look at. `■` is never a summary's mark. The first line of a summary says what changed and never begins `nothing` or `wrote no` beside `◆`. The exit code is the verb's and is never read off a mark; `digest` exits 0 whatever it says.
+
+By hand or a pass: `remember` asked to keep a folder that holds nothing says `▲` and exits 1, since the person named something. A pass that finds nothing says `○` and exits 0.
+
+The rail, which only questions use, has its own closed set: `◈` (cyan) the open question, `◇` (dim) an answered one, `◉` and `○` a chosen and an unchosen option, `◼` and `◻` a checked and an unchecked box, `+` (cyan) the row that takes a new line of text, and the frame `┌ │ └ ├ ╮ ╯ ─` in the block's state: dim settled, cyan your turn, yellow refused, red stopped. Some glyphs are shared on purpose: `○` is "nothing there" for an unchosen option, a step left out and an empty result; `◇` is "settled" for an answered question and a run with nothing to change; cyan is "your turn" for a command, a key and the open question. In ASCII the place tells them apart, since a mark is the first character of a line and two spaces follow it.
+
+## The seven families
+
+Every line a verb prints belongs to one family. A new verb picks one.
+
+| Family | Shape | Module | Used by |
+|---|---|---|---|
+| Message | mark, two spaces, text; later lines and details indented three; details dim | `console/message.rs` | every diagnostic, a usage error, every notice |
+| Summary | a message whose first line says what the run did and whose detail lines are its counts; a zero count and an empty line are left out | `console/summary.rs` | `remember`, `refresh`, `reindex`, `derive`, `forget`, `tag --add` and `--remove` |
+| Records | what an agent reads back; the kept text is never wrapped, cut or shortened | `console/body.rs` and each verb | `recall`'s hits, `read`, `digest`'s lists |
+| Table | rows of columns two spaces apart, the first column bold, numbers right-aligned, no header, nothing cut | `console/table.rs` | `tag`'s listings, the rows of `derive --dry-run` |
+| Fact list | a dim key ending in `:`, then the value | `console/facts.rs` | `read`'s metadata, `derive --dry-run` |
+| Question | the rail, at most 80 columns | `console/frame.rs` | `bilbo setup`, the prompt of a bare `bilbo remember` |
+| Help page | at most 30 lines (20 for the overview), its sections in order | `help/page.rs` | `--help` |
+
+`config`'s listing, setup's report and `setup --remove`'s rows keep their own forms. Progress is not output: it is one line, a spinner frame and what bilbo is doing, redrawn in place and erased when the work ends (see [Progress](#progress)).
+
+## The words
+
+Off the rail:
+
+- A line starts lowercase unless its first word is a name (an id, a key, a path, a flag, a tag). It has no closing period. A second clause follows `;`, a reason follows `:`.
+- Past tense for what the run did, present for what is so. bilbo is `bilbo`, never "I" or "we"; the person is addressed only by an imperative.
+- One wording for one outcome: `nothing to keep`, `nothing new to remember`, `nothing matched` and `nothing is kept yet` each name one outcome and have no variant. A line has the same words in a pipe and at a terminal: a person's line swaps `bilbo: ` for a mark. So a change to a message's text is a change of piped bytes.
+- A command to type inside a message is written whole, starting at `bilbo`, with real values where the run has them. At a terminal it is cyan. A usage form, the name of a bilbo that is running (`another bilbo derive is running`) and a `bilbo ...` inside kept text are not such commands.
+- An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`. Never the system's sentence and never `(os error N)`. A failure bilbo has no words for is said as the system says it, in lowercase and without the number. The words around the reason stay as they were, and so does a path.
+- A store that holds no entry has its own words only when the store itself answers that it holds none: `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow`, and `read`, `forget` and `tag` end their sentence `: nothing is kept yet`. `no store at <root>`, the protection sentence of a populated store without its lock, and `nothing matched` never gain a word.
+
+On the rail, sentences have a capital and a period, and a question ends in `?`.
+
+## The text rules
+
+`console/text.rs` has one function for each rule. A view calls them and formats none of these itself.
+
+| Thing | Rule | Function |
+|---|---|---|
+| A count | grouped by thousands with `,`, the noun singular for 1: `1 entry`, `1,412 entries` | `count`, `noun`, `group` |
+| A size | bytes under 1,024 by the count rule; from there `KiB`, `MiB` or `GiB`, rounded, one decimal under 10 | `size` |
+| A span bilbo measured | milliseconds in; one decimal under 10 seconds, whole seconds under a minute, two units from a minute, rounded down; a span of zero is printed (`0.0s`) | `span` |
+| The home folder | a path under the home folder is written from `~` where it starts the text or follows a space or `(`, and never inside quotes | `home`, `home_path` |
+| Width | a message and a summary wrap by words at the window, a wrapped line indented three; a run with no space, a quoted run, a command and a piece of data are one word each and are never broken | `wrap` |
+| A time | `YYYY-MM-DD HH:MM UTC`, the same to a pipe and to a person | `console/time.rs` |
+
+Only the rail and the spinner cut a line, with `…`, since a redrawn line must stay one line. Nothing a person may copy is cut. A value a person would type back (a key's value, an id, a record number) is bare. The plain view keeps what it printed before: `seconds 48`, `milliseconds 790`, whole numbers.
+
+A capture label, an id and a value from outside are pieces of data in a message: never shortened at the home folder, never broken by a wrap. A line of TOML to add by hand is a literal: never wrapped, never shortened, escaped as TOML.
+
+## The levels and their order
+
+| What | To a pipe, a file or an agent | To a person |
+|---|---|---|
+| The result | standard output, the plain bytes | standard output, the human view |
+| An error, a warning, a note that belongs to the result | standard error, `bilbo: <text>` | standard error, `<mark>  <text>` |
+| A notice while bilbo works | standard error, `bilbo: <text>`, at once | standard error, `●  <text>`, at once, above the spinner when one runs |
+| Progress | nothing | standard error, one line, erased |
+
+A notice is written when it happens. When standard output is a person's terminal the result comes first, then the diagnostics; when it is not, the diagnostics come first, then the result. Among diagnostics the order is the verb's own. To a pipe there is no level word: the exit code says whether the run failed.
+
+## Progress
+
+A long run shows one line on standard error: `looking for files under <path>`, `looking for files in <n> follows`, `keeping <n> files`, `indexing: <n> chunks`, `rebuilding the catalog`, `writing what an earlier run left`, `planning`, `asking the model: <n> calls made`, `writing what came back`. Only `remember <file|folder>`, `refresh`, `reindex` and `derive` show it, and only to a person: standard input and standard error are one terminal, `TERM` can draw and no agent runs bilbo. It appears after `terminal.spin_after` and is erased when the run ends. A count is redrawn at most once every `terminal.spin`.
+
+`console/progress.rs` owns it. It is also the sink for a notice a verb says while it runs: the spinner stops, the notice is written, the spinner starts again. A run with no terminal computes none of the text it would draw. The count of chunks is taken at the index and starts again at each index update; the count of calls is taken at the model and counts each call that returned, a retry too, and no entry passed over and no summary retired, which ask no model.
+
+## How to add a verb's view
+
+1. Pick the family. Give the verb a `view.rs` with a pure function from the run's outcome to the lines; `mod.rs` hands it to `Outcome` beside the plain text.
+2. Name a role for each tone and call the text rules. Do not write an escape, a plural or a width by hand: the layout test bans an escape outside `console/theme.rs`.
+3. Choose the mark by what happened, in the order above.
+4. Write a baseline `<name>.human.ansi` (and the plain and ASCII ones) in `apps/cli/tests/snapshots/` and list it in `apps/cli/tests/look.rs` with its family and width. A baseline that shows a text from outside names it there as data.
+5. A command in a message is a piece of its own, never words: only a piece is cyan.
+
+## What the guard holds and what it cannot see
+
+`//apps/cli:look` reads every `.human.ansi` baseline. It holds that:
+
+- every escape is one of the palette's, and no style is open at a line's end;
+- a mark has exactly two spaces after it and a detail has three;
+- each mark, and each control of the rail, has its colour, and each colour has its roles;
+- a command in a message is cyan and starts at `bilbo`;
+- a message line fits its baseline's width, with a line that is one word, a quoted run, a command or a piece of data let through;
+- off the rail no message starts with a capital or ends in a period bilbo wrote, no `1` stands before a plural noun, and `(os error` appears nowhere;
+- no `◆` line begins with `nothing` or `wrote no`;
+- every baseline is listed and every listed view has its baseline.
+
+It cannot see an outcome with no baseline, a mark that is well painted and wrong for its outcome, a sentence that is lowercase and badly worded, a plural the baselines never show at 1, or the spinner, which leaves no line (`console/progress.rs`'s unit tests and the pty tests of `tests/e2e/cli/tty.rs` hold it). Those are review's, with the outcomes above as the list to hold a change against.
+
+## Why it is so
+
+- **Setup stays the one wizard.** bilbo draws the rail and speaks in sentences only when it asks. Everything else is a mark and a line, which reads the same to a pipe and to a person and lets one outcome have one wording. It is also what an error message is expected to look like in Rust: lowercase and without a closing period.
+- **The prompt of a bare `remember` is on the rail.** With the rail meaning "a question", a question off it would break the rule that tells the two families apart. It closes its session before anything is kept or read, and what it had read after the accepting key is dropped: type the note after the line that asks for it.
+- **Two more marks, `◇` and `○`.** They are setup's own glyphs with setup's meanings, so the wizard and the verbs agree, and a shape beside the colour lets a view without colour be read.
+- **A spinner with the phase, and a count where a port gives one.** A `reindex` or a `derive` can last minutes and said nothing a person could tell from a hang. The count comes from ports the verbs are already handed, so no library learns about a terminal.
+- **This page, with a guard.** One meaning is held everywhere only if it is written once and checked against every baseline.
+- **Three glyphs of the rail changed** (`◈` for the open question, `◉` and `○` for a chosen and an unchosen option) so that every glyph has one colour and one meaning.
+
+## Limits
+
+Things the rules above do not reach:
+
+- **clap's own sentences.** When clap's error is one bilbo does not word itself, the reason is clap's sentence, and a value inside it is in words as clap wrote it.
+- **A library's sentence with a quoted value.** A ref's parse error, an unknown kind of `remember`, and a settings fault for a typed path come from a library as one text. A value in it that holds an apostrophe followed by a space is not read as one run by the home rule or the wrap.
+- **A label inside a library's one text.** A capture label inside the catalog's damage report, or inside the refusal of a typed note for an id already held, is shown as words, not as data: it can be shortened at the home folder or broken by a wrap.
+- **A seal that fails after the commit.** The store commits a capture and then seals; when the seal fails it hands back an error with no write, so no line says the write happened. The error is said alone, to a pipe and to a person.
+- **One file's partial write.** A file whose capture was written and whose next operation failed is named by the failure's line, and the summary counts the files whose keep finished.
+- **A follow whose path is not UTF-8.** TOML cannot hold it, so the lines of the refusal name it with U+FFFD, in a pipe as at a terminal.
+- **The invitation to end a note.** `Type the note, then Ctrl-D on a line of its own.` says Ctrl-D whatever end-of-input key the terminal was given. After the prompt closes, the terminal is in the mode it was found in, whatever key that mode ends input with.
+- **Width is counted in characters, not columns.** A wide character can push a wrapped line past the window; the terminal then wraps it.
+- **The home folder named alone right before `,`, `;` or `)`** is not shortened.
+- **A terminal its person stopped with Ctrl-S** blocks every program that writes to it. A run with progress waits for the terminal to be resumed before it erases its last frame and ends.

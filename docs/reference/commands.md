@@ -4,6 +4,25 @@
 
 Results go to standard output; diagnostics go to standard error, each line prefixed `bilbo: ` off a terminal.
 
+### At a terminal
+
+When a stream is a terminal and no agent runs bilbo, bilbo writes that stream for a person. A diagnostic keeps its words and gets a mark in place of `bilbo: `, colour, a home path from `~`, and lines wrapped at the window. A result is drawn for a person: a summary in place of the count lines, a table in place of tab-separated rows; each verb's "Output" gives the piped form, which a pipe and a file always get. What bilbo keeps (a hit, a page, a row of the digest) is never wrapped or shortened. On an agent's terminal bilbo prints the piped form, with control characters in kept text and in a file's name shown escaped; that is not byte for byte a pipe's. An agent is any of `AI_AGENT`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI` and `ANTIGRAVITY_AGENT` set to a non-empty value.
+
+| Mark | It says |
+|---|---|
+| `■` | it failed |
+| `▲` | it ran, and something needs your attention |
+| `◆` | done: bilbo changed something |
+| `◇` | nothing to do: it was already so |
+| `○` | nothing there |
+| `●` | a note |
+
+A command to type is cyan. `bilbo remember <file|folder>`, `refresh`, `reindex` and `derive` show one line of what they are doing once they have worked for `terminal.spin_after`: for example `indexing: 1,204 chunks` or `asking the model: 3 calls made`. They show it only to a person at the terminal: standard input and standard error are the same terminal, `TERM` names one that can draw, and no agent runs bilbo. `remember -`, `remember --edit` and the other verbs show none. A `bilbo setup` that asks its questions shows what it is doing at once, with no wait. The line goes when the run ends, and a notice said meanwhile stands above it. bilbo draws a frame and asks in sentences only in `bilbo setup` and a bare `bilbo remember`. [Output](../output.md) says the rules in full, and its limits.
+
+### What stderr holds
+
+A line of standard error has the same words in a pipe and at a terminal; only its start differs (`bilbo: ` or a mark). An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`; the words around it, and any path, are as the verb wrote them. A failure bilbo has no words for is said as the system says it, in lowercase and without `(os error N)`. A count in a sentence is grouped by thousands and its noun agrees with it (`1 entry`, `1,412 entries`). Where a store holds no entry at all, `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow`, and `read`, `forget` and `tag` end their sentence with `: nothing is kept yet`.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -204,7 +223,7 @@ new <n>, appended <n>, new generation <n>, unchanged <n>, refused <n>
 records <n>, raw bytes <n>, stored bytes <n>
 ```
 
-Raw bytes are the input bytes kept; stored bytes are what the store grew by. On a terminal the same counts come as a marked message. A run that also ran the follows again for another bilbo says what that pass kept in one line on stderr. The index adds lines on stderr only when it rebuilds, leaves an entry out or fails; stdout does not change. An empty answer at [the prompt](#the-prompt) prints nothing on standard output: it keeps nothing, says `nothing kept` on stderr and exits 0.
+Raw bytes are the input bytes kept; stored bytes are what the store grew by. On a terminal the same counts come as a summary. Its first line is the first of these that is so: `remembered <n> entries` (an entry was kept), `updated <n> entries` (none kept, and some moved, were taken back, tagged or given the entry they belong to, each file once), `nothing new to remember` (the target claimed files and none changed), `nothing to keep` (a pass claimed none). Its mark is `▲` when a file was refused or anything failed or the close was refused or failed, else `◆` after a change, `◇` after a look that changed nothing, `○` for a pass that claimed nothing. Under it come `<n> new, <n> appended, <n> new generation, <n> unchanged, <n> refused` with the zeros left out, and `<n> records, <size> raw, <size> stored`. A run by hand that claimed nothing prints no summary: its line on stderr says so. A run that also ran the follows again for another bilbo says what that pass kept in one line on stderr. The index adds lines on stderr only when it rebuilds, leaves an entry out or fails; stdout does not change. An empty answer at [the prompt](#the-prompt) prints nothing on standard output: it keeps nothing, says `nothing kept` on stderr and exits 0.
 
 A second `remember` with a target waits for the first one to finish writing the store, and says so on stderr.
 
@@ -234,7 +253,7 @@ The timer is what keeps a session as it grows: a turn is kept and indexed by the
 
 ### Output
 
-The two lines of [`remember`](#remember), added up over every follow. On a terminal the same counts come as a marked message. When another bilbo is writing the store it prints nothing on standard output; its planning lines, if any, come before the busy line on stderr.
+The two lines of [`remember`](#remember), added up over every follow. On a terminal the same counts come as the summary of `remember`, a pass that claims nothing saying `nothing to keep` with `○`. A pass shows its progress as `looking for files in <n> follows`, `keeping <n> files` and `indexing`, with no path ([At a terminal](#at-a-terminal)). When another bilbo is writing the store it prints nothing on standard output; its planning lines, if any, come before the busy line on stderr.
 
 ### Exit codes
 
@@ -628,11 +647,11 @@ tag:garden	213 entries	markdown 4, session 209
 tag:rust	117 entries	markdown 117
 ```
 
-With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0. When the store itself says it holds no entry (no segment file holds a byte past its header), the line ends `: nothing is kept yet`, and so does `tag:<name> names no entry`; a store that holds entries leaves the suffix off and keeps the diagnostic.
+On a terminal each tag is one row of a table: the tag in bold, the number of entries and its noun, and the kinds dim. A change (`--add`, `--remove`) says `changed the tags of <n> entries` with `◆` (`nothing changed` with `◇`, `▲` when the close was refused or failed) and `<n> unchanged` under it. On an agent's terminal the rows are the tab-separated ones with their text escaped. With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0. When the store itself says it holds no entry (no segment file holds a byte past its header), the line ends `: nothing is kept yet`, and so does `tag:<name> names no entry`; a store that holds entries leaves the suffix off and keeps the diagnostic.
 
 ### The entries of a tag
 
-`bilbo tag tag:<name>` prints one row an entry that carries the tag, in id order, its fields apart by tabs: its id, its kind, its capture label, or `-` for an entry with none, and who declared the tag for it, `person` or `model`. A tab or a line feed in a capture label is written `\t` or `\n`, as `bilbo read` writes it, so a row is always four fields on one line. `bilbo read <id>` reads one. A tag no entry carries is `tag:<name> names no entry`, exit 1.
+`bilbo tag tag:<name>` prints one row an entry that carries the tag, in id order, its fields apart by tabs: its id, its kind, its capture label, or `-` for an entry with none, and who declared the tag for it, `person` or `model`. A tab or a line feed in a capture label is written `\t` or `\n`, as `bilbo read` writes it, so a row is always four fields on one line. `bilbo read <id>` reads one. A tag no entry carries is `tag:<name> names no entry`, exit 1. On a terminal the rows are a table: the id in bold, the kind, the capture label or `-`, and `person` or `model` dim; on an agent's terminal they are the tab-separated rows with their text escaped.
 
 ### Changing tags
 
@@ -684,7 +703,7 @@ A pass over the follows, and `bilbo remember <folder>`, pass such a file over: n
 
 ### Output
 
-Standard output, one line: `forgotten <n>, belonging <n>, unchanged <n>`: the entries named that this run forgot, those it forgot because they belong to an entry named, and the entries named that were forgotten already. A run that ends without a store failure also says a line on stderr for each entry it forgot, beginning `forgot <id>`, with the label it had.
+Standard output, one line: `forgotten <n>, belonging <n>, unchanged <n>`: the entries named that this run forgot, those it forgot because they belong to an entry named, and the entries named that were forgotten already. On a terminal it is a summary: `forgot <n> entries` (`forgot what was left of <n> entries` when only what belonged was forgotten, `nothing new to forget` for none), `◆` for a change, `◇` for none and `▲` when the close was refused or failed, with `<n> belonging, <n> unchanged` under it, zeros left out. A run that ends without a store failure also says a line on stderr for each entry it forgot, beginning `forgot <id>`, with the label it had.
 
 When the store fails while the run writes, the run exits 1 with no counts and no `forgot` line, and says, before the error, `stopped part way: bilbo forget <id>... finishes it`, with the id of each entry named. Run that command once the cause is gone, not the one you typed.
 
@@ -739,7 +758,7 @@ entries <n>, chunks <n>, unread <n>, failed <n>
 index bytes <n>, milliseconds <n>
 ```
 
-`entries` are the entries indexed, `unread` the ones left out for their kind, `failed` the ones left out whole because their records could not be read back, a reader or the tokenizer failed on them, or the tokenizer could not split a text of them; each kind left out and each failed entry gets a line on stderr, and any failed entry makes the exit code 1. `index bytes` is the size of the index's files, `milliseconds` how long the run took. On a terminal the same counts come as a marked message. An entry that holds summaries ([Summaries](#summaries)) is of a kind bilbo keeps with no reader, `summary`: every index run passes over it, and it counts in none of the four and has no line.
+`entries` are the entries indexed, `unread` the ones left out for their kind, `failed` the ones left out whole because their records could not be read back, a reader or the tokenizer failed on them, or the tokenizer could not split a text of them; each kind left out and each failed entry gets a line on stderr, and any failed entry makes the exit code 1. `index bytes` is the size of the index's files, `milliseconds` how long the run took. On a terminal the same counts come as a summary: `indexed <n> entries` (`nothing to index` for none), `▲` when an entry failed or the close was refused or failed, `◆` for entries indexed, `○` for none; then `<n> chunks, <n> unread, <n> failed` with zeros left out, and `<size> index in <span>`, for example `3.2 MiB index in 48s`. It shows `rebuilding the catalog` and `indexing: <n> chunks` as progress. An entry that holds summaries ([Summaries](#summaries)) is of a kind bilbo keeps with no reader, `summary`: every index run passes over it, and it counts in none of the four and has no line.
 
 A store that cannot be read, or a damaged frame found while the catalog is rebuilt, stops `reindex` with the store's error and exit 1 before the index is touched.
 
@@ -944,6 +963,8 @@ summaries: 731 entries due; this run 6 calls, 14210 tokens to send; instruction 
 summary	01M6ZGE4KTBYYH07AS2KVMSCAF	written
 ```
 
+On a terminal the dry run is a message, facts and tables. `derive is off; a run would send nothing` stands first with `○` and each reason dim under it, when a reason says it is off. `kinds:`, `named:`, `due:`, `not due:`, `this run:` and the `tags:` and `summaries:` lines are facts, each key dim, every number with its noun (`this run: 1 call for 1 entry, 1 token of records to send (derive.calls 20)`). With an entry named on the command line, `entries:` and, when they are on, `tags:` and `summaries:` are bold headings over tables, one row an entry, its id in bold. A scope that cannot be trusted ends the view after `kinds:`, with the error on standard error and exit 1. On an agent's terminal the plain lines are printed with each field escaped, tabs kept: the path of an instruction's file and a provider's line are text from a config. A pipe gets the plain lines above, unchanged.
+
 The lines above it stay about notes: an entry of a kind with no instruction counts in none of them but the second form of `named:`, and its `entry` line says `left out: no instruction`, unless its labels are not current, which is tested first: then it counts in `not due:` and its `entry` line says `left out: labels not current`. Its `summary` line says what its summary is. That state is `due`, `written`, `passed over`, `not due: notes not complete`, `not due: no note`, `not due: short`, `not due: no reader reads its kind`, `not due: forgotten`, or `not due: ` and why the entry is left out or `still growing`. The walk gives a summary's call its turn after the entry's windows and its tags; for an entry whose windows are still to be called it counts the call and no token, since what will be sent is not written yet. With a list of `llm.anthropic.tool.arguments` that does not bind a call to its model ([Tags](#tags)) it counts no call for any summary, since the run asks for none. The line names the instruction in force as the `tags:` line does.
 
 ### The timer
@@ -965,7 +986,7 @@ entries <n>, calls <n>, notes <n>, dropped <n>, refused <n>, failed <n>
 tokens in <n>, tokens out <n>, seconds <n>
 ```
 
-`entries` are the entries a call was made for, `calls` every attempt, `notes` the paragraphs kept, `dropped` the paragraphs a check dropped, `refused` the calls the provider declined and `failed` the failed calls, the cut answers and the answers with no note kept. Each refusal, each failed call and each window passed over has a line on stderr. A run that is off, that finds another derive running, or that cannot trust the labels prints nothing on standard output. On a terminal the two lines come as one marked message. A call for tags counts in `entries`, `calls`, `refused`, `failed` and the tokens; `notes` and `dropped` are of notes alone. A call for a summary counts as a call for tags does. A run that kept summaries says `summarised <n> entries` on stderr (`summarised 1 entry` for one, a count of 1,000 or more with commas).
+`entries` are the entries a call was made for, `calls` every attempt, `notes` the paragraphs kept, `dropped` the paragraphs a check dropped, `refused` the calls the provider declined and `failed` the failed calls, the cut answers and the answers with no note kept. Each refusal, each failed call and each window passed over has a line on stderr. A run that is off, that finds another derive running, or that cannot trust the labels prints nothing on standard output. On a terminal the two lines come as one summary. Its first line is the first of these that is so, counted over what the run's replays wrote: `wrote <n> notes`, `wrote <n> summaries`, `retired <n> summaries`, `updated <n> entries` (entries tagged, each once), else `wrote no notes`. Its mark is `▲` when a call was refused or failed, the run ended early, a replay dropped work or stopped part way, or the close was refused or failed; else `◆` after a change, else `◇`. Under it come `<n> entries, <n> calls, <n> dropped, <n> refused, <n> failed` with zeros left out, and `<n> tokens in, <n> tokens out in <span>` when a call was made. It shows `writing what an earlier run left`, `planning`, `asking the model: <n> calls made` and `writing what came back` as progress; the count is of calls that returned, a retry included, and a window passed over or a summary retired is no call. A call for tags counts in `entries`, `calls`, `refused`, `failed` and the tokens; `notes` and `dropped` are of notes alone. A call for a summary counts as a call for tags does. A run that kept summaries says `summarised <n> entries` on stderr (`summarised 1 entry` for one, a count of 1,000 or more with commas).
 
 ### Exit codes
 
@@ -1137,7 +1158,7 @@ A person's run prints the same rows when standard output is a pipe or a file: yo
 
 The tally counts the lines shown, as `set up`, `updated`, `already set up` and `left out`. When a line failed it says `<n> of <m> steps failed`, then `To enter your API key again, run bilbo setup --ask` when the key's line is one of them, else `To try it again, run bilbo setup`, or `To try them again, run bilbo setup` for more than one.
 
-When a step failed, standard error says which: `1 step failed: codex; bilbo setup tries it again` (`bilbo setup --remove tries it again` after a removal). A setup at a person's terminal says it only when standard output is not the terminal, where the tally says it; a removal always says it. Before that line, standard error holds what the `notes` step's save said, in the words of `bilbo remember --follow`: the lines to add to a config file setup cannot write, or a warning that the file's folder could not be synced. A person's screens are on standard error too: after the yes they say `Saved your settings in <file>`, or `No setting changed in <file>`, and end with `Done. Start a new session in <tools> to use bilbo.`, `Done.` or `Setup couldn't finish.`; a save that stopped ends them with `Setup stopped.` and its reason on standard error.
+When a step failed, standard error says which: `1 step failed: codex; bilbo setup tries it again` (`bilbo setup --remove tries it again` after a removal). A setup at a person's terminal says it only when standard output is not the terminal, where the tally says it; a removal always says it. Before that line, standard error holds what the `notes` step's save said, in the words of `bilbo remember --follow`: the lines to add to a config file setup cannot write, or a warning that the file's folder could not be synced. A person's screens are on standard error too: after the yes they say `Saved your settings in <file>`, or `No setting changed in <file>`, and end with `Done. Start a new session in <tools> to use bilbo.` (the tools whose step was set up, updated or kept), `Done.` when none was, or `Setup couldn't finish.` after a failed step or a key that was not kept; that last line promises nothing of the timers, whose rows say what they did; a save that stopped ends them with `Setup stopped.` and its reason on standard error.
 
 ### Removing it
 
