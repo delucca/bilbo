@@ -675,6 +675,7 @@ pub(crate) struct Talk {
     pub(crate) window: Option<Window>,
     pub(crate) before: Option<String>,
     pub(crate) after: Option<String>,
+    pub(crate) stamps: Vec<(Instant, usize)>,
 }
 
 pub(crate) struct Shown {
@@ -869,6 +870,7 @@ pub(crate) fn converse_in(
     let started = Instant::now();
     let mut terminal = Vec::new();
     let mut from = 0;
+    let mut stamps: Vec<(Instant, usize)> = Vec::new();
     let mut master = Some(master);
     let mut slave = Some(slave);
     for step in steps {
@@ -927,7 +929,10 @@ pub(crate) fn converse_in(
             }
             Step::Type(line) => typed(open, format!("{line}\n").as_bytes()),
             Step::Bytes(bytes) => typed(open, bytes),
-            Step::Do(act) => act(),
+            Step::Do(act) => {
+                act();
+                stamps.push((Instant::now(), terminal.len()));
+            }
             Step::End => typed(open, &[4]),
             Step::Interrupt => {
                 rustix::process::kill_process(
@@ -984,6 +989,7 @@ pub(crate) fn converse_in(
         window: options.window,
         before: Some(before),
         after,
+        stamps,
     }
 }
 
@@ -1884,5 +1890,182 @@ fn a_run_with_a_piped_standard_error_spins_nothing() {
     assert!(
         shown[2].starts_with("   ") && shown[2].contains(" index in "),
         "{shown:?}"
+    );
+}
+
+const GLYPHS: [char; 4] = ['◒', '◐', '◓', '◑'];
+
+struct Held<'a> {
+    envs: &'a [(&'a str, &'a str)],
+    args: &'a [&'a str],
+    note: bool,
+    live: Option<&'a str>,
+    pause: Duration,
+}
+
+fn held_at_the_store_lock(scratch: &super::scratch::Scratch, held: &Held<'_>) -> (Talk, Instant) {
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .envs(held.envs.iter().copied())
+        .args(held.args);
+    let state = scratch.path("state/bilbo");
+    let lock = File::open(format!("{state}/store.lock")).expect("the lock file");
+    lock.lock().expect("hold the store");
+    let writer = File::open(format!("{state}/store.writer")).expect("the writer's lock file");
+    writer.lock().expect("as a writer does");
+    let release = || {
+        writer.unlock().expect("release");
+        lock.unlock().expect("release");
+    };
+    let pause = || thread::sleep(held.pause);
+    let live: Vec<&str> = held.live.into_iter().collect();
+    let mut steps: Vec<Step<'_>> = Vec::new();
+    if held.note {
+        steps.push(Step::Type("a note typed at the terminal"));
+        steps.push(Step::End);
+    }
+    steps.push(Step::Wait(
+        "waiting for another bilbo to finish writing the store",
+    ));
+    if !live.is_empty() {
+        steps.push(Step::Screen(&live));
+    }
+    steps.push(Step::Do(&pause));
+    steps.push(Step::Do(&release));
+    let spawned = Instant::now();
+    let talk = converse_in(
+        command,
+        steps,
+        Duration::from_secs(60),
+        Options {
+            all_on_the_pty: true,
+            ..Options::default()
+        },
+    );
+    (talk, spawned)
+}
+
+fn frames_of(raw: &str, phase: &str) -> usize {
+    GLYPHS
+        .iter()
+        .map(|glyph| raw.matches(&format!("{glyph}\x1b[39m  {phase}")).count())
+        .sum()
+}
+
+#[test]
+fn remember_of_a_folder_held_at_the_lock_shows_a_live_frame_and_a_note_shows_none() {
+    let scratch = super::scratch::Scratch::new("spin-remember-folder");
+    remembered_note(&scratch);
+    scratch.write("b.md", "# Beds\n\nThe leeks are in the north bed.\n");
+    let folder = scratch.path("notes");
+    let (talk, _) = held_at_the_store_lock(
+        &scratch,
+        &Held {
+            envs: &[("BILBO_TERMINAL_SPIN_AFTER", "0ms")],
+            args: &["remember", &folder],
+            note: false,
+            live: Some("keeping 2 files"),
+            pause: Duration::ZERO,
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let raw = String::from_utf8_lossy(&talk.raw).into_owned();
+    assert!(
+        frames_of(&raw, "keeping 2 files") >= 1,
+        "a frame of the held run: {raw:?}"
+    );
+
+    let noted = super::scratch::Scratch::new("spin-remember-note");
+    remembered_note(&noted);
+    let (talk, _) = held_at_the_store_lock(
+        &noted,
+        &Held {
+            envs: &[("BILBO_TERMINAL_SPIN_AFTER", "0ms")],
+            args: &["remember", "-"],
+            note: true,
+            live: None,
+            pause: Duration::from_millis(1500),
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let raw = String::from_utf8_lossy(&talk.raw).into_owned();
+    assert!(
+        GLYPHS
+            .iter()
+            .all(|glyph| !raw.contains(&format!("{glyph}\x1b[39m  "))),
+        "a note shows no frame: {raw:?}"
+    );
+}
+
+#[test]
+fn a_frame_shows_with_the_wait_at_0ms_and_none_with_it_at_1m_while_held() {
+    let late = super::scratch::Scratch::new("spin-after");
+    remembered_note(&late);
+    let (talk, spawned) = held_at_the_store_lock(
+        &late,
+        &Held {
+            envs: &[("BILBO_TERMINAL_SPIN_AFTER", "1m")],
+            args: &["reindex"],
+            note: false,
+            live: None,
+            pause: Duration::from_millis(1500),
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let (watched, seen) = talk.stamps[0];
+    if watched < spawned + Duration::from_secs(60) {
+        let before_the_wait = String::from_utf8_lossy(&talk.raw[..seen]).into_owned();
+        assert_eq!(
+            frames_of(&before_the_wait, "rebuilding the catalog"),
+            0,
+            "no frame in what the held run had drawn before a minute: {before_the_wait:?}"
+        );
+    }
+
+    let prompt = super::scratch::Scratch::new("spin-after-zero");
+    remembered_note(&prompt);
+    let (talk, _) = held_at_the_store_lock(
+        &prompt,
+        &Held {
+            envs: &[("BILBO_TERMINAL_SPIN_AFTER", "0ms")],
+            args: &["reindex"],
+            note: false,
+            live: Some("rebuilding the catalog"),
+            pause: Duration::ZERO,
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let raw = String::from_utf8_lossy(&talk.raw).into_owned();
+    assert!(
+        frames_of(&raw, "rebuilding the catalog") >= 1,
+        "a frame at once with the wait at 0ms: {raw:?}"
     );
 }

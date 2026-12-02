@@ -79,7 +79,7 @@ impl Terminal for Unopened {
     fn spin(
         &self,
         _: std::time::Duration,
-        _: Option<std::time::Duration>,
+        _: bilbo_cli::console::terminal::Start,
         _: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         panic!("a run that asks nothing turned a spinner")

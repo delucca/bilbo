@@ -1510,7 +1510,7 @@ fn a_replay_that_fails_after_a_capture_says_how_much_it_wrote() {
     let Err(interrupted) = world.try_replay() else {
         panic!("the replay fails");
     };
-    assert_eq!(interrupted.written, 1);
+    assert_eq!(interrupted.replayed.written(), 1);
     assert!(world.summary_records(entry).is_some());
     assert_eq!(world.summary_spool.files.len(), 1);
     world.noted.fail_write = None;

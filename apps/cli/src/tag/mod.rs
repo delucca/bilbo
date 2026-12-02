@@ -83,10 +83,6 @@ pub fn no_entry(tag: &Tag, holding: Holding) -> String {
     }
 }
 
-pub fn tags_outcome(found: Vec<bilbo_store::labels::Tagged>) -> Outcome {
-    tags_outcome_holding(found, Holding::Unknown)
-}
-
 pub fn tags_outcome_holding(found: Vec<bilbo_store::labels::Tagged>, holding: Holding) -> Outcome {
     let outcome = Outcome::new(view::tags(&found, &View::PLAIN));
     let outcome = if found.is_empty() {

@@ -18,6 +18,8 @@ use rustix::termios::{
 
 use crate::console::frame;
 use crate::console::keys::{Decoder, Key, Wait};
+use crate::console::message::sanitize;
+use crate::console::outcome::Failure;
 use crate::console::theme::{
     ERASE_DOWN, ERASE_LINE, HIDE_CURSOR, LINE_START, SHOW_CURSOR, Style, WRAP_OFF, WRAP_ON, paint,
     spinner_mark, up,
@@ -78,15 +80,16 @@ pub trait Spinning {
     fn stop(self: Box<Self>) -> io::Result<()>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    Now,
+    After(Duration),
+}
+
 pub trait Terminal {
     fn open(&self, escape: Duration) -> io::Result<Box<dyn Session>>;
     fn print(&self, lines: &[String]) -> io::Result<()>;
-    fn spin(
-        &self,
-        every: Duration,
-        wait: Option<Duration>,
-        text: &str,
-    ) -> io::Result<Box<dyn Spinning>>;
+    fn spin(&self, every: Duration, start: Start, text: &str) -> io::Result<Box<dyn Spinning>>;
     fn view(&self) -> View;
 }
 
@@ -95,6 +98,10 @@ pub fn not_back(error: &io::Error) -> String {
         "the terminal could not be put back as it was: {}; run stty sane",
         bilbo_settings::fault::words(error)
     )
+}
+
+pub fn failure(error: &io::Error) -> Failure {
+    Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
 }
 
 pub fn is_persons(
@@ -220,17 +227,16 @@ impl Terminal for Tty {
         output.write_all(text.as_bytes())
     }
 
-    fn spin(
-        &self,
-        every: Duration,
-        wait: Option<Duration>,
-        text: &str,
-    ) -> io::Result<Box<dyn Spinning>> {
+    fn spin(&self, every: Duration, start: Start, text: &str) -> io::Result<Box<dyn Spinning>> {
         let (_, mut output) = self.files()?;
-        let wait_end = Instant::now() + wait.unwrap_or(Duration::ZERO);
+        let wait_end = Instant::now()
+            + match start {
+                Start::Now => Duration::ZERO,
+                Start::After(wait) => wait,
+            };
         let view = self.view;
         let (send, receive) = mpsc::channel::<Turn>();
-        let handshake = wait.is_none();
+        let handshake = start == Start::Now;
         let (ready, started) = mpsc::channel::<Option<io::Error>>();
         let latest = Arc::new(Mutex::new(text.to_owned()));
         let shared = Arc::clone(&latest);
@@ -386,7 +392,7 @@ fn pending_stop(receive: &mpsc::Receiver<Turn>) -> bool {
     }
 }
 
-fn copied(error: &io::Error) -> io::Error {
+pub fn copied(error: &io::Error) -> io::Error {
     match error.raw_os_error() {
         Some(code) => io::Error::from_raw_os_error(code),
         None => io::Error::new(error.kind(), error.to_string()),
@@ -782,6 +788,14 @@ mod tests {
                 || panic!("a pending stop is decided before a text is taken")
             ),
             Spin::Stopped
+        );
+    }
+
+    #[test]
+    fn a_terminal_failure_of_the_system_is_said_in_words() {
+        assert_eq!(
+            super::failure(&std::io::Error::from_raw_os_error(5)),
+            super::Failure::Refused("input/output error".to_owned())
         );
     }
 

@@ -298,13 +298,7 @@ impl std::error::Error for Halted {}
 #[derive(Debug)]
 pub struct Interrupted {
     pub error: Error,
-    pub notices: Vec<String>,
-    pub written: u64,
-    pub notes: u64,
-    pub tagged: u64,
-    pub tagged_ids: Vec<Id>,
-    pub summarised: u64,
-    pub retired: u64,
+    pub replayed: Replayed,
 }
 
 impl std::fmt::Display for Interrupted {
@@ -1665,16 +1659,7 @@ pub fn replay(
     };
     match replay_into(entries, &mut waiting, format, cap, &mut replayed) {
         Ok(()) => Ok(replayed),
-        Err(error) => Err(Box::new(Interrupted {
-            error,
-            written: replayed.written(),
-            notes: replayed.notes,
-            tagged: replayed.tagged,
-            tagged_ids: replayed.tagged_ids,
-            summarised: replayed.summarised,
-            retired: replayed.retired,
-            notices: replayed.notices,
-        })),
+        Err(error) => Err(Box::new(Interrupted { error, replayed })),
     }
 }
 

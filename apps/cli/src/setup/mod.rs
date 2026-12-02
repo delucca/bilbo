@@ -998,10 +998,6 @@ fn stopped(message: Message) -> Outcome {
         .with_exit(Exit::Config)
 }
 
-pub fn terminal_failure(error: &io::Error) -> Failure {
-    Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
-}
-
 fn spoken(step: &str) -> Option<String> {
     match step {
         "notes" => Some(texts::SPIN_NOTES.to_owned()),
@@ -1388,7 +1384,7 @@ fn asking(
     );
     let state = match driven {
         Ok(driven) => driven.state,
-        Err(error) => return Err(terminal_failure(&error)),
+        Err(error) => return Err(crate::console::terminal::failure(&error)),
     };
     if state.ended {
         return Ok(Outcome::new(String::new()).with_exit(Exit::Refused));
@@ -1421,8 +1417,8 @@ fn asking(
         let text = texts::spin_key(&plan::place(&state));
         Some(
             terminal
-                .spin(spin, None, &text)
-                .map_err(|e| terminal_failure(&e))?,
+                .spin(spin, crate::console::terminal::Start::Now, &text)
+                .map_err(|e| crate::console::terminal::failure(&e))?,
         )
     } else {
         None
@@ -1464,7 +1460,7 @@ fn asking(
     };
     let printed = terminal
         .print(&drawn(&said.blocks))
-        .map_err(|e| terminal_failure(&e));
+        .map_err(|e| crate::console::terminal::failure(&e));
     if !said.steps {
         return match landing {
             Landing::Stopped {
@@ -1484,7 +1480,7 @@ fn asking(
                 ..
             } => Err(failure),
             Landing::Written { .. } => erased
-                .map_err(|e| terminal_failure(&e))
+                .map_err(|e| crate::console::terminal::failure(&e))
                 .and(printed)
                 .map(|()| Outcome::new(String::new())),
         };
@@ -1508,10 +1504,14 @@ fn asking(
         }
         _ => (first, checked),
     };
-    erased.map_err(|e| terminal_failure(&e))?;
+    erased.map_err(|e| crate::console::terminal::failure(&e))?;
     let spinner = terminal
-        .spin(spin, None, texts::SPIN_NOTES)
-        .map_err(|e| terminal_failure(&e))?;
+        .spin(
+            spin,
+            crate::console::terminal::Start::Now,
+            texts::SPIN_NOTES,
+        )
+        .map_err(|e| crate::console::terminal::failure(&e))?;
     let made = Rc::new(Cell::new(false));
     let ran = {
         let starting = |step: &'static str| {
@@ -1547,7 +1547,7 @@ fn asking(
         report,
         said: notes_said,
     } = ran?;
-    stopped_spin.map_err(|e| terminal_failure(&e))?;
+    stopped_spin.map_err(|e| crate::console::terminal::failure(&e))?;
 
     let finished: Vec<String> = report
         .lines
@@ -1566,7 +1566,9 @@ fn asking(
     let end = plan::finish(step_failed || key_lost, &finished);
     let mut closing = drawn(&[end]);
     closing.push(String::new());
-    terminal.print(&closing).map_err(|e| terminal_failure(&e))?;
+    terminal
+        .print(&closing)
+        .map_err(|e| crate::console::terminal::failure(&e))?;
 
     let keep_made = match &landing {
         Landing::Written {
@@ -1663,14 +1665,6 @@ mod tests {
             Ok(Parsed::Matches(matches)) => typed::<Cli>(&root, &matches).expect_err("an error"),
             Ok(other) => panic!("{other:?}"),
         }
-    }
-
-    #[test]
-    fn a_terminal_failure_of_the_system_is_said_in_words() {
-        assert_eq!(
-            super::terminal_failure(&io::Error::from_raw_os_error(5)),
-            super::Failure::Refused("input/output error".to_owned())
-        );
     }
 
     #[test]

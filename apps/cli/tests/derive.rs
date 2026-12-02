@@ -1321,7 +1321,6 @@ fn the_span_substitution_replaces_a_duration_in_place_and_keeps_every_other_byte
 
 #[test]
 fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() {
-    use bilbo_cli::console::view::View;
     let _together = together();
     let sandbox = Sandbox::filled("derive-dropped-at-replay", false);
     let first = sandbox.session(FIRST);
@@ -1336,8 +1335,8 @@ fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() 
         held_by_the_test();
         let outcome = outcome_of(vars, &["derive"], Box::new(|_| {})).expect("an outcome");
         (
-            bilbo_cli::console::streams::written(&outcome, &View::HUMAN),
-            bilbo_cli::console::streams::written(&outcome, &View::PLAIN),
+            streams_of(&outcome, &bilbo_cli::console::view::View::HUMAN),
+            streams_of(&outcome, &bilbo_cli::console::view::View::PLAIN),
             outcome.exit_code(),
         )
     });
@@ -1414,6 +1413,7 @@ fn poisoned_remember(sandbox: &Sandbox, folder: &str) {
         &rendering,
         &runner::shared_tokenizer,
         &disk,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     let args = bilbo_cli::remember::Args {
         target: Some(PathBuf::from(sandbox.path(folder))),
@@ -1813,7 +1813,7 @@ impl bilbo_cli::console::terminal::Terminal for Watching {
     fn spin(
         &self,
         _: Duration,
-        _: Option<Duration>,
+        _: bilbo_cli::console::terminal::Start,
         text: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         self.heard
@@ -2463,6 +2463,7 @@ fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_
         &rendering,
         &runner::shared_tokenizer,
         &disk,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     let committed = |cache: &Path| bilbo_cli::lookup(cache, &settings.search);
     let note = bilbo_cli::notes();
@@ -5035,6 +5036,20 @@ fn a_dry_run_with_an_empty_list_still_gives_a_ref_its_tags_line() {
     assert!(!sandbox.derive_dir().join("tagged").exists());
 }
 
+fn streams_of(
+    outcome: &bilbo_cli::console::outcome::Outcome,
+    view: &bilbo_cli::console::view::View,
+) -> String {
+    bilbo_cli::console::streams::plan_outcome(outcome, view, view)
+        .writes
+        .into_iter()
+        .map(|emit| match emit {
+            bilbo_cli::console::streams::Emit::Stdout(text) => text,
+            bilbo_cli::console::streams::Emit::Stderr(line) => format!("{line}\n"),
+        })
+        .collect()
+}
+
 fn outcome_of(
     vars: HashMap<String, OsString>,
     args: &[&str],
@@ -6904,9 +6919,8 @@ fn seal_follow(sandbox: &Sandbox) {
     assert_eq!(run.code, 0, "{:?}", run.stderr);
 }
 
-#[test]
-fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
-    let sandbox = Sandbox::new("derive-summary-gone");
+fn a_withdrawn_file_to_retire(name: &str) -> (Sandbox, Provider, Id, Id, Vec<String>) {
+    let sandbox = Sandbox::new(name);
     sandbox.write(
         "notes/first.md",
         b"# The first\n\nThe carrots were thinned in the north bed.\n",
@@ -6954,6 +6968,21 @@ fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
     let withdrawn = sandbox.run(&["refresh"]);
     assert_eq!(withdrawn.code, 0, "{:?}", withdrawn.stderr);
     seal_follow(&sandbox);
+    (sandbox, provider, gone_id, kept_id, kept_records)
+}
+
+#[test]
+fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
+    let (piped, _provider, _, _, _) = a_withdrawn_file_to_retire("derive-summary-gone-piped");
+    let run = piped.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert!(
+        run.stderr.is_empty(),
+        "the piped run's whole standard error: {:?}",
+        run.stderr
+    );
+    let (sandbox, provider, gone_id, kept_id, kept_records) =
+        a_withdrawn_file_to_retire("derive-summary-gone");
     let provider = std::sync::Arc::new(provider);
     let run = derive_at_a_terminal(&sandbox, counted(&provider), &Slot::default());
     assert_eq!(run.code, 0);

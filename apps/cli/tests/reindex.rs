@@ -400,7 +400,14 @@ impl Sandbox {
             Some(render) => render.to_owned(),
             None => bilbo_cli::rendering(&settings).expect("the rendering"),
         };
-        let mut indexing = bilbo_cli::indexing(&settings, &readers, &rendering, load, index);
+        let mut indexing = bilbo_cli::indexing(
+            &settings,
+            &readers,
+            &rendering,
+            load,
+            index,
+            bilbo_cli::console::progress::Progress::quiet(),
+        );
         let heard = Arc::clone(said);
         indexing.progress =
             bilbo_cli::console::progress::Progress::quiet_into(Box::new(move |message| {
@@ -1062,6 +1069,7 @@ fn a_reindex_holds_the_store_from_the_catalog_to_the_commit_and_a_refresh_leaves
         &rendering,
         &bilbo_cli::tokenizer,
         &watched,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     let outcome = bilbo_cli::reindex::run(
         &bilbo_cli::reindex::Args {},
@@ -2229,6 +2237,7 @@ fn a_served_pass_says_its_moves_unless_the_store_fails() {
             &rendering,
             &bilbo_cli::tokenizer,
             &*index,
+            bilbo_cli::console::progress::Progress::quiet(),
         );
         let options = bilbo_store::segments::Options {
             hook: store_fails.then(|| -> bilbo_store::segments::Hook {
@@ -2340,6 +2349,7 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
         &rendering,
         &bilbo_cli::tokenizer,
         &refusing,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     indexing.progress = bilbo_cli::console::progress::Progress::quiet_into({
         let notices = Arc::clone(&notices);

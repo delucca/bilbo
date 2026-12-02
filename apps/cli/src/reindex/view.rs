@@ -42,10 +42,6 @@ pub fn left_out(output: &Output) -> Vec<Message> {
     kinds.chain(failed).collect()
 }
 
-pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) -> String {
-    human_with(output, milliseconds, trouble, false, view)
-}
-
 pub fn human_with(
     output: &Output,
     milliseconds: u128,
@@ -88,7 +84,7 @@ pub fn human_with(
 mod tests {
     use bilbo_search::work::Output;
 
-    use super::{human, left_out};
+    use super::{human_with, left_out};
     use crate::console::view::View;
 
     #[test]
@@ -138,37 +134,43 @@ mod tests {
 
     #[test]
     fn each_outcome_has_its_mark_and_its_first_line() {
-        let done = human(&indexed(2, 1, 0, false, 4933), 700, false, &View::HUMAN);
+        let done = human_with(
+            &indexed(2, 1, 0, false, 4933),
+            700,
+            false,
+            false,
+            &View::HUMAN,
+        );
         assert_eq!(
             done,
             "\x1b[32m◆\x1b[39m  indexed 2 entries\n   \x1b[2m1 chunk\x1b[22m\n   \x1b[2m4.8 KiB index in 0.7s\x1b[22m\n"
         );
-        let one = human(&indexed(1, 3, 0, false, 10), 0, false, &View::HUMAN);
+        let one = human_with(&indexed(1, 3, 0, false, 10), 0, false, false, &View::HUMAN);
         assert_eq!(first(&one), "\x1b[32m◆\x1b[39m  indexed 1 entry");
-        let failed = human(&indexed(2, 1, 0, true, 10), 0, false, &View::HUMAN);
+        let failed = human_with(&indexed(2, 1, 0, true, 10), 0, false, false, &View::HUMAN);
         assert_eq!(first(&failed), "\x1b[33m▲\x1b[39m  indexed 2 entries");
         assert!(failed.contains("1 failed"));
-        let empty = human(&indexed(0, 0, 0, false, 10), 0, false, &View::HUMAN);
+        let empty = human_with(&indexed(0, 0, 0, false, 10), 0, false, false, &View::HUMAN);
         assert_eq!(first(&empty), "\x1b[2m○\x1b[22m  nothing to index");
     }
 
     #[test]
     fn the_measure_line_is_whole_or_absent() {
-        let none = human(&indexed(0, 0, 0, false, 0), 0, false, &View::HUMAN);
+        let none = human_with(&indexed(0, 0, 0, false, 0), 0, false, false, &View::HUMAN);
         assert!(
             none.ends_with("   \x1b[2m0 bytes index in 0.0s\x1b[22m\n"),
             "{none:?}"
         );
-        let some = human(&indexed(1, 1, 0, false, 1), 1, false, &View::HUMAN);
+        let some = human_with(&indexed(1, 1, 0, false, 1), 1, false, false, &View::HUMAN);
         assert!(some.contains("1 byte index in 0.0s"), "{some:?}");
     }
 
     #[test]
     fn nothing_indexed_is_not_an_empty_store() {
-        let unread = human(&indexed(0, 0, 2, false, 10), 5, false, &View::HUMAN);
+        let unread = human_with(&indexed(0, 0, 2, false, 10), 5, false, false, &View::HUMAN);
         assert_eq!(first(&unread), "\x1b[2m○\x1b[22m  nothing to index");
         assert!(unread.contains("2 unread"));
-        let refused = human(&indexed(2, 1, 0, false, 10), 5, true, &View::HUMAN);
+        let refused = human_with(&indexed(2, 1, 0, false, 10), 5, true, false, &View::HUMAN);
         assert_eq!(first(&refused), "\x1b[33m▲\x1b[39m  indexed 2 entries");
         assert!(!unread.contains("kept yet"));
     }

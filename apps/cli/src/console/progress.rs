@@ -11,7 +11,7 @@ use bilbo_search::position::Position;
 use bilbo_store::id::Id;
 
 use crate::console::message::{Message, line};
-use crate::console::terminal::{Spinning, Terminal};
+use crate::console::terminal::{Spinning, Start, Terminal};
 use crate::console::text;
 use crate::console::view::View;
 
@@ -118,7 +118,7 @@ fn start_or_say(inside: &mut Inside, text: &str) {
     let left = inside
         .wait
         .saturating_sub(inside.clock.now().saturating_duration_since(inside.began));
-    match terminal.spin(inside.pace, Some(left), text) {
+    match terminal.spin(inside.pace, Start::After(left), text) {
         Ok(spinner) => {
             let shared = Arc::clone(&inside.shared);
             spinner.follow(Arc::new(move || shared.text().unwrap_or_default()));
@@ -387,7 +387,7 @@ pub(crate) mod tests {
 
     use super::{Clock, Progress, Saying};
     use crate::console::message::Message;
-    use crate::console::terminal::{Frame, Session, Spinning, Terminal};
+    use crate::console::terminal::{Frame, Session, Spinning, Start, Terminal};
     use crate::console::view::View;
 
     pub(crate) type Log = Rc<RefCell<Vec<String>>>;
@@ -444,12 +444,7 @@ pub(crate) mod tests {
         fn print(&self, _: &[String]) -> io::Result<()> {
             Ok(())
         }
-        fn spin(
-            &self,
-            every: Duration,
-            wait: Option<Duration>,
-            text: &str,
-        ) -> io::Result<Box<dyn Spinning>> {
+        fn spin(&self, every: Duration, start: Start, text: &str) -> io::Result<Box<dyn Spinning>> {
             if self.fails.get() {
                 self.log.borrow_mut().push("spin fails".to_owned());
                 return Err(io::Error::other("no spinner"));
@@ -457,7 +452,10 @@ pub(crate) mod tests {
             self.log.borrow_mut().push(format!(
                 "spin {}ms after {}ms: {text}",
                 every.as_millis(),
-                wait.map_or(0, |wait| wait.as_millis())
+                match start {
+                    Start::Now => 0,
+                    Start::After(wait) => wait.as_millis(),
+                }
             ));
             Ok(Box::new(Turning(
                 Rc::clone(&self.log),

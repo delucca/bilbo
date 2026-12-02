@@ -24,7 +24,7 @@ A view names a role, never a tone. `console/theme.rs` holds the tones and the ro
 | Tone | Its one meaning | Roles that take it |
 |---|---|---|
 | bold | the name of the thing | a help heading, a ref, a tag or an id that leads a row, a table's first column |
-| dim | second in importance, or settled | a detail line, `usage:` forms, a row's metadata, `more:` and `end:` leads, the `◇` and `○` marks, an answered block of the rail |
+| dim | second in importance, or settled | a detail line (not a literal), `usage:` forms, a row's metadata, `more:` and `end:` leads, the `◇` and `○` marks, an answered block of the rail |
 | cyan | your turn | a command to type, a key name in a hint, the open question and its bar, the `+` of the row that takes a path |
 | green | yes: done, or chosen | the `◆` mark, a checked box, a chosen option |
 | yellow | needs your attention | the `▲` mark, the head of a refusal on the rail |
@@ -54,14 +54,15 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 
 | Verb | Outcome | Mark |
 |---|---|---|
-| any | a usage error, a config error, a store or index failure | `■` on standard error (exit 2, 2, 1) |
+| any | a usage error, a config error, a store or index failure | `■` on standard error (exit 2, 2, 1); `digest` exits 0 whatever it says |
 | `remember`, `refresh` | the summary: trouble (a file refused, a follow that could not be planned or saved, a follow saved whose folder could not be synced, a close refused or failed) | `▲`, whatever its words (`▲  nothing to keep` for a pass that claimed nothing after its plan failed) |
 | | the summary: no trouble and entries kept or updated | `◆` |
 | | the summary: no trouble, files claimed and none changed | `◇  nothing new to remember` |
-| | the summary: no trouble, a pass that claimed nothing | `○  nothing to keep` |
+| | the summary: no trouble, a pass that claimed nothing | `○  nothing to keep` (a pass with trouble, such as a failed plan, is `▲` first) |
 | | a run by hand that claimed nothing | no summary; `▲  nothing to keep: no kind claims a file under <path>` on standard error, exit 1 |
 | | a follow saved beside an unchanged target | the summary stays `◇  nothing new to remember`; `◆  saved the follow in <path>` is its own line, and does not move the summary's mark |
 | | a follow saved whose folder could not be synced | `▲` on its own line, and the summary is `▲`; the exit code stays the run's own |
+| | a target that names a kind and no file of that kind is under it | `▲  nothing to keep: <kind> claims no file under <path>` by hand, exit 1; `○` for a follow of a pass |
 | | a pass whose follow's folder is not there | `○  skipped <path>: no such file or folder`, a note of the pass, exit 0 |
 | | a target that cannot be read | `■  cannot read <path>: <reason>`, exit 1 |
 | | a file refused | `▲  refused <path>: <reason>` |
@@ -71,17 +72,18 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | no write and no trouble | `◇` |
 | | a call refused or failed, the run ended early, a replay dropped work or stopped part way, calls not logged, a close refused or failed | `▲`, and the exit code is the run's own (0 when only the log failed) |
 | | derive is off | `○  derive is off: <why>` |
-| `forget` | something forgotten / only what belonged / nothing new | `◆` / `◆` / `◇`; `▲` when the close failed |
-| `tag` | tags changed / nothing changed | `◆` / `◇`; `▲` when the close failed |
+| `forget` | something forgotten / only what belonged / nothing new | `◆` / `◆` / `◇`; `▲` after a close refused or failed |
+| `tag` | tags changed / nothing changed | `◆` / `◇`; `▲` after a close refused or failed |
 | | no tag in the store | `○  no entry carries a tag`, exit 0 |
 | `recall` | a search with no hit | `○  nothing matched`, exit 1 |
+| | a page after the last | `○  nothing on page <n>: the list ended on page <m>`, exit 1 |
 | `read` | a ref that names nothing | `■`, exit 1 |
 | `config set` | a key written | `◆  set <key> in <path>` |
 | `setup` | a step in place, kept ones too | `◆` in the report |
 | | a step left out | `○` in the report |
 | | a step that failed | `■` in the report |
 
-By hand or a pass: `remember` asked to keep a folder that holds nothing says `▲` and exits 1, since the person named something. A pass that finds nothing says `○` and exits 0.
+By hand or a pass: `remember` asked to keep a folder that holds nothing says `▲` and exits 1, since the person named something. A pass that finds nothing says `○` and exits 0 when it had no trouble; a pass whose follow plan failed, with nothing claimed, says `▲  nothing to keep` and exits 1 when the pass reaches its summary; a `refresh` that finds another writer asks for another pass and exits 0 with no summary.
 
 The rail, which only questions use, has its own closed set: `◈` (cyan) the open question, `◇` (dim) an answered one, `◉` and `○` a chosen and an unchosen option, `◼` and `◻` a checked and an unchecked box, `+` (cyan) the row that takes a new line of text, and the frame `┌ │ └ ├ ╮ ╯ ─` in the block's state: dim settled, cyan your turn, yellow refused, red stopped. Some glyphs are shared on purpose: `○` is "nothing there" for an unchosen option, a step left out and an empty result; `◇` is "settled" for an answered question and a run with nothing to change; cyan is "your turn" for a command, a key and the open question. In ASCII the place tells them apart, since a mark is the first character of a line and two spaces follow it.
 
@@ -91,9 +93,9 @@ Every line a verb prints belongs to one family. A new verb picks one.
 
 | Family | Shape | Module | Used by |
 |---|---|---|---|
-| Message | mark, two spaces, text; later lines and details indented three; details dim | `console/message.rs` | every diagnostic, a usage error, every notice |
-| Summary | a message whose first line says what the run did and whose detail lines are its counts; a zero count and an empty line are left out, and a measure line is there only when its condition holds (`remember`: records were kept) and then whole, a zero as `0 bytes` or `0.0s` | `console/summary.rs` | `remember`, `refresh`, `reindex`, `derive`, `forget`, `tag --add` and `--remove` |
-| Records | what an agent reads back; the kept text is never wrapped, cut or shortened | `console/body.rs` and each verb | `recall`'s hits, `read`, `digest`'s lists |
+| Message | mark, two spaces, text; later lines and details indented three; a detail is one of three: dim words, a command with its lead (`see` dim, the command cyan, as in `see bilbo help …`), or a literal, which is painted nothing | `console/message.rs` | every diagnostic, a usage error, every notice |
+| Summary | a message whose first line says what the run did and whose detail lines are its counts; a zero count and an empty line are left out, and a measure line is there only when its condition holds and then whole, a zero as `0 bytes` or `0.0s`: `remember` and `refresh` need records kept, `reindex` always shows its measure (`0 bytes index in 0.0s` too), `derive` needs at least one call | `console/summary.rs` | `remember`, `refresh`, `reindex`, `derive`, `forget`, `tag --add` and `--remove` |
+| Records | what an agent reads back; the terminal renderer adds no wrap, cut or shortening of its own (a verb's own rules, `read --budget` among them, can cut a record before the view gets it) | `console/body.rs` and each verb | `recall`'s hits, `read`, `digest`'s lists |
 | Table | rows of columns two spaces apart, the first column bold, numbers right-aligned, no header, nothing cut | `console/table.rs` | `tag`'s listings, the rows of `derive --dry-run` |
 | Fact list | a dim key ending in `:`, then the value | `console/facts.rs` | `read`'s metadata, `derive --dry-run` |
 | Question | the rail, at most 80 columns | `console/frame.rs` | `bilbo setup`, the prompt of a bare `bilbo remember` |
@@ -111,7 +113,7 @@ Off the rail:
 - One wording for one outcome: `nothing to keep`, `nothing new to remember`, `nothing matched` and `nothing is kept yet` each name one outcome and have no variant. A line has the same words in a pipe and at a terminal: a person's line swaps `bilbo: ` for a mark. So a change to a message's text is a change of piped bytes.
 - A command to type inside a message is written whole, starting at `bilbo`, with real values where the run has them. At a terminal it is cyan. A usage form, the name of a bilbo that is running (`another bilbo derive is running`) and a `bilbo ...` inside kept text are not such commands.
 - An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`. Never the system's sentence and never `(os error N)`. A failure bilbo has no words for is said as the system says it, with the first letter of its sentence in lowercase and without the number (`(os error N)`), and nothing else of it changed. An error with no system code keeps its own words. The words around the reason stay as they were, and so does a path.
-- A store that holds no entry has its own words only when the store itself answers that it holds none, and only on the path that already says nothing was found: `read`, `forget` and `tag` end their sentence `: nothing is kept yet`; `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` when its search was withheld because no bilbo has written the store from this state folder; `reindex` says `nothing to index: nothing is kept yet` to a person when the store, asked while the run held it, holds none, the run indexed none, the follows run again at its close kept none and the close was neither refused nor failed. An empty store that has an index runs the search and `recall` says `nothing matched`. `no store at <root>`, the protection sentence of a populated store without its lock, and `nothing matched` never gain a word.
+- A store that holds no entry has its own words only when the store itself answers that it holds none, and only on the path that already says nothing was found: `read`, `forget` and `tag` end their sentence `: nothing is kept yet`; `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` when its search was withheld because no bilbo has written the store from this state folder; `reindex` says `nothing to index: nothing is kept yet` to a person when the store, asked while the run held it, holds none, the run indexed none, the follows run again at its close kept none and the close was neither refused nor failed. `recall` says `nothing matched` when its search found no hit: an empty store included, and an `--in` scope that names no entry, where nothing is ranked. A page past the end says `nothing on page <n>: the list ended on page <m>`, both for a page past the end of a list that has hits and for `--page 2` of a query with no hits (the list ended on page 1). A store whose `store.lock` is gone has its search withheld even with an index on disk, and says none of these. `no store at <root>`, the protection sentence of a populated store without its lock, and `nothing matched` never gain a word.
 
 On the rail, sentences have a capital and a period, and a question ends in `?`. An answer folded under its question and a sentence of setup's report start with a capital and take no period. Setup's report and `setup --remove`'s rows keep their approved forms. The last line of a record (`more:`, `end:`, `cut:`) belongs to the records family and says `more: the same command with --page <n>` when the command cannot be written as it was typed.
 
@@ -128,9 +130,9 @@ On the rail, sentences have a capital and a period, and a question ends in `?`. 
 | Width | a message and a summary wrap by words at the window, a wrapped line indented three; a run with no space, a quoted run, a command and a piece of data are one word each and are never broken | `wrap` |
 | A time | `YYYY-MM-DD HH:MM UTC`, the same to a pipe and to a person | `console/time.rs` |
 
-Only the rail and the spinner cut a line, with `…`, since a redrawn line must stay one line. The terminal view cuts and wraps nothing else, and adds no cut or wrap of its own to what a verb built: a verb's own rules can cut a record (`read --budget`, `recall`'s budget, which say so on their last line) or shorten a field (`digest.note.width`), and what a person may copy is otherwise whole. A value a person would type back (a key's value, an id, a record number) is bare. The plain view keeps what it printed before: `seconds 48`, `milliseconds 790`, whole numbers.
+Only the rail and the spinner cut a line, with `…`, since a redrawn line must stay one line. Messages and summaries wrap at the window. The terminal view adds no cut or wrap of its own to a record (a hit, a page, a row of the digest): a verb's own rules can cut one (`recall`'s budget writes `cut` in the hit's header; `read --budget` ends a page with its trailer line) or shorten a field (`digest.note.width`), and what a person may copy is otherwise whole. A value a person would type back (a key's value, an id, a record number) is bare. The plain view keeps what it printed before: `seconds 48`, `milliseconds 790`, whole numbers.
 
-A capture label, an id and a value from outside are pieces of data in a message: never shortened at the home folder, never broken by a wrap. A line of TOML to add by hand is a literal: never wrapped, never shortened, escaped as TOML.
+A capture label, an id and a value from outside are pieces of data in a message: never shortened at the home folder, never broken by a wrap. A line of TOML to add by hand is a literal: never wrapped, never shortened, escaped as TOML, and painted nothing, since it is the one thing the reader came to copy.
 
 ## The levels and their order
 
@@ -145,7 +147,7 @@ A notice is written when it happens. When standard output is a person's terminal
 
 ## Progress
 
-A long run shows one line on standard error: `looking for files under <path>`, `looking for files in <n> follows`, `keeping <n> files`, `indexing: <n> chunks`, `rebuilding the catalog`, `writing what an earlier run left`, `planning`, `asking the model: <n> calls made`, `writing what came back`. Only `remember <file|folder>`, `refresh`, `reindex` and `derive` show it, and only to a person: standard input and standard error are one terminal, `TERM` can draw and no agent runs bilbo. It appears after `terminal.spin_after` and is erased when the run ends. A file chosen at the bare `remember` prompt starts its progress after the rail has closed, so the time spent answering does not count toward the wait. `derive --dry-run` shows only `planning`. A `bilbo setup` that asks its questions shows what it is doing at once, with no wait, and steps that belong together can share a line. A count is redrawn at most once every `terminal.spin`.
+A long run shows one line on standard error: `looking for files under <path>`, `looking for files in <n> follows`, `keeping <n> files`, `indexing: <n> chunks`, `rebuilding the catalog`, `writing what an earlier run left`, `planning`, `asking the model: <n> calls made`, `writing what came back`. Only `remember <file|folder>`, `refresh`, `reindex` and `derive` show it, and only to a person: standard input and standard error are one terminal, `TERM` can draw and no agent runs bilbo. It appears after `terminal.spin_after` and is erased when the run ends by itself: a Ctrl-C ends it differently (see the limits). A file chosen at the bare `remember` prompt starts its progress after the rail has closed, so the time spent answering does not count toward the wait. `derive --dry-run` shows only `planning`. A `bilbo setup` that asks its questions shows what it is doing at once, with no wait, and steps that belong together can share a line. A count is redrawn at most once every `terminal.spin`.
 
 `console/progress.rs` owns it. It is also the sink for a notice a verb says while it runs: the spinner stops, the notice is written, the spinner starts again. A run with no terminal computes none of the text it would draw. The count of chunks is taken at the index and starts again at each index update; the count of calls is taken at the model and counts each call that returned, a retry too, and no entry passed over and no summary retired, which ask no model.
 
@@ -168,9 +170,10 @@ A long run shows one line on standard error: `looking for files under <path>`, `
 | rail (setup's screens, the prompt of a bare `remember`) | the escapes and closed styles, the colours of the frame, the marks and the controls, each row's kind read from where it stands in the frame (in a folder list the last row is the add row, drawn dim at rest, with a cyan `+` while typed and a yellow `▲` when refused, and every row above it is a checkbox; in a tool list every row is a checkbox), the keys line, and a line of at most 80 columns |
 | setup's report | the escapes and closed styles, each mark's and label's colour, the label column, `bilbo` commands cyan, no `1` before a plural noun |
 | `config`'s listing | the escapes and closed styles, and that only the origin is dim |
+| mixed (the dry run of `derive`: messages, facts and tables) | each section read by its own words: a line led by a mark and the lines under it are a message and get the message checks; a line that is one word and a colon is a heading and must be bold; a line of one to three lowercase words and a colon is a fact and its key must be dim; every other line is a table's row |
 | records (`recall`, `read`, `digest`), `setup --remove`'s rows, help pages | the escapes and closed styles only: their text is not bilbo's to judge, and help has its own guard |
 
-Text that comes from outside is named in the list as data: inside it the guard does not ask for a plural, a command's colour or a capital, a line that is one such text is one word to the width rule, and the end of a line inside it is not read for a period. A baseline whose details are literal (the two remedies of a refused follow) is named as such: its lines are data whole, never wrapped, and a path shown like `/notes/a (os error 2).md` is registered data, not a raw system error. Every listed view has its baseline and every baseline is listed.
+Text that comes from outside is named in the list as data: inside it the guard does not ask for a plural or a command's colour, a line that is one such text is one word to the width rule, and the end of a line inside it is not read for a period. The check of an initial capital is the exception: it reads the first word of a message whatever the list names, so a registered first word does not escape it. A baseline that ends in literal lines (the two remedies of a refused follow) is named as such, with the number of its last lines that are literal: they are unpainted, data whole, never wrapped, and a path shown like `/notes/a (os error 2).md` is registered data, not a raw system error. Every listed view has its baseline and every baseline is listed.
 
 It cannot see an outcome with no baseline, a mark that is well painted and wrong for its outcome, a sentence that is lowercase and badly worded, a plural the baselines never show at 1, or the spinner, which leaves no line (`console/progress.rs`'s unit tests and the pty tests of `tests/e2e/cli/tty.rs` hold it). Those are review's, with the outcomes above as the list to hold a change against.
 
@@ -196,4 +199,5 @@ Things the rules above do not reach:
 - **The invitation to end a note.** `Type the note, then Ctrl-D on a line of its own.` says Ctrl-D whatever end-of-input key the terminal was given. After the prompt closes, the terminal is in the mode it was found in, whatever key that mode ends input with.
 - **Width is counted in characters, not columns.** A wide character can push a wrapped line past the window; the terminal then wraps it.
 - **The home folder named alone right before `,`, `;` or `)`** is not shortened.
+- **A Ctrl-C under a spinner** kills the run by the signal with its last frame left on the line and `^C` after it, and no line feed, since bilbo takes no signal. The shell's prompt then starts on that line unless the shell moves it (zsh does, bash does not).
 - **A terminal its person stopped with Ctrl-S** blocks every program that writes to it. A run with progress waits for the terminal to be resumed before it erases its last frame and ends.

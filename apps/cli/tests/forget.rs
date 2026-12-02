@@ -560,6 +560,7 @@ fn a_served_pass_says_its_passed_over_line_unless_the_store_fails_at_the_close()
             &rendering,
             &runner::shared_tokenizer,
             &disk,
+            bilbo_cli::console::progress::Progress::quiet(),
         );
         let options = Options {
             hook: store_fails.then(|| -> bilbo_store::segments::Hook {
@@ -1513,7 +1514,7 @@ impl bilbo_cli::console::terminal::Terminal for Untouched {
     fn spin(
         &self,
         _: std::time::Duration,
-        _: Option<std::time::Duration>,
+        _: bilbo_cli::console::terminal::Start,
         _: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         self.0.set(self.0.get() + 1);
@@ -1575,4 +1576,113 @@ fn a_scratch_root_that_is_taken_is_refused_and_keeps_what_it_holds() {
     );
     assert_eq!(fs::read(&sentinel).expect("the sentinel stays"), b"kept");
     let _ = fs::remove_dir_all(&taken);
+}
+
+type Spun = (
+    std::time::Duration,
+    bilbo_cli::console::terminal::Start,
+    std::time::Instant,
+);
+type Handed = Rc<std::cell::RefCell<Vec<Spun>>>;
+
+struct Pace(Handed);
+
+struct Idle;
+
+impl bilbo_cli::console::terminal::Spinning for Idle {
+    fn say(&self, _: &str) {}
+
+    fn follow(&self, _: bilbo_cli::console::terminal::Source) {}
+
+    fn stop(self: Box<Self>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl bilbo_cli::console::terminal::Terminal for Pace {
+    fn open(
+        &self,
+        _: std::time::Duration,
+    ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Session>> {
+        Err(io::Error::other("no session"))
+    }
+
+    fn print(&self, _: &[String]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn spin(
+        &self,
+        every: std::time::Duration,
+        start: bilbo_cli::console::terminal::Start,
+        _: &str,
+    ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
+        self.0
+            .borrow_mut()
+            .push((every, start, std::time::Instant::now()));
+        Ok(Box::new(Idle))
+    }
+
+    fn view(&self) -> bilbo_cli::console::view::View {
+        bilbo_cli::console::view::View::PLAIN
+    }
+}
+
+#[test]
+fn the_two_terminal_keys_are_the_pace_and_the_wait_a_runs_spinner_is_handed() {
+    use std::time::Duration;
+
+    use bilbo_cli::console::terminal::Start;
+    let sandbox = Sandbox::new("pace_and_wait");
+    fs::write(
+        sandbox.dir.join("config/config.toml"),
+        format!(
+            "terminal.spin = \"250ms\"\nterminal.spin_after = \"5s\"\n\n[[follow]]\npath = \"{}\"\nkind = \"markdown\"\n",
+            sandbox.notes().display()
+        ),
+    )
+    .expect("a config file");
+    write(&sandbox.notes().join("a.md"), b"# A\n\nthe first\n");
+    let target = sandbox.notes().display().to_string();
+    for args in [vec!["reindex"], vec!["refresh"], vec!["remember", &target]] {
+        let handed: Handed = Rc::default();
+        let before = std::time::Instant::now();
+        let vars = sandbox.vars();
+        let argv: Vec<OsString> = std::iter::once("bilbo")
+            .chain(args.iter().copied())
+            .map(OsString::from)
+            .collect();
+        let mut env = Env {
+            terminal: Some(Rc::new(Pace(Rc::clone(&handed)))),
+            var: Rc::new(move |name| vars.get(name).cloned()),
+            stdin: Box::new(io::empty()),
+            who: Who::Person,
+            program: None,
+            notice: Box::new(|_| {}),
+        };
+        let settings = settings::load(
+            &*env.var,
+            &|path| fs::read(path),
+            &bilbo_cli::kind_keys(),
+            &bilbo_cli::provider_keys(),
+        )
+        .map_err(Failure::from);
+        let _ = bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, &tune);
+        let first = *handed
+            .borrow()
+            .first()
+            .unwrap_or_else(|| panic!("{args:?} started no spinner"));
+        assert_eq!(first.0, Duration::from_millis(250), "{args:?}: the pace");
+        let Start::After(left) = first.1 else {
+            panic!(
+                "{args:?}: a run waits before its first frame, not {:?}",
+                first.1
+            );
+        };
+        let spent = first.2.saturating_duration_since(before);
+        assert!(
+            left <= Duration::from_secs(5) && left >= Duration::from_secs(5).saturating_sub(spent),
+            "{args:?}: what is left of terminal.spin_after is {left:?}, with {spent:?} spent before the spinner was handed"
+        );
+    }
 }

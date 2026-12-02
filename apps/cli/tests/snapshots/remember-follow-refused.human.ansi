@@ -1,5 +1,5 @@
 [31m■[39m  cannot save the follow in /home/me/.config/bilbo/config.toml: it is a
    symbolic link; add these lines to it:
-   [2m[[follow]][22m
-   [2mpath = "/home/me/notes/garden"[22m
-   [2mkind = "markdown"[22m
+   [[follow]]
+   path = "/home/me/notes/garden"
+   kind = "markdown"

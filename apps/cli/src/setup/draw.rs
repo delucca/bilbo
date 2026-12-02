@@ -38,14 +38,6 @@ pub fn safe_block(view: &View, block: &Block) -> Block {
     }
 }
 
-fn marked(view: &View, text: String) -> String {
-    if view.paint {
-        text
-    } else {
-        format!("{text}  {}", Glyph::Marked.text(view.unicode))
-    }
-}
-
 pub fn render(s: &State, view: &View) -> Frame {
     let history: Vec<Vec<String>> = s
         .hist
@@ -96,7 +88,7 @@ pub fn render(s: &State, view: &View) -> Frame {
                 let label = line(view, &format!("{}{hint}", row.label));
                 let mut text = frame::list_row(view, asking, row.on, &label, here);
                 if here && !view.paint {
-                    text = marked(view, text);
+                    text = frame::marked(view, text);
                 }
                 lines.push(text);
                 if here {
@@ -140,7 +132,7 @@ pub fn render(s: &State, view: &View) -> Frame {
                 let here = at == s.way;
                 let mut text = frame::choice_row(view, asking, here, &line(view, &account.text));
                 if here {
-                    text = marked(view, text);
+                    text = frame::marked(view, text);
                     mark = Some(lines.len());
                     focus = Some((lines.len(), lines.len() + 1));
                 }
@@ -217,19 +209,7 @@ fn add_row(s: &State, view: &View, asking: Asking) -> AddRow {
         ));
         return out;
     }
-    let ellipsis = Glyph::Ellipsis.text(view.unicode);
-    let room = frame::ADD_ROW;
-    let escaped = line(view, &s.text);
-    let count = escaped.chars().count();
-    let shown_text = if count <= room {
-        escaped
-    } else {
-        let keep = room - ellipsis.chars().count();
-        format!(
-            "{ellipsis}{}",
-            escaped.chars().skip(count - keep).collect::<String>()
-        )
-    };
+    let shown_text = frame::tail(view, &line(view, &s.text), frame::ADD_ROW);
     let hits = folders::state_hits(s);
     let shown = folders::shown_hits(&hits, s.now.most, s.err.is_some(), &s.text);
     let pick = (shown > 0).then(|| s.mark % shown);
@@ -296,7 +276,8 @@ fn add_row(s: &State, view: &View, asking: Asking) -> AddRow {
             };
             let name = frame::cut(view, &line(view, &format!("{}/", hit.name)), room);
             if Some(at) == pick {
-                out.lines.push(marked(view, format!("{bar}      {name}")));
+                out.lines
+                    .push(frame::marked(view, format!("{bar}      {name}")));
                 out.mark = Some(out.lines.len() - 1);
             } else {
                 out.lines

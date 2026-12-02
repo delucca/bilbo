@@ -4,7 +4,7 @@ use bilbo_store::labels::{By, Tagged};
 use crate::console::message::line;
 use crate::console::summary::Summary;
 use crate::console::table::{Cell, Role, rows};
-use crate::console::text::count;
+use crate::console::text::{count, group as group_digits};
 use crate::console::theme::Mark;
 use crate::console::view::View;
 
@@ -15,31 +15,14 @@ fn table(view: &View, table: &[Vec<Cell>]) -> String {
         .collect()
 }
 
-pub fn tags(items: &[Tagged], view: &View) -> String {
-    if view.human {
-        let mut found: Vec<Vec<Cell>> = Vec::new();
-        let mut at = 0;
-        while at < items.len() {
-            let tag = &items[at].tag;
-            let kinds: Vec<&Tagged> = items[at..]
-                .iter()
-                .take_while(|item| item.tag == *tag)
-                .collect();
-            let entries: u64 = kinds.iter().map(|item| item.entries).sum();
-            let by_kind: Vec<String> = kinds
-                .iter()
-                .map(|item| format!("{} {}", item.kind, item.entries))
-                .collect();
-            found.push(vec![
-                Cell::new(Role::Name, tag.to_string()),
-                Cell::count(entries, "entry", "entries"),
-                Cell::new(Role::Meta, by_kind.join(", ")),
-            ]);
-            at += kinds.len();
-        }
-        return table(view, &found);
-    }
-    let mut text = String::new();
+struct Group<'a> {
+    tag: String,
+    kinds: Vec<&'a Tagged>,
+    entries: u64,
+}
+
+fn grouped(items: &[Tagged]) -> Vec<Group<'_>> {
+    let mut found = Vec::new();
     let mut at = 0;
     while at < items.len() {
         let tag = &items[at].tag;
@@ -47,18 +30,66 @@ pub fn tags(items: &[Tagged], view: &View) -> String {
             .iter()
             .take_while(|item| item.tag == *tag)
             .collect();
-        let entries: u64 = kinds.iter().map(|item| item.entries).sum();
-        let by_kind: Vec<String> = kinds
-            .iter()
-            .map(|item| format!("{} {}", line(view, &item.kind), item.entries))
-            .collect();
-        text.push_str(&format!(
-            "{tag}\t{entries} entries\t{}\n",
-            by_kind.join(", ")
-        ));
         at += kinds.len();
+        found.push(Group {
+            tag: tag.to_string(),
+            entries: kinds.iter().map(|item| item.entries).sum(),
+            kinds,
+        });
     }
-    text
+    found
+}
+
+pub fn tags(items: &[Tagged], view: &View) -> String {
+    let groups = grouped(items);
+    if view.human {
+        let found: Vec<Vec<Cell>> = groups
+            .iter()
+            .map(|group| {
+                let by_kind: Vec<String> = group
+                    .kinds
+                    .iter()
+                    .map(|item| format!("{} {}", item.kind, group_digits(item.entries)))
+                    .collect();
+                vec![
+                    Cell::new(Role::Name, group.tag.clone()),
+                    Cell::count(group.entries, "entry", "entries"),
+                    Cell::new(Role::Meta, by_kind.join(", ")),
+                ]
+            })
+            .collect();
+        return table(view, &found);
+    }
+    groups
+        .iter()
+        .map(|group| {
+            let by_kind: Vec<String> = group
+                .kinds
+                .iter()
+                .map(|item| format!("{} {}", line(view, &item.kind), item.entries))
+                .collect();
+            format!(
+                "{}\t{} entries\t{}\n",
+                group.tag,
+                group.entries,
+                by_kind.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn by_word(by: By) -> &'static str {
+    match by {
+        By::Person => "person",
+        By::Model => "model",
+    }
+}
+
+fn capture_of(carrier: &Carrier, shown: impl Fn(&str) -> String) -> String {
+    carrier
+        .capture
+        .as_ref()
+        .map_or_else(|| "-".to_owned(), |label| shown(label.as_str()))
 }
 
 pub fn entries(carriers: &[Carrier], view: &View) -> String {
@@ -69,20 +100,8 @@ pub fn entries(carriers: &[Carrier], view: &View) -> String {
                 vec![
                     Cell::new(Role::Name, carrier.id.to_string()),
                     Cell::new(Role::Plain, carrier.kind.clone()),
-                    Cell::new(
-                        Role::Plain,
-                        carrier
-                            .capture
-                            .as_ref()
-                            .map_or_else(|| "-".to_owned(), |label| label.as_str().to_owned()),
-                    ),
-                    Cell::new(
-                        Role::Meta,
-                        match carrier.by {
-                            By::Person => "person",
-                            By::Model => "model",
-                        },
-                    ),
+                    Cell::new(Role::Plain, capture_of(carrier, str::to_owned)),
+                    Cell::new(Role::Meta, by_word(carrier.by)),
                 ]
             })
             .collect();
@@ -91,18 +110,12 @@ pub fn entries(carriers: &[Carrier], view: &View) -> String {
     carriers
         .iter()
         .map(|carrier| {
-            let capture = carrier
-                .capture
-                .as_ref()
-                .map_or_else(|| "-".to_owned(), |label| line(view, label.as_str()));
-            let by = match carrier.by {
-                By::Person => "person",
-                By::Model => "model",
-            };
             format!(
-                "{}\t{}\t{capture}\t{by}\n",
+                "{}\t{}\t{}\t{}\n",
                 carrier.id,
-                line(view, &carrier.kind)
+                line(view, &carrier.kind),
+                capture_of(carrier, |label| line(view, label)),
+                by_word(carrier.by)
             )
         })
         .collect()
@@ -188,6 +201,21 @@ mod tests {
         assert!(!shown.contains('\t') && !shown.contains("1 entries"));
         let plain = tags(&items, &View::PLAIN);
         assert!(plain.contains("tag:shed\t1 entries\tmarkdown 1\n"));
+    }
+
+    #[test]
+    fn a_kinds_count_in_a_human_row_is_grouped_and_in_a_plain_row_is_not() {
+        let items = [
+            tagged("garden", "markdown", 1412),
+            tagged("garden", "session", 2000),
+        ];
+        let human = tags(&items, &View::HUMAN);
+        assert!(human.contains("markdown 1,412, session 2,000"), "{human:?}");
+        assert!(human.contains("3,412 entries"), "{human:?}");
+        assert_eq!(
+            tags(&items, &View::PLAIN),
+            "tag:garden\t3412 entries\tmarkdown 1412, session 2000\n"
+        );
     }
 
     #[test]

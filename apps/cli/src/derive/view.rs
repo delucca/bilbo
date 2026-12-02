@@ -50,13 +50,6 @@ impl Committed {
         self.tagged.extend(replayed.tagged_ids.iter().copied());
     }
 
-    pub fn interrupted(&mut self, interrupted: &bilbo_derive::run::Interrupted) {
-        self.notes += interrupted.notes;
-        self.summaries += interrupted.summarised;
-        self.retired += interrupted.retired;
-        self.tagged.extend(interrupted.tagged_ids.iter().copied());
-    }
-
     pub fn changed(&self) -> bool {
         self.notes + self.summaries + self.retired > 0 || !self.tagged.is_empty()
     }
@@ -284,10 +277,6 @@ impl EntryRow {
         }
     }
 
-    pub fn line(&self) -> String {
-        self.line_in(&kept)
-    }
-
     fn line_in(&self, field: Field<'_>) -> String {
         let holder = self
             .holder
@@ -347,10 +336,6 @@ pub struct TagsRow {
 }
 
 impl TagsRow {
-    pub fn line(&self) -> String {
-        self.line_in(&kept)
-    }
-
     fn line_in(&self, field: Field<'_>) -> String {
         format!(
             "tags\t{}\t{}\t{}",
@@ -371,10 +356,6 @@ impl TagsRow {
                 .join(",")
         }
     }
-}
-
-pub fn tags_line(tags: &TagsDry) -> String {
-    tags_line_in(tags, &kept)
 }
 
 fn tags_line_in(tags: &TagsDry, field: Field<'_>) -> String {
@@ -428,17 +409,9 @@ pub struct SummaryRow {
 }
 
 impl SummaryRow {
-    pub fn line(&self) -> String {
-        self.line_in(&kept)
-    }
-
     fn line_in(&self, field: Field<'_>) -> String {
         format!("summary\t{}\t{}", self.entry, field(&self.state))
     }
-}
-
-pub fn summaries_line(summaries: &SummariesDry) -> String {
-    summaries_line_in(summaries, &kept)
 }
 
 fn summaries_line_in(summaries: &SummariesDry, field: Field<'_>) -> String {
@@ -581,7 +554,13 @@ fn table(view: &View, heading: &str, table: &[Vec<Cell>]) -> Vec<String> {
     found
 }
 
-pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    Whole,
+    OffOnly,
+}
+
+pub fn dry_human(dry: &Dry, view: &View, lines: Lines) -> Vec<String> {
     let mut found = Vec::new();
     if !dry.off.is_empty() {
         let mut off = Message::made_of(
@@ -613,7 +592,7 @@ pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
         kinds.join(", ")
     };
     found.push(fact(view, "kinds", &kinds));
-    if !whole {
+    if lines == Lines::OffOnly {
         return found;
     }
     let by = if dry.by_scope {
@@ -779,8 +758,8 @@ mod tests {
     use bilbo_store::id::Id;
 
     use super::{
-        Dry, EntryRow, KindRow, NotDue, Noted, counts, dry_human, lines, lines_for_agent, plain,
-        sentence, stopped, summary_what, tail, what, why_after,
+        Dry, EntryRow, KindRow, Lines, NotDue, Noted, counts, dry_human, lines, lines_for_agent,
+        plain, sentence, stopped, summary_what, tail, what, why_after,
     };
     use crate::console::view::View;
 
@@ -1014,7 +993,7 @@ mod tests {
 
     #[test]
     fn the_dry_run_is_a_message_a_fact_list_and_tables() {
-        let shown = dry_human(&full(), &at_home(), true);
+        let shown = dry_human(&full(), &at_home(), Lines::Whole);
         assert_eq!(
             shown[0],
             "\x1b[2m○\x1b[22m  derive is off; a run would send nothing"
@@ -1031,7 +1010,7 @@ mod tests {
         let mut big = full();
         big.tokens = 380_122;
         assert!(
-            dry_human(&big, &at_home(), true)
+            dry_human(&big, &at_home(), Lines::Whole)
                 .iter()
                 .any(|row| row.contains("380,122 tokens of records"))
         );
@@ -1054,7 +1033,7 @@ mod tests {
 
     #[test]
     fn every_shape_of_a_dry_run_has_its_view() {
-        let shown = dry_human(&full(), &at_home(), true);
+        let shown = dry_human(&full(), &at_home(), Lines::Whole);
         let reasons = shown
             .iter()
             .filter(|row| row.starts_with("   \x1b[2m") && !row.contains("entries"))
@@ -1071,17 +1050,17 @@ mod tests {
         }
         assert!(shown.contains(&"\x1b[1mtags:\x1b[22m".to_owned()));
         assert!(shown.contains(&"\x1b[1msummaries:\x1b[22m".to_owned()));
-        let untrusted = dry_human(&full(), &at_home(), false);
+        let untrusted = dry_human(&full(), &at_home(), Lines::OffOnly);
         assert_eq!(untrusted.len(), 5);
         assert!(untrusted[4].starts_with("\x1b[2mkinds:\x1b[22m"));
         let mut quiet = full();
         quiet.off.clear();
-        let untrusted = dry_human(&quiet, &at_home(), false);
+        let untrusted = dry_human(&quiet, &at_home(), Lines::OffOnly);
         assert_eq!(untrusted.len(), 1);
         assert!(untrusted[0].starts_with("\x1b[2mkinds:\x1b[22m"));
         let mut none = full();
         none.tags = Some(super::TagsDry::default());
-        assert!(dry_human(&none, &at_home(), true).contains(
+        assert!(dry_human(&none, &at_home(), Lines::Whole).contains(
             &"\x1b[2mtags:\x1b[22m none to pick from: derive.tags.pick is empty".to_owned()
         ));
     }
@@ -1092,7 +1071,7 @@ mod tests {
         dry.off.clear();
         dry.kinds[0].origin = Origin::File(PathBuf::from("/home/me other/rules"));
         dry.not_due.belongs = 1;
-        let one = dry_human(&dry, &at_home(), true);
+        let one = dry_human(&dry, &at_home(), Lines::Whole);
         assert!(
             one[0].contains("markdown (/home/me other/rules, 4c1a70b9e2d355f0)"),
             "{one:?}"
@@ -1105,7 +1084,7 @@ mod tests {
         assert!(lines(&dry).contains(&"not due: 1 belong to another entry".to_owned()));
         dry.not_due.belongs = 9;
         dry.kinds[0].origin = Origin::File(PathBuf::from("/home/me/rules"));
-        let nine = dry_human(&dry, &at_home(), true);
+        let nine = dry_human(&dry, &at_home(), Lines::Whole);
         assert!(nine[0].contains("(~/rules, "), "{nine:?}");
         assert!(
             nine.iter()
@@ -1166,7 +1145,7 @@ mod tests {
 
     #[test]
     fn the_dry_runs_numbers_take_the_count_rule() {
-        let shown = dry_human(&full(), &at_home(), true);
+        let shown = dry_human(&full(), &at_home(), Lines::Whole);
         assert!(shown.contains(
             &"\x1b[2mthis run:\x1b[22m 1 call for 1 entry, 1 token of records to send (derive.calls 20)"
                 .to_owned()
@@ -1200,7 +1179,7 @@ mod tests {
             Origin::File(PathBuf::from("/home/me/s\u{1b}x.txt")),
             "7fdf".to_owned(),
         );
-        let person = dry_human(&dry, &at_home(), true).join("\n");
+        let person = dry_human(&dry, &at_home(), Lines::Whole).join("\n");
         assert!(!person.contains("\u{1b}[31m") && !person.contains("\u{1b}[2J"));
         assert!(!person.contains('\u{202e}'));
         assert!(
@@ -1264,7 +1243,7 @@ mod tests {
                     notes: 12,
                 },
             )
-            .line();
+            .line_in(&super::kept);
             assert_eq!(line, format!("entry\t{parent}\t{text}\t{notes}\t12"));
             assert_eq!(line.split('\t').count(), 5);
         }
@@ -1277,7 +1256,7 @@ mod tests {
                     notes: 0
                 }
             )
-            .line(),
+            .line_in(&super::kept),
             format!("entry\t{parent}\tcovered\t-\t0")
         );
     }
@@ -1375,7 +1354,7 @@ mod tests {
 
     #[test]
     fn the_dry_runs_tags_line_has_its_two_forms_its_instruction_and_its_model() {
-        use super::{TagsDry, tags_line};
+        use super::{TagsDry, tags_line_in};
         let mut tags = TagsDry {
             due: 37,
             calls: 16,
@@ -1385,7 +1364,7 @@ mod tests {
             ..TagsDry::default()
         };
         assert_eq!(
-            tags_line(&tags),
+            tags_line_in(&tags, &super::kept),
             "tags: 37 entries due; this run 16 calls, 17212 tokens of notes to send; 5 tags to pick from; instruction (built in, a5d31572b3105b1b)"
         );
         tags.instruction = Some((
@@ -1394,11 +1373,11 @@ mod tests {
         ));
         tags.model = Some("claude-haiku-5-5".to_owned());
         assert_eq!(
-            tags_line(&tags),
+            tags_line_in(&tags, &super::kept),
             "tags: 37 entries due; this run 16 calls, 17212 tokens of notes to send; 5 tags to pick from; instruction (/home/me/notes/tags.txt, 4c1a70b9e2d355f0); model claude-haiku-5-5"
         );
         assert_eq!(
-            tags_line(&TagsDry::default()),
+            tags_line_in(&TagsDry::default(), &super::kept),
             "tags: none to pick from: derive.tags.pick is empty"
         );
     }
@@ -1429,7 +1408,7 @@ mod tests {
                 state: "due".to_owned(),
                 held: vec!["a".to_owned(), "b".to_owned()]
             }
-            .line(),
+            .line_in(&super::kept),
             format!("tags\t{entry}\tdue\ta,b")
         );
         assert_eq!(
@@ -1438,7 +1417,7 @@ mod tests {
                 state: "asked".to_owned(),
                 held: Vec::new()
             }
-            .line(),
+            .line_in(&super::kept),
             format!("tags\t{entry}\tasked\t-")
         );
         assert_eq!(
@@ -1447,7 +1426,7 @@ mod tests {
                 state: super::NONE_TO_PICK.to_owned(),
                 held: vec!["garden".to_owned()]
             }
-            .line(),
+            .line_in(&super::kept),
             format!("tags\t{entry}\tnot due: none to pick from\tgarden")
         );
     }
@@ -1492,7 +1471,7 @@ mod tests {
 
     #[test]
     fn the_summaries_line_counts_what_is_due_and_names_the_instruction() {
-        use super::{SummariesDry, SummaryRow, summaries_line};
+        use super::{SummariesDry, SummaryRow, summaries_line_in};
         let mut summaries = SummariesDry {
             due: 731,
             calls: 6,
@@ -1501,7 +1480,7 @@ mod tests {
             rows: Vec::new(),
         };
         assert_eq!(
-            summaries_line(&summaries),
+            summaries_line_in(&summaries, &super::kept),
             "summaries: 731 entries due; this run 6 calls, 14210 tokens to send; instruction (built in, 7fdf9f0d93f443e3)"
         );
         summaries.instruction = (
@@ -1509,7 +1488,7 @@ mod tests {
             "4c1a70b9e2d355f0".to_owned(),
         );
         assert_eq!(
-            summaries_line(&summaries),
+            summaries_line_in(&summaries, &super::kept),
             "summaries: 731 entries due; this run 6 calls, 14210 tokens to send; instruction (/home/me/notes/summary.txt, 4c1a70b9e2d355f0)"
         );
         let entry = Id::from_bytes([1; 16]);
@@ -1518,7 +1497,7 @@ mod tests {
                 entry,
                 state: "due".to_owned()
             }
-            .line(),
+            .line_in(&super::kept),
             format!("summary\t{entry}\tdue")
         );
     }

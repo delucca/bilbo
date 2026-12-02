@@ -163,10 +163,6 @@ pub fn usage_lines(command: &mut Command) -> Vec<String> {
         .collect()
 }
 
-pub fn reason(root: &Command, error: &clap::Error, verb_named: bool) -> String {
-    reason_said(root, error, verb_named).text
-}
-
 fn quoted_reason(head: &str, value: &str, tail: &str) -> Message {
     Message::made_of(
         Mark::Error,

@@ -146,27 +146,6 @@ fn hint(s: &State) -> &'static str {
     }
 }
 
-fn marked(view: &View, text: String) -> String {
-    if view.paint {
-        text
-    } else {
-        format!("{text}  {}", Glyph::Marked.text(view.unicode))
-    }
-}
-
-fn tail(view: &View, text: &str, room: usize) -> String {
-    let count = text.chars().count();
-    if count <= room {
-        return text.to_owned();
-    }
-    let ellipsis = Glyph::Ellipsis.text(view.unicode);
-    let keep = room.saturating_sub(ellipsis.chars().count());
-    format!(
-        "{ellipsis}{}",
-        text.chars().skip(count - keep).collect::<String>()
-    )
-}
-
 fn folds(view: &View, s: &State) -> Vec<Vec<String>> {
     let mut blocks = vec![Block::Title(TITLE.to_owned())];
     blocks.extend(s.folded.iter().map(|(question, answer)| Block::Fold {
@@ -202,7 +181,7 @@ pub fn render(s: &State, view: &View) -> Frame {
             for (at, name) in CHOICES.iter().enumerate() {
                 let row = frame::choice_row(view, asking, at == s.at, name);
                 if at == s.at {
-                    lines.push(marked(view, row));
+                    lines.push(frame::marked(view, row));
                     marking = Some(lines.len() - 1);
                     focus = lines.len() - 1..lines.len();
                 } else {
@@ -234,7 +213,7 @@ pub fn render(s: &State, view: &View) -> Frame {
             } else {
                 lines.push(format!("{}  {WHICH}", asking.lead(view)));
             }
-            let shown = tail(view, &line(view, &s.text), frame::BODY);
+            let shown = frame::tail(view, &line(view, &s.text), frame::BODY);
             let before = format!("{bar}  {shown}");
             lines.push(before.clone());
             cursor = Some(Cursor {
@@ -271,7 +250,7 @@ pub fn end_line(view: &View, end: &End, typed_text: &str) -> Vec<String> {
         End::File(_) => {
             let shown = line(view, typed_text);
             let room = frame::BODY - "Keeping .".len();
-            format!("Keeping {}.", tail(view, &shown, room))
+            format!("Keeping {}.", frame::tail(view, &shown, room))
         }
     };
     Block::End(text).lines(view)
@@ -306,16 +285,14 @@ fn turn(
     }
 }
 
-fn failed(error: &io::Error) -> Failure {
-    Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
-}
-
 fn converse(
     terminal: &dyn Terminal,
     escape: Duration,
     var: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<State, Failure> {
-    let mut session = terminal.open(escape).map_err(|error| failed(&error))?;
+    let mut session = terminal
+        .open(escape)
+        .map_err(|error| terminal::failure(&error))?;
     let view = terminal.view();
     let (state, looped) = turn(&mut *session, &view, var);
     let closed = session.close();
@@ -328,11 +305,11 @@ fn converse(
         return Ok(state);
     }
     closed.map_err(|error| Failure::Refused(sanitize(&terminal::not_back(&error))))?;
-    looped.map_err(|error| failed(&error))?;
+    looped.map_err(|error| terminal::failure(&error))?;
     if let Some(end) = &state.end {
         terminal
             .print(&end_line(&view, end, &state.text))
-            .map_err(|error| failed(&error))?;
+            .map_err(|error| terminal::failure(&error))?;
     }
     Ok(state)
 }
@@ -799,7 +776,7 @@ mod tests {
         fn spin(
             &self,
             _every: Duration,
-            _wait: Option<Duration>,
+            _wait: crate::console::terminal::Start,
             _text: &str,
         ) -> io::Result<Box<dyn Spinning>> {
             Ok(Box::new(Quiet))

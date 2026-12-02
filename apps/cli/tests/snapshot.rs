@@ -520,7 +520,14 @@ fn a_removals_rows_as_setup_prints_them() {
 }
 
 fn streams(outcome: &bilbo_cli::console::outcome::Outcome, view: &View) -> String {
-    bilbo_cli::console::streams::written(outcome, view)
+    bilbo_cli::console::streams::plan_outcome(outcome, view, view)
+        .writes
+        .into_iter()
+        .map(|emit| match emit {
+            bilbo_cli::console::streams::Emit::Stdout(text) => text,
+            bilbo_cli::console::streams::Emit::Stderr(line) => format!("{line}\n"),
+        })
+        .collect()
 }
 
 fn tag_carriers() -> Vec<bilbo_entries::tag::Carrier> {
@@ -1123,7 +1130,7 @@ fn the_reindex_output_in_the_plain_view() {
 #[test]
 fn the_reindex_output_on_a_terminal() {
     assert_eq!(
-        bilbo_cli::reindex::view::human(&reindexed(), 811_190, false, &View::HUMAN),
+        bilbo_cli::reindex::view::human_with(&reindexed(), 811_190, false, false, &View::HUMAN),
         include_str!("snapshots/reindex-output.human.ansi")
     );
 }
@@ -1628,7 +1635,9 @@ fn dry_human_text(dry: &bilbo_cli::derive::view::Dry) -> String {
         home: Some("/home/me"),
         ..View::HUMAN
     };
-    let mut text = bilbo_cli::derive::view::dry_human(dry, &view, true).join("\n");
+    let mut text =
+        bilbo_cli::derive::view::dry_human(dry, &view, bilbo_cli::derive::view::Lines::Whole)
+            .join("\n");
     text.push('\n');
     text
 }
@@ -1845,10 +1854,12 @@ fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
         include_str!("snapshots/derive-dry-run-rows.human.ansi")
     );
     assert_eq!(
-        bilbo_cli::derive::dry_outcome(dry.clone(), true).stdout(&View::PLAIN),
+        bilbo_cli::derive::dry_outcome(dry.clone(), bilbo_cli::derive::view::Lines::Whole)
+            .stdout(&View::PLAIN),
         include_str!("snapshots/derive-dry-run-rows.txt")
     );
-    let untrusted = bilbo_cli::derive::dry_outcome(dry.clone(), false);
+    let untrusted =
+        bilbo_cli::derive::dry_outcome(dry.clone(), bilbo_cli::derive::view::Lines::OffOnly);
     assert_eq!(
         untrusted.stdout(&View::HUMAN),
         include_str!("snapshots/derive-dry-run-untrusted.human.ansi")
@@ -1861,7 +1872,7 @@ fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
         off: vec!["derive.enabled is false".to_owned()],
         ..dry
     };
-    let untrusted = bilbo_cli::derive::dry_outcome(off, false);
+    let untrusted = bilbo_cli::derive::dry_outcome(off, bilbo_cli::derive::view::Lines::OffOnly);
     assert_eq!(
         untrusted.stdout(&View::HUMAN),
         include_str!("snapshots/derive-dry-run-untrusted-off.human.ansi")
@@ -2848,7 +2859,7 @@ fn the_summaries_of_reindex_on_a_terminal() {
         index_bytes: 4710,
     };
     assert_eq!(
-        bilbo_cli::reindex::view::human(&done, 794, false, &View::HUMAN),
+        bilbo_cli::reindex::view::human_with(&done, 794, false, false, &View::HUMAN),
         include_str!("snapshots/reindex-done.human.ansi")
     );
     assert_eq!(
@@ -2863,7 +2874,7 @@ fn the_summaries_of_reindex_on_a_terminal() {
         index_bytes: 4710,
     };
     assert_eq!(
-        bilbo_cli::reindex::view::human(&unread, 794, false, &View::HUMAN),
+        bilbo_cli::reindex::view::human_with(&unread, 794, false, false, &View::HUMAN),
         include_str!("snapshots/reindex-unread-only.human.ansi")
     );
     assert_eq!(
@@ -3063,7 +3074,8 @@ fn the_empty_note_says_only_its_diagnostic() {
 
 #[test]
 fn no_tag_says_nothing_there() {
-    let outcome = bilbo_cli::tag::tags_outcome(Vec::new());
+    let outcome =
+        bilbo_cli::tag::tags_outcome_holding(Vec::new(), bilbo_store::segments::Holding::Unknown);
     assert_eq!(outcome.exit_code(), 0);
     assert_eq!(
         lines_of(&outcome, &View::PLAIN),

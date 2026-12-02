@@ -732,15 +732,16 @@ fn replay(
     ) {
         Ok(replayed) => replayed,
         Err(interrupted) => {
-            said.committed.interrupted(&interrupted);
+            said.committed.replayed(&interrupted.replayed);
             said.lines.extend(
                 interrupted
+                    .replayed
                     .notices
                     .iter()
                     .map(|text| Message::warning(text)),
             );
-            if interrupted.written > 0 {
-                let closing = (hand.finish)(store, interrupted.written);
+            if interrupted.replayed.written() > 0 {
+                let closing = (hand.finish)(store, interrupted.replayed.written());
                 said.lines.extend(closing.messages);
             } else {
                 store.release();
@@ -1093,7 +1094,7 @@ fn dry(
     };
     if let Some(why) = looked.plan.untrusted {
         diagnostics.push(untrusted(why));
-        return Ok(dry_outcome(dry, false)
+        return Ok(dry_outcome(dry, view::Lines::OffOnly)
             .with_diagnostics(diagnostics)
             .with_exit(Exit::Refused));
     }
@@ -1275,14 +1276,15 @@ fn dry(
     }
     dry.tags = tags_on.then_some(tags_dry);
     dry.summaries = summaries_dry;
-    Ok(dry_outcome(dry, true)
+    Ok(dry_outcome(dry, view::Lines::Whole)
         .with_diagnostics(diagnostics)
         .with_exit(exit))
 }
 
-pub fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
+pub fn dry_outcome(dry: view::Dry, lines: view::Lines) -> Outcome {
+    let cutting = lines == view::Lines::OffOnly;
     let cut = |mut lines: Vec<String>| {
-        if !whole {
+        if cutting {
             lines.truncate(dry.off.len() + 1);
         }
         joined(&lines)
@@ -1291,13 +1293,13 @@ pub fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
     let human = {
         move |view: &View| {
             if view.human {
-                joined(&view::dry_human(&dry, view, whole))
+                joined(&view::dry_human(&dry, view, lines))
             } else {
-                let mut lines = view::lines_for_agent(&dry, view);
-                if !whole {
-                    lines.truncate(dry.off.len() + 1);
+                let mut shown = view::lines_for_agent(&dry, view);
+                if cutting {
+                    shown.truncate(dry.off.len() + 1);
                 }
-                joined(&lines)
+                joined(&shown)
             }
         }
     };
@@ -1630,8 +1632,8 @@ mod tests {
             paint: false,
             ..View::HUMAN
         };
-        let whole = super::dry_outcome(dry.clone(), true);
-        let cut = super::dry_outcome(dry, false);
+        let whole = super::dry_outcome(dry.clone(), super::view::Lines::Whole);
+        let cut = super::dry_outcome(dry, super::view::Lines::OffOnly);
         assert_eq!(whole.stdout(&View::PLAIN).lines().count(), 5);
         assert_eq!(
             cut.stdout(&View::PLAIN),

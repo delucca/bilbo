@@ -236,7 +236,7 @@ impl Message {
                                 }
                             })
                             .collect();
-                        lines.push(indented(&paint(view, Style::Note, &shown)));
+                        lines.push(indented(&shown));
                     }
                 }
                 Detail::Command { lead, command } => {
@@ -1051,7 +1051,7 @@ mod tests {
         assert_eq!(lines[lines.len() - 1], format!("   {long}"));
         assert_eq!(
             said.human_lines(&at(40)).last().map(String::as_str),
-            Some(format!("   \x1b[2m{long}\x1b[22m").as_str())
+            Some(format!("   {long}").as_str())
         );
         assert_eq!(
             said.plain_lines()[1..],

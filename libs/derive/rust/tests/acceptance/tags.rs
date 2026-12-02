@@ -846,13 +846,19 @@ fn two_entries_tagged_hand_back_both_ids_and_an_interruption_the_one_written() {
             let Err(interrupted) = world.try_replay() else {
                 panic!("the answer fails");
             };
-            assert_eq!((interrupted.tagged, interrupted.tagged_ids.len()), (1, 1));
+            assert_eq!(
+                (
+                    interrupted.replayed.tagged,
+                    interrupted.replayed.tagged_ids.len()
+                ),
+                (1, 1)
+            );
             let written: Vec<Id> = [first, second]
                 .into_iter()
                 .filter(|entry| !model_tags(&world, *entry).is_empty())
                 .collect();
             assert_eq!(written.len(), 1);
-            assert_eq!(interrupted.tagged_ids, written);
+            assert_eq!(interrupted.replayed.tagged_ids, written);
         } else {
             let replayed = world.replay();
             assert_eq!(replayed.tagged, 2);

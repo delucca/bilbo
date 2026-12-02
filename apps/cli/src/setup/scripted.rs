@@ -126,7 +126,7 @@ impl Terminal for Scripted {
     fn spin(
         &self,
         _every: Duration,
-        _wait: Option<Duration>,
+        _wait: crate::console::terminal::Start,
         _text: &str,
     ) -> io::Result<Box<dyn Spinning>> {
         Ok(Box::new(Turning))

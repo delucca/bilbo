@@ -52,6 +52,27 @@ pub fn cut(view: &View, text: &str, room: usize) -> String {
     format!("{}{mark}", text.chars().take(keep).collect::<String>())
 }
 
+pub fn tail(view: &View, text: &str, room: usize) -> String {
+    let count = text.chars().count();
+    if count <= room {
+        return text.to_owned();
+    }
+    let ellipsis = glyph(view, Glyph::Ellipsis);
+    let keep = room.saturating_sub(ellipsis.chars().count());
+    format!(
+        "{ellipsis}{}",
+        text.chars().skip(count - keep).collect::<String>()
+    )
+}
+
+pub fn marked(view: &View, text: String) -> String {
+    if view.paint {
+        text
+    } else {
+        format!("{text}  {}", glyph(view, Glyph::Marked))
+    }
+}
+
 pub fn spaced(text: &str, room: usize) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
     let mut current = String::new();

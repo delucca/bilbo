@@ -36,10 +36,12 @@ use clap::{Command, CommandFactory, Parser, Subcommand};
 use crate::console::args::{Parsed, parse, typed, usage, verbs, with_verbs};
 use crate::console::env::{Env, Var};
 use crate::console::indexing::Indexing;
+use crate::console::message::Message;
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::progress::{CountedIndex, CountedModel, Progress, Wall};
 use crate::console::reading;
 use crate::console::settings::{Group, KindKey, Settings};
+use crate::console::terminal::Terminal;
 use crate::help::overview;
 use crate::help::page::shape;
 
@@ -509,6 +511,7 @@ pub fn indexing<'a>(
     rendering: &str,
     tokenizer: &'a dyn Fn() -> Result<Tokenizer, Failure>,
     index: &'a dyn Fn(&std::path::Path) -> Box<dyn Index>,
+    progress: Progress,
 ) -> Indexing<'a> {
     Indexing {
         readers,
@@ -525,40 +528,47 @@ pub fn indexing<'a>(
         tokenizer_id: bilbo_search::qwen::ID,
         tokenizer,
         index,
-        progress: Progress::quiet(),
+        progress,
     }
 }
 
 fn quietly(env: &mut Env) -> Progress {
+    through_the_notices(env, |_, sink| Progress::quiet_into(sink))
+}
+
+fn through_the_notices(
+    env: &mut Env,
+    make: impl FnOnce(Option<std::rc::Rc<dyn Terminal>>, Box<dyn FnMut(&Message)>) -> Progress,
+) -> Progress {
     let sink = std::mem::replace(&mut env.notice, Box::new(|_| {}));
-    let progress = Progress::quiet_into(sink);
+    let progress = make(env.terminal.clone(), sink);
     let said = progress.clone();
     env.notice = Box::new(move |message| said.said(message));
     progress
 }
 
-fn progressing(env: &mut Env, settings: &Settings, shown: bool) -> Progress {
-    let sink = std::mem::replace(&mut env.notice, Box::new(|_| {}));
-    let progress = if shown {
+fn showing(env: &mut Env, settings: &Settings) -> Progress {
+    through_the_notices(env, |terminal, sink| {
         Progress::new(
-            env.terminal.clone(),
+            terminal,
             sink,
             settings.spin.value,
             settings.spin_after.value,
             Box::new(Wall),
         )
-    } else {
+    })
+}
+
+fn waiting(env: &mut Env, settings: &Settings) -> Progress {
+    through_the_notices(env, |terminal, sink| {
         Progress::waiting(
-            env.terminal.clone(),
+            terminal,
             sink,
             settings.spin.value,
             settings.spin_after.value,
             Box::new(Wall),
         )
-    };
-    let said = progress.clone();
-    env.notice = Box::new(move |message| said.said(message));
-    progress
+    })
 }
 
 pub fn counting<'a>(
@@ -872,12 +882,16 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, false);
+                    let progress = waiting(env, &settings);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let note = notes();
                     let written = remember::note::Written {
                         kind: note.kind,
@@ -904,12 +918,16 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, true);
+                    let progress = showing(env, &settings);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let result = refresh::run(&args, env, &|env| {
                         remember::follows::run(
                             env,
@@ -926,8 +944,14 @@ fn dispatch(
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
-                        tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &disk,
+                        Progress::quiet(),
+                    ));
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     recall::run(
                         root,
@@ -941,8 +965,14 @@ fn dispatch(
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
-                        tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &disk,
+                        Progress::quiet(),
+                    ));
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     let width = settings.digest.note_width.value;
                     let ways = note_ways(width);
@@ -983,10 +1013,14 @@ fn dispatch(
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
                     let progress = quietly(env);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let result =
                         tag::run(root, &args, env, &settings, &indexing, &|store, index| {
                             remember::follows::close(
@@ -1008,10 +1042,14 @@ fn dispatch(
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
                     let progress = quietly(env);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let result = forget::run(
                         root,
                         &args,
@@ -1037,12 +1075,16 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, true);
+                    let progress = showing(env, &settings);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let result = reindex::run(&args, env, &settings, &indexing, &|store, index| {
                         remember::follows::close(
                             store,
@@ -1061,12 +1103,16 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let progress = progressing(env, &settings, true);
+                    let progress = showing(env, &settings);
                     let counted = counting(&disk, &progress);
-                    let mut indexing = tune(indexing(
-                        &settings, &readers, &rendering, &tokenizer, &counted,
+                    let indexing = tune(indexing(
+                        &settings,
+                        &readers,
+                        &rendering,
+                        &tokenizer,
+                        &counted,
+                        progress.clone(),
                     ));
-                    indexing.progress = progress.clone();
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     let note = notes();
                     let hand = derive::Hand {
@@ -1464,7 +1510,14 @@ mod tests {
             assert!(!kept.iter().any(|kind| kind == reader.kind()));
         }
         let disk = |cache: &std::path::Path| super::index(cache, &settings.search);
-        let indexing = super::indexing(&settings, &[], "lines/1", &super::tokenizer, &disk);
+        let indexing = super::indexing(
+            &settings,
+            &[],
+            "lines/1",
+            &super::tokenizer,
+            &disk,
+            crate::console::progress::Progress::quiet(),
+        );
         assert_eq!(indexing.request.kept_unread, kept);
     }
 
@@ -1483,9 +1536,16 @@ mod tests {
             )
             .expect("the settings");
             let disk = |cache: &std::path::Path| super::index(cache, &settings.search);
-            super::indexing(&settings, &[], "lines/1", &super::tokenizer, &disk)
-                .request
-                .label_batch
+            super::indexing(
+                &settings,
+                &[],
+                "lines/1",
+                &super::tokenizer,
+                &disk,
+                crate::console::progress::Progress::quiet(),
+            )
+            .request
+            .label_batch
         };
         assert_eq!(batch_of(None), 512);
         assert_eq!(batch_of(Some("7")), 7);

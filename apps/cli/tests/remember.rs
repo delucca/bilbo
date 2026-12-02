@@ -979,7 +979,14 @@ fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_
             ))
         }
     };
-    let indexing = bilbo_cli::indexing(&settings, &readers, &rendering, &between, &disk);
+    let indexing = bilbo_cli::indexing(
+        &settings,
+        &readers,
+        &rendering,
+        &between,
+        &disk,
+        bilbo_cli::console::progress::Progress::quiet(),
+    );
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
     let hooked = Arc::clone(&armed);
     let options = Options {
@@ -1103,7 +1110,7 @@ impl bilbo_cli::console::terminal::Terminal for Recording {
     fn spin(
         &self,
         _: Duration,
-        _: Option<Duration>,
+        _: bilbo_cli::console::terminal::Start,
         text: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         self.0.borrow_mut().push(text.to_owned());
@@ -1167,6 +1174,7 @@ fn a_pass_says_its_follows_by_number() {
             &rendering,
             &bilbo_cli::tokenizer,
             &disk,
+            bilbo_cli::console::progress::Progress::quiet(),
         );
         let texts = Rc::new(std::cell::RefCell::new(Vec::new()));
         indexing.progress = recording_progress(&texts, &Followed::default());
@@ -1227,6 +1235,7 @@ fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
         &rendering,
         &bilbo_cli::tokenizer,
         &disk,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     let texts = Rc::new(std::cell::RefCell::new(Vec::new()));
     indexing.progress = recording_progress(&texts, &Followed::default());
@@ -1375,6 +1384,7 @@ fn the_bound_index_counts_each_update_from_none_and_counts_only_what_it_took() {
         &rendering,
         &bilbo_cli::tokenizer,
         &counted,
+        bilbo_cli::console::progress::Progress::quiet(),
     );
     indexing.progress = progress.clone();
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");

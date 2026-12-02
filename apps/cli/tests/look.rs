@@ -38,7 +38,7 @@ struct Baseline {
     name: &'static str,
     family: Family,
     width: usize,
-    literal: bool,
+    literal: usize,
     data: &'static [&'static str],
 }
 
@@ -47,7 +47,7 @@ const fn listed(name: &'static str, family: Family) -> Baseline {
         name,
         family,
         width: 80,
-        literal: false,
+        literal: 0,
         data: &[],
     }
 }
@@ -57,7 +57,7 @@ const fn with_data(name: &'static str, family: Family, data: &'static [&'static 
         name,
         family,
         width: 80,
-        literal: false,
+        literal: 0,
         data,
     }
 }
@@ -142,7 +142,7 @@ const BASELINES: &[Baseline] = &[
         name: "message-narrow",
         family: Family::Message,
         width: 40,
-        literal: false,
+        literal: 0,
         data: &["/notes/garden/nothere.md"],
     },
     with_data("message-os-error", Family::Message, &["~/notes/nothere.md"]),
@@ -190,7 +190,7 @@ const BASELINES: &[Baseline] = &[
         name: "remember-follow-refused-inline",
         family: Family::Message,
         width: 80,
-        literal: true,
+        literal: 1,
         data: &[
             "/home/me/.config/bilbo/config.toml",
             "/home/me/notes/garden/beds/2026-11/what-grows-in-the-south-bed-from-the-first-spring-on",
@@ -200,7 +200,7 @@ const BASELINES: &[Baseline] = &[
         name: "remember-follow-refused",
         family: Family::Message,
         width: 80,
-        literal: true,
+        literal: 3,
         data: &[
             "/home/me/.config/bilbo/config.toml",
             "/home/me/notes/garden",
@@ -718,7 +718,9 @@ fn message_lines(
             let mask = data_mask(plain, base.data);
             let dim_line = all_dim(&line.cells);
             let trimmed = plain.trim_start();
-            let literal = base.literal && !first && dim_line;
+            let literal = number >= lines.len().saturating_sub(base.literal)
+                && !first
+                && line.cells.iter().all(|cell| cell.style == Style::default());
             if first {
                 in_message = true;
                 usage = false;
@@ -1704,10 +1706,10 @@ fn a_message_past_the_width_is_found_and_a_long_word_is_let_through() {
 fn a_literals_line_is_let_through_whole() {
     let long = format!("path = \"/home/me/{}\"", "a".repeat(100));
     let text = format!(
-        "{RED}■{OFF}  cannot save the follow\n   {DIM}[[follow]]{PLAIN_OFF}\n   {DIM}{long} and more{PLAIN_OFF}\n   {DIM}run bilbo refresh now{PLAIN_OFF}\n"
+        "{RED}■{OFF}  cannot save the follow\n   [[follow]]\n   {long} and more\n   run bilbo refresh now\n"
     );
     let literal = Baseline {
-        literal: true,
+        literal: 3,
         ..base(Family::Message)
     };
     assert!(
@@ -2481,7 +2483,7 @@ fn the_two_refusals_of_a_follow_are_literals_beside_their_ordinary_neighbours() 
             check(&rendered, literal)
         );
         let ordinary = Baseline {
-            literal: false,
+            literal: 0,
             ..base(Family::Message)
         };
         let faults = check(&rendered, &ordinary);
@@ -2490,7 +2492,8 @@ fn the_two_refusals_of_a_follow_are_literals_beside_their_ordinary_neighbours() 
             name.ends_with("inline"),
             "{name}: {faults:?}"
         );
-        let neighbour = format!("{rendered}   {}\n", "word ".repeat(19));
+        let (head, rest) = rendered.split_once('\n').expect("a head");
+        let neighbour = format!("{head}\n   {}\n{rest}", "word ".repeat(19));
         assert!(has(&check(&neighbour, literal), "G7"), "{name}");
     }
 }

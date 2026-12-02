@@ -350,7 +350,7 @@ mod tests {
             let person = message.human_lines(&wide);
             assert_eq!(person.len(), plain.len());
             for (shown, line) in person[1..].iter().zip(literal.lines()) {
-                assert_eq!(shown, &format!("   \x1b[2m{line}\x1b[22m"));
+                assert_eq!(shown, &format!("   {line}"));
             }
         }
     }

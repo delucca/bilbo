@@ -1775,7 +1775,10 @@ fn a_second_capture_that_fails_after_a_first_that_wrote_hands_back_the_first_one
     let Err(interrupted) = world.try_replay() else {
         panic!("the second capture fails");
     };
-    assert_eq!((interrupted.written, interrupted.notes), (1, 2));
+    assert_eq!(
+        (interrupted.replayed.written(), interrupted.replayed.notes),
+        (1, 2)
+    );
 }
 
 #[test]
@@ -1789,7 +1792,10 @@ fn a_replay_that_stops_after_two_notes_hands_back_both() {
     let Err(interrupted) = world.try_replay() else {
         panic!("the removal fails");
     };
-    assert_eq!((interrupted.written, interrupted.notes), (1, 2));
+    assert_eq!(
+        (interrupted.replayed.written(), interrupted.replayed.notes),
+        (1, 2)
+    );
 }
 
 #[test]
@@ -1803,17 +1809,17 @@ fn a_replay_that_stops_part_way_hands_back_its_counts() {
     let Err(interrupted) = world.try_replay() else {
         panic!("the removal fails");
     };
-    assert_eq!(interrupted.written, 1);
-    assert_eq!(interrupted.notes, 1);
+    assert_eq!(interrupted.replayed.written(), 1);
+    assert_eq!(interrupted.replayed.notes, 1);
     assert_eq!(
         (
-            interrupted.tagged,
-            interrupted.summarised,
-            interrupted.retired
+            interrupted.replayed.tagged,
+            interrupted.replayed.summarised,
+            interrupted.replayed.retired
         ),
         (0, 0, 0)
     );
-    assert!(interrupted.tagged_ids.is_empty());
+    assert!(interrupted.replayed.tagged_ids.is_empty());
 }
 
 #[test]
@@ -1846,7 +1852,7 @@ fn a_replay_that_removed_a_file_and_then_fails_still_says_so() {
         "{error}"
     );
     assert_eq!(
-        error.notices,
+        error.replayed.notices,
         [format!(
             "dropped a run kept for {parent}: the store holds other notes for it now"
         )]

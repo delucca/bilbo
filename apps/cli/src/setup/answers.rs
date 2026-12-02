@@ -1558,10 +1558,7 @@ mod tests {
             };
             let shown = said.human_lines(&narrow);
             let whole = format!("path = \"{long_path}\"");
-            assert!(
-                shown.contains(&format!("   \x1b[2m{whole}\x1b[22m")),
-                "{shown:?}"
-            );
+            assert!(shown.contains(&format!("   {whole}")), "{shown:?}");
             let ask = shown
                 .iter()
                 .find(|line| line.contains("bilbo setup --ask"))

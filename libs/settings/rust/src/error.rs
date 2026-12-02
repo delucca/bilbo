@@ -133,7 +133,14 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { fault, .. } => Some(fault),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -150,6 +157,29 @@ mod tests {
             line: 7,
             key: key.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_read_error_gives_its_fault_as_the_source_and_the_original_errno_by_downcast() {
+        use std::error::Error as _;
+
+        let error = Error::Read {
+            path: PathBuf::from("/c/config.toml"),
+            fault: Fault::from(io::Error::from_raw_os_error(13)),
+        };
+        let fault = error
+            .source()
+            .and_then(|source| source.downcast_ref::<Fault>())
+            .expect("the fault");
+        let original = fault
+            .source()
+            .and_then(|source| source.downcast_ref::<io::Error>())
+            .expect("the io error");
+        assert_eq!(original.raw_os_error(), Some(13));
+        assert!(
+            Error::Unset("HOME").source().is_none(),
+            "an error with no fault has no source"
+        );
     }
 
     #[test]

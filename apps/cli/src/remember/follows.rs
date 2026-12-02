@@ -7,7 +7,7 @@ use bilbo_store::segments::{Closed, Held, Options, Store};
 
 use super::disk::Disk;
 use super::index::update;
-use super::messages::{for_person, moves, passed, refusals, withdrawals};
+use super::messages::{for_person, moves, passed, refusals, stopped, withdrawals};
 use super::view;
 use crate::console::closing::Closing;
 use crate::console::env::Env;
@@ -66,10 +66,6 @@ impl<'k> Pass<'k> {
             .sum()
     }
 
-    pub fn keep(&self, entries: &mut dyn Entries) -> Result<Vec<Output>, remember::Error> {
-        follows::keep(&self.planned, &Disk, entries)
-    }
-
     pub fn keep_into(
         &self,
         entries: &mut dyn Entries,
@@ -111,21 +107,12 @@ pub fn run(
     };
     let mut outputs = Vec::new();
     if let Err(error) = pass.keep_into(&mut store, &mut outputs) {
-        diagnostics.extend(for_person(refusals(&outputs)));
-        let outcome = Outcome::stopped(
+        return Ok(stopped(
+            &outputs,
             diagnostics,
             &Failure::Refused(sanitize(&error.to_string())),
-            "",
-        );
-        let totals = view::Totals::of(&outputs);
-        if totals.kept() + totals.updated == 0 {
-            return Ok(outcome);
-        }
-        let run = view::Run {
-            by_hand: false,
-            trouble: true,
-        };
-        return Ok(outcome.with_human(move |out| view::human_totals(&totals, &run, out)));
+            false,
+        ));
     }
     let kept = view::Totals::of(&outputs).kept();
     let closing = finish(store, &settings.follow.value, kinds, indexing, kept);

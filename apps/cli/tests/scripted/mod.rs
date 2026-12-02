@@ -212,7 +212,7 @@ impl Terminal for Scripted {
     fn spin(
         &self,
         _every: Duration,
-        _wait: Option<Duration>,
+        _wait: bilbo_cli::console::terminal::Start,
         text: &str,
     ) -> io::Result<Box<dyn Spinning>> {
         self.inside

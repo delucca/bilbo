@@ -31,7 +31,7 @@ use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{EDITOR, Settings};
 use crate::console::theme::Mark;
 use disk::Disk;
-use messages::{again, for_person, moves, passed, refusals, tagged, withdrawals};
+use messages::{again, moves, passed, refusals, stopped, tagged, withdrawals};
 
 const SUMMARY: &str = "Keep files or a note as entries; a later run keeps what changed";
 const ABOUT: &str =
@@ -360,7 +360,12 @@ fn keep_files(
         };
         let mut output = Output::unkept(&plan);
         if let Err(error) = remember::keep_into(&plan, &Disk, &mut store, &mut output) {
-            return Ok(stopped(output, &refused(&error)));
+            return Ok(stopped(
+                std::slice::from_ref(&output),
+                Vec::new(),
+                &refused(&error),
+                true,
+            ));
         }
         notes = tagged(&output, &fresh);
         let kept = view::Totals::of(std::slice::from_ref(&output)).kept();
@@ -382,23 +387,6 @@ fn keep_files(
         }
     }
     Ok(outcome(output, notes, closing, config))
-}
-
-fn stopped(output: Output, failure: &Failure) -> Outcome {
-    let outcome = Outcome::stopped(
-        for_person(refusals(std::slice::from_ref(&output))),
-        failure,
-        "",
-    );
-    let totals = view::Totals::of(std::slice::from_ref(&output));
-    if totals.kept() + totals.updated == 0 {
-        return outcome;
-    }
-    let run = view::Run {
-        by_hand: true,
-        trouble: true,
-    };
-    outcome.with_human(move |view| view::human(&output, &run, view))
 }
 
 fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) -> Outcome {
@@ -574,7 +562,12 @@ mod tests {
         kept.items[0].outcome =
             Outcome::New(Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id"));
         kept.items[0].forgotten = None;
-        let said = stopped(kept, &Failure::Refused("the store stopped".to_owned()));
+        let said = stopped(
+            std::slice::from_ref(&kept),
+            Vec::new(),
+            &Failure::Refused("the store stopped".to_owned()),
+            true,
+        );
         assert_eq!(said.exit_code(), 1);
         assert!(
             said.stdout(&View::HUMAN)
@@ -590,7 +583,12 @@ mod tests {
         refused.items[0].forgotten = None;
         let mut mixed = kept_one();
         mixed.items.append(&mut refused.items);
-        let said = stopped(mixed, &Failure::Refused("the store stopped".to_owned()));
+        let said = stopped(
+            std::slice::from_ref(&mixed),
+            Vec::new(),
+            &Failure::Refused("the store stopped".to_owned()),
+            true,
+        );
         assert_eq!(
             said.stderr_lines(&View::PLAIN),
             ["bilbo: the store stopped"],
@@ -603,8 +601,10 @@ mod tests {
         let mut only_refused = refused_after_the_way_back();
         only_refused.items[0].forgotten = None;
         let nothing_kept = stopped(
-            only_refused,
+            std::slice::from_ref(&only_refused),
+            Vec::new(),
             &Failure::Refused("the store stopped".to_owned()),
+            true,
         );
         assert_eq!(nothing_kept.stdout(&View::HUMAN), "");
         let shown = nothing_kept.stderr_lines(&View::HUMAN);
@@ -616,8 +616,10 @@ mod tests {
             ["bilbo: the store stopped"]
         );
         let none = stopped(
-            unchanged_item(),
+            std::slice::from_ref(&unchanged_item()),
+            Vec::new(),
             &Failure::Refused("the store stopped".to_owned()),
+            true,
         );
         assert_eq!(none.stdout(&View::HUMAN), "");
     }

@@ -6,6 +6,7 @@ use bilbo_search::digest::sessions::{Claimed, Sessions, holds, mark, whole};
 use bilbo_store::segments::State;
 
 use crate::console::private::{self, How};
+use crate::console::terminal::copied;
 
 pub const NAME: &str = "digest.sessions";
 
@@ -107,13 +108,6 @@ fn claim_over(marks: &mut dyn Marks, thread: &str, seconds: u64) -> io::Result<C
     claimed
 }
 
-pub(super) fn again(error: &io::Error) -> io::Error {
-    match error.raw_os_error() {
-        Some(code) => io::Error::from_raw_os_error(code),
-        None => io::Error::new(error.kind(), error.to_string()),
-    }
-}
-
 fn claim_locked(marks: &mut dyn Marks, thread: &str, seconds: u64) -> io::Result<Claimed> {
     marks.look()?;
     let bytes = marks.read()?;
@@ -141,7 +135,7 @@ impl<'a> Seen<'a> {
 
 impl Sessions for Seen<'_> {
     fn claim(&mut self, thread: &str) -> io::Result<Claimed> {
-        let state = self.state.as_ref().map_err(again)?;
+        let state = self.state.as_ref().map_err(copied)?;
         claim_over(
             &mut Ledger::open(state, NAME, "the file")?,
             thread,

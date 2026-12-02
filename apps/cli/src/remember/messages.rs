@@ -4,6 +4,7 @@ use bilbo_store::labels::Tag;
 use crate::console::message::{
     Message, Piece, new_tags, renders_as_written, shell_word, then_command_escaped,
 };
+use crate::console::outcome::{Failure, Outcome};
 use crate::console::text::count;
 use crate::console::theme::Mark;
 
@@ -140,6 +141,25 @@ pub fn tagged(output: &Output, fresh: &[Tag]) -> Vec<Message> {
     )))
     .chain(new_tags(fresh))
     .collect()
+}
+
+pub fn stopped(
+    outputs: &[Output],
+    mut diagnostics: Vec<Message>,
+    failure: &Failure,
+    by_hand: bool,
+) -> Outcome {
+    diagnostics.extend(for_person(refusals(outputs)));
+    let outcome = Outcome::stopped(diagnostics, failure, "");
+    let totals = super::view::Totals::of(outputs);
+    if totals.kept() + totals.updated == 0 {
+        return outcome;
+    }
+    let run = super::view::Run {
+        by_hand,
+        trouble: true,
+    };
+    outcome.with_human(move |view| super::view::human_totals(&totals, &run, view))
 }
 
 #[cfg(test)]

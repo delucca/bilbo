@@ -45,17 +45,6 @@ pub fn plan_outcome(outcome: &Outcome, out: &View, err: &View) -> Plan {
     }
 }
 
-pub fn written(outcome: &Outcome, view: &View) -> String {
-    plan_outcome(outcome, view, view)
-        .writes
-        .into_iter()
-        .map(|emit| match emit {
-            Emit::Stdout(text) => text,
-            Emit::Stderr(line) => format!("{line}\n"),
-        })
-        .collect()
-}
-
 pub fn execute(
     plan: &Plan,
     err: &View,

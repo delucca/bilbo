@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use bilbo_cli::console::keys::{Decoder, Key};
 use bilbo_cli::console::terminal::{
-    Cursor, Escape, Frame, Input, Session, Terminal, Tty, mode_took,
+    Cursor, Escape, Frame, Input, Session, Start, Terminal, Tty, mode_took,
 };
 use bilbo_cli::console::view::View;
 use bilbo_screen::Screen;
@@ -355,7 +355,7 @@ fn the_end_of_input_a_wake_and_a_stopped_spinner() {
     pty.got();
     let spinning = pty
         .tty()
-        .spin(Duration::from_millis(5), None, "Working")
+        .spin(Duration::from_millis(5), Start::Now, "Working")
         .expect("a spinner");
     let first = String::from_utf8(pty.some()).expect("UTF-8");
     assert!(first.starts_with("\r\x1b[2K|  Working"), "{first:?}");
@@ -369,7 +369,7 @@ fn the_end_of_input_a_wake_and_a_stopped_spinner() {
     pty.window(24, 8);
     let spinning = pty
         .tty()
-        .spin(Duration::from_secs(5), None, "abcdefghij")
+        .spin(Duration::from_secs(5), Start::Now, "abcdefghij")
         .expect("a spinner");
     assert_eq!(pty.got(), b"\r\x1b[2K|  ab...");
     pty.window(24, 3);
@@ -382,7 +382,7 @@ fn the_end_of_input_a_wake_and_a_stopped_spinner() {
     pty.window(24, 4);
     let spinning = pty
         .tty()
-        .spin(Duration::from_secs(5), None, "abcdefghij")
+        .spin(Duration::from_secs(5), Start::Now, "abcdefghij")
         .expect("a spinner");
     assert_eq!(pty.got(), b"\r\x1b[2K|  .");
     spinning.stop().expect("stopped");
@@ -404,7 +404,7 @@ fn a_system_error_with_words_around_it_keeps_its_fault() {
     let (reader, writer) = io::pipe().expect("a pipe");
     drop(reader);
     let broken = piped(&pty, writer);
-    let Err(error) = broken.spin(Duration::from_millis(5), None, "Working") else {
+    let Err(error) = broken.spin(Duration::from_millis(5), Start::Now, "Working") else {
         panic!("a spinner over an output that cannot be written");
     };
     assert_eq!(error.kind(), io::ErrorKind::BrokenPipe, "{error}");
@@ -414,7 +414,7 @@ fn a_system_error_with_words_around_it_keeps_its_fault() {
         "the code survives the thread's handoff"
     );
     assert_eq!(
-        bilbo_cli::setup::terminal_failure(&error),
+        bilbo_cli::console::terminal::failure(&error),
         bilbo_cli::console::outcome::Failure::Refused("the reader went away".to_owned()),
         "the verb's own rendering of the spinner's failure, after the thread's handoff"
     );
@@ -428,7 +428,7 @@ fn a_spinner_waits_before_its_first_frame() {
         .tty()
         .spin(
             Duration::from_millis(5),
-            Some(Duration::from_secs(30)),
+            Start::After(Duration::from_secs(30)),
             "Working",
         )
         .expect("a spinner");
@@ -447,7 +447,7 @@ fn a_spinner_shows_what_it_was_last_told_once_it_is_seen() {
     pty.got();
     let spinning = pty
         .tty()
-        .spin(Duration::from_millis(5), None, "first text")
+        .spin(Duration::from_millis(5), Start::Now, "first text")
         .expect("a spinner");
     spinning.say("second text");
     let mut raw = Vec::new();
@@ -719,7 +719,7 @@ fn a_spinner_dropped_without_a_stop_erases_its_line() {
     pty.got();
     let spinning = pty
         .tty()
-        .spin(Duration::from_millis(5), None, "Working")
+        .spin(Duration::from_millis(5), Start::Now, "Working")
         .expect("a spinner");
     pty.some();
     drop(spinning);
