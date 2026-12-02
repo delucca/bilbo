@@ -18,7 +18,7 @@ store builder, integrity checks, and search adapter.
 
 ## Run an arm
 
-From the repository root, with the [eval prerequisites](../README.md#run-a-small-eval):
+From the repository root, with the [eval prerequisites](../reference.md#prerequisites):
 
 ```sh
 evals/retrieval/scripts/build-store.sh bm25 --check
@@ -27,7 +27,8 @@ evals/retrieval/scripts/eval.sh bm25
 
 `build-store.sh` uses a local archive, downloads a pinned one, or builds it if neither is
 available. Building bm25, dense, bilbo, mempalace, and auto-memory needs no LLM;
-other arms do. Judging retrieval always uses an LLM.
+other arms do, and so does bilbo’s store with notes unless it replays kept answers.
+Judging retrieval always uses an LLM.
 
 ## Files in an arm
 
@@ -39,7 +40,7 @@ Store keys hash the corpus, embedder, applicable model settings, and arm files, 
 explicit exclusions including `check.py` and `search.py`. Even an added documentation file
 inside an arm changes its key. Search adapters instead contribute to the eval run key.
 
-The [replay reference](../reference.md#the-stores) records each arm’s versions, settings,
+The [reference](../reference.md#the-stores) records each arm’s versions, settings,
 search behavior, and deviations from a live installation.
 
 ## bilbo's derive step
@@ -48,7 +49,7 @@ With `BILBO_EVAL_DERIVE` set (a JSON object; `arms/bilbo/build.py` documents its
 notes between remembering and reindexing: it writes the `llm.*` and `derive.*` settings into each store's `config.toml`, runs
 `bilbo derive --calls <n> <the repository's entry ids>` while a run makes progress (it wrote a note, or the dry run after it
 differs from the one before) until `bilbo derive --dry-run` says `due: 0 entries`, reads the `entry` lines of the dry run (every
-entry must be `covered` or `passed over`), and then reindexes. `derive.tries` runs in a row that change nothing end the build. The arm does not tag: a settings table that would make a tags table under derive stops the build.
+entry must be `covered` or `passed over`), and then reindexes. `derive.tries` runs in a row that change nothing end the build. The arm neither tags nor summarises: a setting of either stops the build, and every store's config sets `derive.summary.enabled` to false. The settings must name the provider's model, `llm.<provider>.model`.
 The reindex must count the sessions plus the note entries. The provider is `anthropic` or `openai`. The way is the setting `llm.<provider>.via`, `api` when the settings name none, and the build writes it into every store's config; `openai` has `api` alone. The endpoint of a provider is an `https` URL, or an `http` URL at a literal loopback address (not a name), with a port that is a number or none, and holds no `@` anywhere (no user name, no password, no secret in its query or fragment). A file `STOP` in `/work/store` stops the loop.
 
 **Lives.** A build is made of lives. A life makes every store from nothing and counts every request's asks from 0. The build
@@ -57,7 +58,7 @@ life again, with the same stores and the same requests in the same order, each g
 and kept something is followed by another; a life that asked and kept nothing ends the build with an error that counts what
 came back, since a replay could not repeat it. The price of the last life is one more pass over the kept answers, with no call.
 
-**What is kept, and where.** `<cache>/answers/<arm>/<provider>-<way>/` (mounted at `/answers`) holds, for each request, its answers
+**What is kept, and where.** `<cache>/answers/<arm>/` is mounted at `/answers` (`<cache>` is `~/.cache/bilbo-evals/retrieval`, which `BILBO_EVALS_CACHE` and `XDG_CACHE_HOME` move), and its folder `<provider>-<way>/` holds, for each request, its answers
 as files `<n>` (a status, a line feed, the body) and the file `spent`. A request is named by the upstream's address, its path,
 its headers but the key's and `host`, and its body, so two builds find each other's answers exactly when they send the same
 bytes; the store's key is not in it. A trial, a full build, a rebuild and a build after a fix of the arm's scripts all find what
@@ -81,7 +82,7 @@ The manifest's `derive` keeps each run of the last life (`runs`: store, reposito
 this start (`lives`), `spent` (the folder's sums), `upstream` (the API's address, or the tool's name and version), the `llm.*` and `derive.*` lines of `bilbo config` and its `recall.notes_budget` line, without the values of `headers` and
 `environment`, the dry run's `kinds:` line and the totals.
 
-A change of an instruction, of the frame of a request (`view::material`) or, by the way `tool`, of the tool's version changes every request, so answers kept before it no longer match and none is found: a paid build then asks again. An answer kept before the providers were folded is found once its folder has its new name, `anthropic-api` for `anthropic` and `anthropic-tool` for `claude`: a request's name holds no key's name. Give a folder its new name before the first build of the changed arm, and only while no folder of that name is there. A build before the rename finds none of the old answers, and with a writer it pays for each again. Any build that derives makes the folder of its provider and its way, and `mv` puts a folder inside one that is already there: the old answers would then sit one folder too deep, and none would be found.
+A change of an instruction, of the frame of a request (`view::material`) or, by the way `tool`, of the tool's version changes every request, so answers kept before it match none: a paid build then asks again.
 
 **The numbers that bound a paid build:** 20 calls a run; ceilings of 1,000 calls, 10,000,000 tokens and 100 refusals;
 `cache.timeout` 240 seconds, which must be under the store's `llm.timeout` (300 seconds by default): the cache's own answer then
@@ -112,8 +113,8 @@ stand-in; a request that holds the token anywhere is not sent on. A request is n
 answer's file is a status, a line feed and a JSON object of the exit code and the output. The status is 200 for a refusal, or
 an end with exit 0, no error and a stop reason; else the one the API gave the tool (`api_error_status` of the reply), else 500;
 and the cache keeps by it what it keeps of an API: a 200, and a 4xx that rejects the request. It gives every other reply back as
-it came, keeps nothing of it, and prints the reply's `subtype` and the first 200 characters of its `result` in the build's log,
-where a limit of the subscription or a failed login shows. An ask is one start of the tool, whatever the tool asks the API
+it came and keeps nothing of it. For every status but 200 it prints the first 200 characters of the reply's `subtype` and of its
+`result` in the build's log, where a limit of the subscription or a failed login shows. An ask is one start of the tool, whatever the tool asks the API
 again inside it. The deadline, the ceilings, `spent`, the lives and the record are the API cache's.
 
 `selftest.py` checks what needs no store and no binary: `uv run python selftest.py` in `arms/bilbo`. `moved.py` compares

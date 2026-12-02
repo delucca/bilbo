@@ -8,4 +8,5 @@ information from coding sessions.
 | [Retrieval](retrieval/README.md) | How much of a question’s answer a strategy retrieves from past sessions within a fixed reading budget. |
 
 Start with the retrieval overview for setup and a small run. Its
-[results](retrieval/results/README.md) explain how to read the scores and their limits.
+[scoreboard](retrieval/reference.md#scoreboard) has every strategy’s score, with the day and
+the judge of each run.

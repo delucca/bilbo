@@ -9,7 +9,7 @@ The default sample is the 20 IDs in [questions.txt](questions.txt).
 
 ## Run
 
-Use the [eval prerequisites](../README.md#run-a-small-eval) and export
+Use the [eval prerequisites](../reference.md#prerequisites) and export
 `CLAUDE_CODE_OAUTH_TOKEN` from a Claude subscription’s `claude setup-token` output.
 From the repository root:
 
@@ -17,7 +17,7 @@ From the repository root:
 evals/retrieval/agent/run.sh ai-memory
 ```
 
-`--questions id,id,...` selects questions; `--jobs N` sets concurrency.
+`--questions id,id,...` selects questions; `--jobs N` sets the judge calls at once.
 `BILBO_EVAL_AGENT_MODEL` overrides the default `claude-sonnet-5-5`.
 
 The agent runs inside the arm’s container with its memory tools and no project code.
@@ -27,9 +27,10 @@ judged under the main eval’s exact 4,000-token budget.
 ## Outputs
 
 Runs resume from `~/.cache/bilbo-evals/retrieval/eval/agent-<arm>-<storekey>-<agentkey>/`
-(or the base set by `BILBO_EVALS_CACHE`). They retain transcripts, retrieved context,
-verdicts, and a comparison with the fixed rule.
+(or the base set by `BILBO_EVALS_CACHE`). They retain the retrieved context, verdicts,
+and a comparison with the fixed rule.
 
 [drive.py](drive.py) runs the agent, [budget.py](budget.py) enforces the reading limit,
 and [compare.py](compare.py) compares scores and reading behavior.
-See the [recorded experiment](../reference.md#running-the-eval) for findings and limits.
+See the [setup](../reference.md#running-the-eval) in detail and
+[what the check found](../reference.md#the-read-rules-against-a-real-agent).
