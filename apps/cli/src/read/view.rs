@@ -8,6 +8,7 @@ use bilbo_store::entries::RecordRange;
 use bilbo_store::labels::{By, Label};
 
 use crate::console::body::body;
+use crate::console::facts;
 use crate::console::message::line;
 use crate::console::text::group;
 use crate::console::theme::{Style, paint};
@@ -128,12 +129,9 @@ fn about_lines(output: &Output, about: &About, show: &Show<'_>) -> String {
         rows.push(("summary", line(show.view, summary)));
     }
     let mut text = show.painted(Style::Name, &format!("{SCHEME}{}", output.id)) + "\n";
-    for (name, value) in rows {
-        let _ = writeln!(
-            text,
-            "{} {value}",
-            show.painted(Style::Note, &format!("{name}:"))
-        );
+    for fact in facts::lines(show.view, &rows) {
+        text.push_str(&fact);
+        text.push('\n');
     }
     text + &show.painted(Style::Heading, "outline:") + "\n"
 }
