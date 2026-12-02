@@ -97,7 +97,8 @@ provider in a thread of its own, with the standard client and the body read whol
 came and kept nowhere). **The deadline is for the caller:** an ask that is not whole by `cache.timeout` seconds gets the cache's 408 then, whatever
 the ask is doing, and is abandoned: what it ends with is dropped and never kept, and the same request is not asked again while it
 runs (a 408 and a `busy` line). A response is whole only if the client's own reading of the framing says so (a length it took, or chunks): a body short of it, a length header the client did not take (`-1`, a word) or no framing at all is a 502 and is kept nowhere. A 200 whose body the JSON decoder cannot read, for any reason, is an unreadable 200 and is kept. **The cache looks for the real key as plain bytes, and nowhere else:** in a body before it keeps or gives it back, kept or not, and in a kept answer before it is given back, and in each of the three header values it passes on (`retry-after`, `request-id`, `x-request-id`). A match ends it: nothing is written, nothing of the response is given back (the caller gets the cache's 502), and the build stops. A provider that sent the key back in another form (escaped, split, encoded) would not be seen; bilbo holds only the stand-in, so its own look for a key cannot see the real one either. For
-another machine, copy the archive's `store/answers/` over `<cache>/answers/<arm>/` and build with `"cache": {"write": false}`.
+another machine, copy the archive's `store/answers/<provider>-<way>/` to `<cache>/answers/<arm>/<provider>-<way>/` and build with
+`"cache": {"write": false}`. The published store of bilbo with notes holds `anthropic-tool`.
 
 **The way `tool`.** The image holds Claude Code 2.1.327, the version bilbo's guards were read from. The store's
 `llm.anthropic.tool.program` is a file the build writes, `/tmp/claude`, which runs `tool.py` with the cache's address: it sends the

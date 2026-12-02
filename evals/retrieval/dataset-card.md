@@ -14,7 +14,11 @@ happened in real coding sessions? The code, and how each file here was made, is 
   session. `<sha12>` starts the archive's sha256. The first five projects were chosen by metadata, the other
   seventeen by a screen for procedure. `corpus-1235aec0592a.tar.zst` holds the first five alone (145 sessions).
 - `store-<arm>-<key>.tar.zst`: the memory one strategy built from the corpus. `<key>` hashes what shapes it: the
-  corpus, the embedder, the LLM for an arm that uses one, and the arm's files.
+  corpus, the embedder, the LLM for an arm that uses one, the arm's build settings and the arm's files, which for
+  bilbo include the binary under test.
+- `store-bilbo-42317474d84a.tar.zst`, bilbo's store with AI notes, also holds under `store/answers/` the model's
+  answers the notes were written from, as Claude Code returned them, so that the store can be built again with no
+  call.
 
 The eval's scripts download each file at the commit recorded in the eval's `dataset.lock` and check its sha256 against
 the lock, so a run always gets the bytes it was pinned to.

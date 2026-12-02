@@ -18,7 +18,7 @@ see the [prerequisites](../reference.md#prerequisites).
 ## Rows
 
 A row is what is judged: one search packed one way, named by its rooms in tokens: `4000` (the chunks alone), `6500`, `4000-2500`
-(the chunks in 4,000 and the notes in 2,500). `BILBO_EVAL_ROWS=4000,4000-2500 eval.sh bilbo` packs, judges and scores each
+(the chunks in 4,000 and the notes in 2,500), `2500-1500` (4,000 in all). `BILBO_EVAL_ROWS=4000,4000-2500 eval.sh bilbo` packs, judges and scores each
 (`pack.py <search.jsonl> <contexts.jsonl> <budget> [<notes budget>]`); the default is `4000` alone.
 A row's contexts are `contexts-<row>.jsonl`, its verdicts `judged.jsonl` (`4000`) or `judged-<row>.jsonl`, and its score
 `score.json` (`4000`) or `score-<row>.json`, so a row never takes another row's verdicts. The gold and random controls are

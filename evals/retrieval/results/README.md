@@ -1,7 +1,7 @@
 # Retrieval results
 
 Saved scores from the retrieval eval. Each JSON file is a copy of the score file its run
-wrote: one file per arm, and one per row for bilbo, whose six
+wrote: one file per arm, and one per row for bilbo, whose eight
 [rows](../reference.md#bilbos-rows) are `bilbo*.json`. `variation/` holds nine arms’ scores
 on the [query variations](../reference.md#query-variation).
 
@@ -26,7 +26,7 @@ retrieval, not generated answers, and no-answer questions are not scored yet.
 
 The corpus is selected, with later projects screened for operational procedures. Tools use
 different ingestion paths and models, and some return more results than their defaults.
-The rows were judged on three days, in two [judge setups](../reference.md#the-judge).
+The rows were judged on four days, in two [judge setups](../reference.md#the-judge).
 Query variations preserve project vocabulary, so they test framing rather than independence
 from the wording of the source sessions.
 

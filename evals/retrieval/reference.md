@@ -98,16 +98,16 @@ files under `arms/<arm>/` but `check.py`, `search.py` and `compose.gpu.yaml`. Ch
 changes. `BILBO_EVAL_DERIVE` joins the key of any arm while it is set: give it on the command line of a bilbo
 build or run, and never export it.
 
-For this corpus, `dataset.lock` pins a store of every arm but bilbo. For an earlier corpus, `corpus-1235aec0592a`,
-the first five projects, it pins a store of every arm but bm25 and bilbo. Two of those, ai-memory's and hindsight's,
-are the seeds their current stores continue from.
+For this corpus, `dataset.lock` pins a store of every arm, and two of bilbo: without notes and with them. For an
+earlier corpus, `corpus-1235aec0592a`, the first five projects, it pins a store of every arm but bm25 and bilbo. Two
+of those, ai-memory's and hindsight's, are the seeds their current stores continue from.
 
 | Arm | Strategy | LLM | Published store |
 |---|---|---|---|
 | [mem0](#mem0) | mem0, fed by its Claude Code plugin | yes | built with Claude Opus 5.5 |
 | [dense](#dense) | the sessions in chunks, embedded | no | yes |
 | [bm25](#bm25) | the same chunks, BM25 over each project's | no | yes |
-| [bilbo](#bilbo) | the sessions as bilbo's `recall` ranks them, through the built bilbo | no, but the stores of the notes rows are written by Claude Sonnet 5.5 (replayed from kept answers, no call) | no, built on the machine |
+| [bilbo](#bilbo) | the sessions as bilbo's `recall` ranks them, through the built bilbo | no, but the notes of the store with notes were written by Claude Sonnet 5.5 | yes, both, taken when your binary gives their key |
 | [graphiti](#graphiti) | Graphiti's knowledge graph, fed one turn at a time | yes | built with Claude 5.5, then Gemini |
 | [ai-memory](#ai-memory) | ai-memory, fed by its Claude Code hooks | yes | built with Claude Opus 5.5 |
 | [hindsight](#hindsight) | Hindsight, fed by its Claude Code integration | yes | built with Claude Sonnet 5.5 |
@@ -257,8 +257,8 @@ terms over the twenty-two indexes.
 ### bilbo
 
 The sessions as bilbo's own keyword search ranks them, through the bilbo built from the checkout under test. No
-embedder, and no LLM but to write the notes of the store with notes ([bilbo's rows](#bilbos-rows)). Nothing of this
-arm is published: its stores are built on the machine.
+embedder, and no LLM but to write the notes of the store with notes ([bilbo's rows](#bilbos-rows)). Both stores of
+the judged rows are published, and each is taken only when the binary built on your machine gives its key.
 
 **The binary.** `arms/bilbo/binary.sh` builds the Linux binary in Docker (`rust:1.99.1-trixie` pinned by digest, the
 repository mounted read-only, cargo's folders in the eval cache) into `arms/bilbo/bin/bilbo`, which git ignores. The
@@ -373,28 +373,31 @@ with notes alone, and print no note with `BILBO_RECALL_NOTES_BUDGET=0`.
 
 #### bilbo's rows
 
-The arm's six rows are the rungs of one ladder, each with its own label and results file. A row is three
+The arm's eight rows are the rungs of one ladder, each with its own label and results file. A row is three
 choices: the store (without notes, or with the notes `derive` writes), the search (no driver, or the `in-repo`
 driver) and the pack (`BILBO_EVAL_ROWS`: the chunks' tokens and, after a dash, the notes').
 
-Build the stores first: `eval.sh` builds no store, and bilbo's are published nowhere. The store without notes
-serves the first four rows:
+Get the stores first, since `eval.sh` builds none. The store without notes serves the rows with no notes:
 
     evals/retrieval/arms/bilbo/binary.sh
     evals/retrieval/scripts/build-store.sh bilbo --check
 
-The store with notes serves the other two:
+The store with notes serves the others:
 
     BILBO_EVAL_DERIVE="$(cat evals/retrieval/scripts/variants/notes/derive.json)" \
       evals/retrieval/scripts/build-store.sh bilbo --check
 
-`BILBO_EVAL_DERIVE` is part of the store's key, so the two stores sit side by side. `derive.json` names Claude Sonnet
-5.5 through the `claude` tool with `"write": false`: the build replays the answers kept in `<cache>/answers/bilbo`
-and asks the provider nothing. Those answers are not published: on another machine that build stops at the first
-request with no kept answer, and the notes are first written by a paid build, with `"write": true` and a token
-([bilbo's derive step](arms/README.md#bilbos-derive-step)). A paid build has another key, and a replay with
-`derive.json` after it finds its answers. The key hashes the binary: a store built from a binary that differs by a
-byte has another key than the rows of 2026-12-01 name.
+`BILBO_EVAL_DERIVE` is part of the store's key, so the two stores sit side by side. The key also hashes the binary.
+The published stores, `ebaf760d4d5b` and `42317474d84a`, are of the binary built at `2f1ce86` for Linux on
+`aarch64`: `build-store.sh` downloads them when your checkout and binary give those keys, and builds its own stores,
+under other keys, when the binary differs by a byte.
+
+`derive.json` names Claude Sonnet 5.5 through the `claude` tool with `"write": false`: the build replays the answers
+kept in `<cache>/answers/bilbo` and asks the provider nothing, and it stops at the first request with no kept
+answer. The published archive of the store with notes holds those answers: copy its `store/answers/anthropic-tool/`
+to `<cache>/answers/bilbo/anthropic-tool/` and a build at `2f1ce86` replays them on any machine
+([bilbo's derive step](arms/README.md#bilbos-derive-step)). They match while bilbo sends the same requests; after a
+change of an instruction, the notes are written again by a paid build, with `"write": true` and a token.
 
 Run every command from the repository root with each path written in full. A path relative to `evals/retrieval`
 fails there, and a `cat` of `derive.json` that fails leaves `BILBO_EVAL_DERIVE` empty, so the notes rows would be
@@ -407,13 +410,18 @@ run folder.
 |---|---|---|---|---|---|---|
 | `bilbo` | bilbo 1.0.0 | no notes | no scope | `4000` | `evals/retrieval/scripts/eval.sh bilbo` | `score.json` |
 | `bilbo-in` | bilbo 1.0.0, `--in` | no notes | `in-repo` | `4000` | `evals/retrieval/scripts/eval.sh bilbo --driver <in-repo>` | `score.json` |
+| `bilbo-notes-4000` | bilbo 1.0.0 with AI notes | notes | no scope | `2500-1500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=2500-1500 evals/retrieval/scripts/eval.sh bilbo` | `score-2500-1500.json` |
+| `bilbo-notes-in-4000` | bilbo 1.0.0 with AI notes, `--in` | notes | `in-repo` | `2500-1500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=2500-1500 evals/retrieval/scripts/eval.sh bilbo --driver <in-repo>` | `score-2500-1500.json` |
 | `bilbo-room` | bilbo 1.0.0, its own answer size | no notes | no scope | `6500` | `BILBO_EVAL_ROWS=6500 evals/retrieval/scripts/eval.sh bilbo` | `score-6500.json` |
 | `bilbo-in-room` | bilbo 1.0.0, `--in`, its own answer size | no notes | `in-repo` | `6500` | `BILBO_EVAL_ROWS=6500 evals/retrieval/scripts/eval.sh bilbo --driver <in-repo>` | `score-6500.json` |
-| `bilbo-notes` | bilbo 1.0.0 with AI notes | notes | no scope | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo` | `score-4000-2500.json` |
-| `bilbo-notes-in` | bilbo 1.0.0 with AI notes, `--in` | notes | `in-repo` | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo --driver <in-repo>` | `score-4000-2500.json` |
+| `bilbo-notes` | bilbo 1.0.0 with AI notes, its own answer size | notes | no scope | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo` | `score-4000-2500.json` |
+| `bilbo-notes-in` | bilbo 1.0.0 with AI notes, `--in`, its own answer size | notes | `in-repo` | `4000-2500` | `BILBO_EVAL_DERIVE=<derive.json> BILBO_EVAL_ROWS=4000-2500 evals/retrieval/scripts/eval.sh bilbo --driver <in-repo>` | `score-4000-2500.json` |
 
-The first two rows are at the 4,000 tokens of every other arm and stand on the [scoreboard](#scoreboard). The other
-four are at [bilbo's own answer size](#bilbo-at-its-own-answer-size).
+The first four rows are at the 4,000 tokens of every other arm and stand on the [scoreboard](#scoreboard). The pack
+`2500-1500` splits those 4,000 between chunks and notes in about the proportion of recall's two defaults, 4,000 and
+2,500; it was fixed before the rows were judged ([Scoreboard](#scoreboard) says what had been counted before). The
+other four rows are at
+[bilbo's own answer size](#bilbo-at-its-own-answer-size).
 
 ### graphiti
 
@@ -1209,11 +1217,13 @@ Questions per class: overview 27, status 21, decision 16, rules 15, procedure 26
 
 ### Scoreboard
 
-Every arm at 4,000 tokens, sorted by `query`. The rows were judged on three days by two judges, and each row says
+Every arm at 4,000 tokens, sorted by `query`. The rows were judged on four days by two judges, and each row says
 its own: read [The judge](#the-judge) before setting a row of one day against a row of another.
 
 | Arm | Run | Judge | overview | status | decision | rules | procedure | fact | refind | `query` | `prompt` | misled |
 |---|---|:-:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| [bilbo 1.0.0 with AI notes, `--in`](results/bilbo-notes-in-4000.json) | 2026-12-02 | 2 | 60% | 68% | 94% | 75% | 70% | 78% | 85% | **73.4%** | 74.0% | 1 of 17 |
+| [bilbo 1.0.0 with AI notes](results/bilbo-notes-4000.json)‡ | 2026-12-02 | 2 | 58% | 58% | 94% | 75% | 66% | 64% | 85% | **69.6%** | 68.4% | 1 of 17 |
 | [bilbo 1.0.0, `--in`](results/bilbo-in.json) | 2026-12-01 | 2 | 45% | 48% | 86% | 77% | 65% | 75% | 82% | **64.9%** | 67.7% | 5 of 17 |
 | [bilbo 1.0.0](results/bilbo.json)‡ | 2026-12-01 | 2 | 43% | 48% | 86% | 77% | 52% | 69% | 75% | **62.2%** | 58.7% | 4 of 17 |
 | [hindsight](results/hindsight.json) | 2026-11-06 | 1 | 65% | 71% | 72% | 54% | 49% | 44% | 85% | **61.5%** | 63.5% | 3 of 17 |
@@ -1229,8 +1239,13 @@ its own: read [The judge](#the-judge) before setting a row of one day against a 
 † claude-mem's `prompt` column is its SessionStart injection, the same text for every question of a project, not a
 search with the prompt ([Caveats](#caveats)).
 
-‡ bilbo's row with no scope searches one store of all 22 projects, so other projects' sessions compete for its 4,000
-tokens. Every other row searches the question's project alone, bilbo's row with `--in` among them.
+‡ bilbo's two rows with no scope search one store of all 22 projects, so other projects' sessions compete for their
+4,000 tokens. Every other row searches the question's project alone, bilbo's rows with `--in` among them.
+
+The two rows with AI notes search the store that also holds the notes `bilbo derive` wrote with Claude Sonnet 5.5,
+and pack 2,500 tokens of chunks and 1,500 of notes: 4,000 in all, as every row. The split is about the proportion of
+recall's two defaults and was fixed before the rows were judged. It is not blind to these questions: of three splits
+of 4,000 that a count with no judge tried on them on 2026-11-19, it was the best, by under a point.
 
 bilbo 1.0.0 is the label of the release `next` becomes: these rows are of `next` at `2f1ce86`, whose binary says
 `bilbo 0.0.0`. bm25's row is of 2026-12-01 so that bilbo has a row judged
@@ -1257,8 +1272,9 @@ Each judge passed the gates of [Running the eval](#running-the-eval) when they r
 
 The stress gate of 2026-12-01 was judged afresh, in a cache of its own; the one of 2026-11-19 read verdicts already
 kept. The audit of 2026-11-05 sampled that day's runs. The audit of 2026-12-01 sampled bilbo's row with no scope
-and bm25's, and agreed on 0.97 of 408 items. No audit sampled the three rows of 2026-11-06, bilbo's row with `--in`, the
-rows of [bilbo at its own answer size](#bilbo-at-its-own-answer-size) or a variation run.
+and bm25's, and agreed on 0.97 of 408 items. No audit sampled the three rows of 2026-11-06, bilbo's row with `--in`, its
+two rows with AI notes, the rows of [bilbo at its own answer size](#bilbo-at-its-own-answer-size) or a variation
+run. No gate ran on 2026-12-02, when the two rows with AI notes were judged.
 
 Two rows went to the judge twice with the same contexts, which shows how far the judge alone moves a score:
 
@@ -1282,32 +1298,49 @@ run at them, so the four stay off the scoreboard: part of their gain is the larg
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | [bilbo 1.0.0, its own answer size](results/bilbo-room.json) | `ebaf760d4d5b` | 6,500 | 51% | 58% | 90% | 84% | 55% | 78% | 78% | **68.6%** | 65.7% | 3 of 17 |
 | [bilbo 1.0.0, `--in`, its own answer size](results/bilbo-in-room.json) | `ebaf760d4d5b` | 6,500 | 57% | 63% | 90% | 84% | 69% | 89% | 85% | **74.1%** | 73.2% | 3 of 17 |
-| [bilbo 1.0.0 with AI notes](results/bilbo-notes.json) | `42317474d84a` | 4,000 and 2,500 | 61% | 65% | 96% | 77% | 66% | 75% | 90% | **73.7%** | 72.0% | 2 of 17 |
-| [bilbo 1.0.0 with AI notes, `--in`](results/bilbo-notes-in.json) | `42317474d84a` | 4,000 and 2,500 | 62% | 71% | 98% | 77% | 74% | 83% | 92% | **76.8%** | 80.3% | 2 of 17 |
+| [bilbo 1.0.0 with AI notes, its own answer size](results/bilbo-notes.json) | `42317474d84a` | 4,000 and 2,500 | 61% | 65% | 96% | 77% | 66% | 75% | 90% | **73.7%** | 72.0% | 2 of 17 |
+| [bilbo 1.0.0 with AI notes, `--in`, its own answer size](results/bilbo-notes-in.json) | `42317474d84a` | 4,000 and 2,500 | 62% | 71% | 98% | 77% | 74% | 83% | 92% | **76.8%** | 80.3% | 2 of 17 |
 
-The store with notes holds the notes `bilbo derive` wrote with Claude Sonnet 5.5 on 2026-11-19, replayed from the
-kept answers with no call. The notes move no chunk: in each notes row the chunks' 4,000 tokens are the same text as
-in the scoreboard's row without notes, in all 286 contexts. A notes row therefore differs from the 6,500 row of the
-same search in one thing: 2,500 tokens of notes in place of 2,500 more tokens of chunks.
+The store with notes holds the notes `bilbo derive` wrote with Claude Sonnet 5.5 on 2026-11-19, replayed from the kept
+answers with no call. The notes move no chunk: in each notes row of this table the chunks' 4,000 tokens are the same
+text as in the scoreboard's row without notes, in all 286 contexts. A notes row therefore differs from the 6,500 row
+of the same search in one thing: 2,500 tokens of notes in place of 2,500 more tokens of chunks.
 
 ### Paired differences
 
-The rows of 2026-12-01 share a judge and a day, so their differences are paired by question: the first row minus
-the second, in points, with a 95% interval from 10,000 resamples of the questions within each class, drawn as
-`variation.py` draws them. They are computed from the runs' per-question scores, which stay in the run folders:
+The rows of 2026-12-01 and 2026-12-02 share a judge setup, so their differences are paired by question: the first
+row minus the second, in points, with a 95% interval from 10,000 resamples of the questions within each class, drawn
+as `variation.py` draws them. They are computed from the runs' per-question scores, which stay in the run folders:
 neither those nor the script that pairs two rows is in the repo.
 
-| First row | Second row | `query` | `prompt` |
-|---|---|---:|---:|
-| bilbo 1.0.0 | bm25 | 1.1 (-2.3 to 4.9) | -4.6 (-9.7 to 0.5) |
-| bilbo 1.0.0, `--in` | bm25 | 3.8 (0.9 to 7.1) | 4.4 (-0.1 to 9.0) |
-| with AI notes | its own answer size | 5.0 (1.0 to 8.8) | 6.2 (2.1 to 10.3) |
-| with AI notes, `--in` | `--in`, its own answer size | 2.7 (-1.8 to 6.8) | 7.2 (3.7 to 10.8) |
+The rows with AI notes on the scoreboard were judged a day after the rows they are set against, with Claude Code
+2.1.334 against 2.1.333. The intervals leave out the judge's own drift, about a point by the repeats of
+[The judge](#the-judge): of the differences across the two days, only the `prompt` gain of the notes with `--in`
+(lower bound 1.2) is close to it.
 
-With `--in`, bilbo is ahead of bm25 on `query`, and the interval on `prompt` includes zero. With no scope the two
-are not told apart on either form. The notes rows are ahead of the 6,500 rows on both forms with no scope, and on
-`prompt` alone with `--in`. The rows of 2026-11-05 and 2026-11-06 are not paired with these: another judge marked
-them. [History](#history) has one pair across judges, with what it confounds.
+| First row | Second row | Tokens | `query` | `prompt` |
+|---|---|---|---:|---:|
+| bilbo 1.0.0 | bm25 | 4,000 | 1.1 (-2.3 to 4.9) | -4.6 (-9.7 to 0.5) |
+| bilbo 1.0.0, `--in` | bm25 | 4,000 | 3.8 (0.9 to 7.1) | 4.4 (-0.1 to 9.0) |
+| bilbo 1.0.0 with AI notes | bm25 | 4,000 | 8.5 (3.8 to 13.5) | 5.1 (-0.5 to 10.5) |
+| bilbo 1.0.0 with AI notes, `--in` | bm25 | 4,000 | 12.4 (7.6 to 17.4) | 10.7 (6.0 to 15.4) |
+| bilbo 1.0.0 with AI notes | bilbo 1.0.0 | 4,000 | 7.3 (3.2 to 11.7) | 9.6 (5.2 to 14.5) |
+| bilbo 1.0.0 with AI notes, `--in` | bilbo 1.0.0, `--in` | 4,000 | 8.6 (4.6 to 12.8) | 6.3 (1.2 to 11.5) |
+| bilbo 1.0.0 with AI notes, its own answer size | bilbo 1.0.0, its own answer size | 6,500 | 5.0 (1.0 to 8.8) | 6.2 (2.1 to 10.3) |
+| bilbo 1.0.0 with AI notes, `--in`, its own answer size | bilbo 1.0.0, `--in`, its own answer size | 6,500 | 2.7 (-1.8 to 6.8) | 7.2 (3.7 to 10.8) |
+
+At 4,000 tokens:
+
+- **Without notes**, bilbo with `--in` is ahead of bm25 on `query`, and the interval on `prompt` includes zero. With
+  no scope the two are not told apart on either form.
+- **With AI notes**, bilbo is ahead of its own row without them on both forms, with a scope and without. It is ahead
+  of bm25 on both forms with `--in`, and on `query` with no scope.
+
+At 6,500 tokens the notes rows are ahead of the rows without notes on both forms with no scope, and on `prompt`
+alone with `--in`: there the notes stand against 2,500 more tokens of chunks, not against nothing.
+
+The rows of 2026-11-05 and 2026-11-06 are not paired with these: another judge marked them. [History](#history) has
+one pair across judges, with what it confounds.
 
 ### History
 
@@ -1324,7 +1357,8 @@ Earlier runs, for the record. A row here is comparable with the scoreboard only 
 | 2026-11-19 | 2 | bilbo's store with notes (`9cac648503d6`, built from `f4a9ee0`), `--in`: its chunks alone in 4,000 | 65.7% | 67.9% | none |
 | 2026-11-19 | 2 | The same search, the chunks alone in 6,500 | 73.8% | 72.9% | none |
 | 2026-11-19 | 2 | The same search, the chunks in 4,000 and the notes in 2,500 | 76.5% | 80.1% | none |
-| 2026-12-01 | 2 | bilbo's six rows and bm25 again, run at `2f1ce86` | above | above | `results/` |
+| 2026-12-01 | 2 | Six rows of bilbo and bm25 again, run at `2f1ce86` | above | above | `results/` |
+| 2026-12-02 | 2 | bilbo's two rows with AI notes at 4,000 tokens in all, on the store of 2026-12-01 | above | above | `results/` |
 
 - **The first runs** read, on `query` and `prompt`: mem0 38.3% and 40.5%, graphiti 32.3% and 33.9%, ai-memory 15.6%
   and 19.1%, auto-memory 6.3% and 6.1%, bm25 60.3% and 60.9%, claude-mem 29.8% and 3.8%, dense 47.8% and 51.2%,
@@ -1457,14 +1491,15 @@ arm's section has the detail.
   default, and Hindsight recalls up to 8,192 tokens where its tool asks for 4,096. The scoreboard measures what each
   tool can give in that budget, not what a default install hands an agent. A real agent read less than the budget
   ([The read rules against a real agent](#the-read-rules-against-a-real-agent)).
-- **bilbo**: its rows search one store of all 22 projects. With no scope (`bilbo`, `bilbo-room`, `bilbo-notes`) a
-  row is not like for like with the arms that search the question's project alone: of the results packed in the
-  4,000 tokens of `bilbo`, 1,078 of 1,449 on `query` and 1,061 of 1,447 on `prompt` were from the question's
-  project, and 8 questions on `query` and 4 on `prompt` got no result from their own project. With `--in` every
-  result is from the question's project, as for every other arm, and `bilbo-in` is also at their 4,000 tokens. No
-  bilbo row has a query variation. The arm asks `recall` for 8,000
-  tokens and the packer cut every context of the four rows without notes, at 4,000 or 6,500 (3,997 and 6,494 tokens
-  on average), as it cuts the bm25 arm's.
+- **bilbo**: its rows search one store of all 22 projects. With no scope (`bilbo`, `bilbo-notes-4000`, `bilbo-room`,
+  `bilbo-notes`) a row is not like for like with the arms that search the question's project alone: of the results
+  packed in the 4,000 tokens of `bilbo`, 1,078 of 1,449 on `query` and 1,061 of 1,447 on `prompt` were from the
+  question's project, and 8 questions on `query` and 4 on `prompt` got no result from their own project. With `--in`
+  every result is from the question's project, as for every other arm, and `bilbo-in` and `bilbo-notes-in-4000` are
+  also at their 4,000 tokens. The rows with AI notes are of a store an LLM helped build, as mem0's or hindsight's are;
+  the rows without are not. Every context of the two rows with notes at 4,000 holds notes, about 10 of them. No bilbo
+  row has a query variation. The arm asks `recall` for 8,000 tokens and the packer cut every context of the four rows
+  without notes, at 4,000 or 6,500 (3,997 and 6,494 tokens on average), as it cuts the bm25 arm's.
 - **claude-mem**: `mem_search` sees only the 90 days before the repository's last session, and the 30 questions whose
   evidence all lies before that window (21 in readaloud, 5 in port-cli, 4 in bosarsalog) score 0. Its headline is
   30.9% on all 143 questions and 39.7% without those 30. The same cut moves the other arms run on 2026-11-05 and
