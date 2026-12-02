@@ -46,6 +46,7 @@ use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::text::count;
 use crate::console::theme::Mark;
+use crate::console::view::View;
 use disk::{Blocks, Failed, Folder, Held, Summaries, Tagged};
 use scope::Labelled;
 use view::Noted;
@@ -1063,10 +1064,8 @@ fn dry(
         Exit::Success
     };
     if let Some(why) = looked.plan.untrusted {
-        let mut lines = view::lines(&dry);
-        lines.truncate(dry.off.len() + 1);
         diagnostics.push(untrusted(why));
-        return Ok(Outcome::new(joined(&lines))
+        return Ok(dry_outcome(dry, false)
             .with_diagnostics(diagnostics)
             .with_exit(Exit::Refused));
     }
@@ -1246,9 +1245,35 @@ fn dry(
     }
     dry.tags = tags_on.then_some(tags_dry);
     dry.summaries = summaries_dry;
-    Ok(Outcome::new(joined(&view::lines(&dry)))
+    Ok(dry_outcome(dry, true)
         .with_diagnostics(diagnostics)
         .with_exit(exit))
+}
+
+/// The dry run is asked for on every terminal: what a provider's line or an instruction file's
+/// path says comes from outside.
+fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
+    let cut = |mut lines: Vec<String>| {
+        if !whole {
+            lines.truncate(dry.off.len() + 1);
+        }
+        joined(&lines)
+    };
+    let plain = cut(view::lines(&dry));
+    let human = {
+        move |view: &View| {
+            if view.human {
+                joined(&view::dry_human(&dry, view, whole))
+            } else {
+                let mut lines = view::lines_for_agent(&dry, view);
+                if !whole {
+                    lines.truncate(dry.off.len() + 1);
+                }
+                joined(&lines)
+            }
+        }
+    };
+    Outcome::new(plain).with_human(human).on_every_terminal()
 }
 
 fn model_that_tags(
@@ -1478,6 +1503,35 @@ mod tests {
     use crate::console::outcome::Failure;
     use crate::console::theme::Mark;
     use crate::console::view::View;
+
+    #[test]
+    fn a_scope_that_cannot_be_trusted_ends_the_dry_run_after_kinds_in_every_view() {
+        let dry = super::view::Dry {
+            off: vec!["derive.enabled is false".to_owned()],
+            kinds: vec![super::view::KindRow {
+                kind: "session".to_owned(),
+                origin: bilbo_derive::instruction::Origin::Shipped,
+                instruction: "9f86".to_owned(),
+            }],
+            named: 3,
+            ..super::view::Dry::default()
+        };
+        let agent = View {
+            human: false,
+            paint: false,
+            ..View::HUMAN
+        };
+        let whole = super::dry_outcome(dry.clone(), true);
+        let cut = super::dry_outcome(dry, false);
+        assert_eq!(whole.stdout(&View::PLAIN).lines().count(), 5);
+        assert_eq!(
+            cut.stdout(&View::PLAIN),
+            "off: derive.enabled is false; a run would send nothing\nkinds: session (built in, 9f86)\n"
+        );
+        assert_eq!(cut.stdout(&agent), cut.stdout(&View::PLAIN));
+        assert_eq!(cut.stdout(&View::HUMAN).lines().count(), 3);
+        assert_eq!(whole.stdout(&agent).lines().count(), 5);
+    }
 
     #[test]
     fn the_dry_runs_scope_line_carries_the_planners_counts() {

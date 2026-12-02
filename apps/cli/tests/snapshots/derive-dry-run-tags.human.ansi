@@ -1,0 +1,9 @@
+[2mkinds:[22m session (built in, 9f86d081884c7d65), markdown (~/notes/markdown.txt, 4c1a70b9e2d355f0)
+[2mnamed:[22m 405 entries by derive.in, 14 of them left out by derive.not_in
+[2mdue:[22m 37 entries
+[2mnot due:[22m 12 still growing, 340 covered, 9 belong to another entry, 2 passed over, 1 with labels not current
+[2mthis run:[22m 4 calls for 4 entries, 61,200 tokens of records to send (derive.calls 20)
+[2mtags:[22m 37 entries due; this run 16 calls, 17,212 tokens of notes to send; 5 tags to pick from; instruction (built in, a5d31572b3105b1b)
+[2mprovider:[22m anthropic, via api, model claude-haiku-5-5, at https://api.anthropic.com/v1/messages
+[2mversion:[22m 2026-10-21
+[2mkey:[22m the variable ANTHROPIC_API_KEY, which is set

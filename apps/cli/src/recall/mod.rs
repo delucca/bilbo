@@ -242,10 +242,6 @@ fn say(mark: Mark, text: String) -> Message {
     }
 }
 
-fn entries(number: u64) -> String {
-    count(number, "entry", "entries")
-}
-
 fn passed_over(skipped: Skipped) -> Option<Message> {
     let items: Vec<String> = [
         (skipped.copies, "copy", "copies"),
@@ -281,7 +277,7 @@ fn unnamed(scope: &Scoped) -> Vec<Message> {
 
 fn kept(scope: &Scoped) -> Message {
     let outside: u64 = scope.outside.values().sum();
-    let mut text = format!("--in kept {}", entries(scope.kept));
+    let mut text = format!("--in kept {}", count(scope.kept, "entry", "entries"));
     if scope.best > 0 {
         let left = if outside == 0 {
             "none".to_owned()
@@ -331,7 +327,7 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
     if ran && !named_nothing {
         diagnostics.push(say(
             Mark::Info,
-            format!("searched {}", entries(output.searched)),
+            format!("searched {}", count(output.searched, "entry", "entries")),
         ));
     }
     if let Some(scope) = &output.scope {
@@ -342,9 +338,9 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
     }
     diagnostics.extend(typos(&output.expanded));
     match output.stand {
-        Stand::Behind(count) => diagnostics.push(then_command(
+        Stand::Behind(behind) => diagnostics.push(then_command(
             Mark::Info,
-            &format!("the index is behind the store by {}; ", entries(count)),
+            &format!("the index is behind the store by {}; ", count(behind, "entry", "entries")),
             "bilbo refresh",
             " brings it up to date",
         )),
@@ -368,9 +364,8 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
         diagnostics.push(then_command(
             Mark::Warning,
             &format!(
-                "left out {} {} the store no longer gives as indexed; ",
-                group(output.left_out),
-                if output.left_out == 1 { "hit" } else { "hits" }
+                "left out {} the store no longer gives as indexed; ",
+                count(output.left_out, "hit", "hits")
             ),
             "bilbo refresh",
             " brings the index up to date",

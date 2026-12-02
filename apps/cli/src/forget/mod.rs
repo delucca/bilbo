@@ -130,26 +130,98 @@ pub fn run(
         }
     };
     let closed = finish(store, &mut *env.notice);
-    let exit = if closed.failed || closed.refused {
-        Exit::Refused
-    } else {
-        Exit::Success
-    };
     let reads = |kind: &str| readers.iter().any(|reader| reader.kind() == kind);
+    Ok(outcome(output, closed, &reads))
+}
+
+pub fn outcome(output: forget::Output, closed: Closing, reads: &dyn Fn(&str) -> bool) -> Outcome {
+    let trouble = closed.failed || closed.refused;
     let mut diagnostics = if closed.failed {
         Vec::new()
     } else {
-        view::lines(&output, &reads)
+        view::lines(&output, reads)
     };
     diagnostics.extend(closed.messages);
-    Ok(Outcome::new(view::counts(&output))
+    let counts = view::counts(&output);
+    Outcome::new(counts)
+        .with_human(move |view| view::human(&output, trouble, view))
         .with_diagnostics(diagnostics)
-        .with_exit(exit))
+        .with_exit(if trouble {
+            Exit::Refused
+        } else {
+            Exit::Success
+        })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, request};
+    use bilbo_entries::forget::{Gone, Named, Output};
+    use bilbo_store::entries::Generation;
+    use bilbo_store::id::Id;
+    use bilbo_store::labels::CaptureLabel;
+
+    use super::{Args, outcome, request};
+    use crate::console::closing::Closing;
+    use crate::console::message::Message;
+    use crate::console::view::View;
+
+    fn done() -> Output {
+        let gone = |forgot| Gone {
+            id: Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DB").expect("an id"),
+            forgot,
+            held: Some(Generation(1)),
+            kind: "markdown".to_owned(),
+            had: CaptureLabel::new("file:/n/a.md".to_owned()).expect("a label"),
+        };
+        Output {
+            named: vec![Named {
+                gone: gone(true),
+                with: Vec::new(),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_close_refused_or_failed_turns_the_first_line_to_trouble() {
+        let reads = |_: &str| true;
+        let first = |closed: Closing| {
+            let said = outcome(done(), closed, &reads);
+            (said.exit_code(), said.stdout(&View::HUMAN))
+        };
+        assert_eq!(
+            first(Closing::default()),
+            (0, "\x1b[32m◆\x1b[39m  forgot 1 entry\n".to_owned())
+        );
+        for closed in [
+            Closing {
+                refused: true,
+                ..Closing::default()
+            },
+            Closing {
+                failed: true,
+                messages: vec![Message::error("the store failed")],
+                ..Closing::default()
+            },
+        ] {
+            assert_eq!(
+                first(closed),
+                (1, "\x1b[33m▲\x1b[39m  forgot 1 entry\n".to_owned())
+            );
+        }
+        let failed = outcome(
+            done(),
+            Closing {
+                failed: true,
+                ..Closing::default()
+            },
+            &reads,
+        );
+        assert!(failed.stderr_lines(&View::PLAIN).is_empty());
+        assert_eq!(
+            failed.stdout(&View::PLAIN),
+            "forgotten 1, belonging 0, unchanged 0\n"
+        );
+    }
 
     fn reason(refs: &[&str]) -> String {
         let args = Args {

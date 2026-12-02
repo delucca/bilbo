@@ -172,7 +172,7 @@ pub struct Hand<'a> {
     pub find: &'a dyn Fn(&OsStr, &OsStr) -> Option<PathBuf>,
     pub keeper: Option<Keeper<'a>>,
     pub names: &'a [&'static str],
-    pub derive_kinds: &'a dyn Fn(&[String]) -> Result<(), String>,
+    pub derive_kinds: &'a dyn Fn(&[String]) -> Result<(), crate::console::args::Misuse>,
 }
 
 fn flagged<T>(
@@ -854,6 +854,13 @@ pub fn two_folders(root: &Command, args: &Args, env: &Env) -> Result<(), Failure
     Err(usage(root, texts::notes_two(variable), Some("setup")))
 }
 
+fn kinds_named(
+    check: &dyn Fn(&[String]) -> Result<(), crate::console::args::Misuse>,
+    named: &[String],
+) -> Result<(), Failure> {
+    check(named).map_err(|misuse| Failure::Misconfigured(misuse.message()))
+}
+
 fn agents_folder(
     first: &Loaded,
     hand: &Hand<'_>,
@@ -1280,7 +1287,7 @@ fn asking(
             )));
         }
     }
-    (hand.derive_kinds)(&first.unit.derive.all.value).map_err(Failure::Config)?;
+    kinds_named(hand.derive_kinds, &first.unit.derive.all.value)?;
 
     let found = found_of(path, first.programs.each_ref(), hand);
     let mut offered = (hand.offers)(&first.unit, &unit_var)?;
@@ -2032,6 +2039,24 @@ mod tests {
             };
             run(&setup, &mut env, &loaded, &hand)
         }
+    }
+
+    #[test]
+    fn a_kind_derive_all_names_wrongly_keeps_its_value_whole() {
+        use crate::console::args::Misuse;
+        let value = "it's /home/me/x";
+        let check = |_: &[String]| -> Result<(), Misuse> {
+            Err(Misuse::quoting(
+                format!("derive.all: no reader reads the kind '{value}'"),
+                &[value],
+            ))
+        };
+        let Err(Failure::Misconfigured(said)) = super::kinds_named(&check, &[]) else {
+            panic!("a refusal")
+        };
+        assert_eq!(said.runs.len(), 1);
+        let run = &said.runs[0];
+        assert_eq!(&said.text[run.start..run.end], format!("'{value}'"));
     }
 
     #[test]

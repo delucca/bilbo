@@ -585,6 +585,77 @@ mod tests {
             shown(&failure),
             "■  derive.all: no reader reads the kind 'it's /home/me/x'; the kinds are markdown"
         );
+        let defaults = || {
+            crate::console::settings::load(
+                &|name| (name == "HOME").then(|| "/home/u".into()),
+                &|_| Err(std::io::ErrorKind::NotFound.into()),
+                &crate::kind_keys(),
+                &crate::provider_keys(),
+            )
+        };
+        let data_of = |failure: &Failure| -> Vec<String> {
+            let message = failure.message();
+            message
+                .runs
+                .iter()
+                .map(|run| message.text[run.start..run.end].to_owned())
+                .collect()
+        };
+        let quoted = format!("'{VALUE}'");
+        let id = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
+        let held = |list: &[&str]| {
+            crate::run(
+                &std::iter::once("bilbo")
+                    .chain(list.iter().copied())
+                    .map(OsString::from)
+                    .collect::<Vec<_>>(),
+                &mut crate::console::env::Env::quiet(),
+                defaults().map_err(Failure::from),
+            )
+            .expect_err("a usage error")
+        };
+        for (list, value) in [
+            (vec!["recall", "--kind", VALUE, "q"], quoted.clone()),
+            (vec!["recall", "--in", "' /", "q"], "'' /'".to_owned()),
+            (
+                vec!["recall", "--in", "tag:it's /home/me/x", "q"],
+                "'tag:it's /home/me/x'".to_owned(),
+            ),
+            (vec!["remember", "--tag", VALUE, "/tmp/x"], quoted.clone()),
+            (vec!["tag", VALUE], quoted.clone()),
+            (
+                vec!["tag", "tag:it's /home/me/x"],
+                "'tag:it's /home/me/x'".to_owned(),
+            ),
+            (vec!["tag", id, "--add", VALUE], quoted.clone()),
+        ] {
+            let failure = held(&list);
+            assert_eq!(
+                data_of(&failure),
+                std::slice::from_ref(&value),
+                "{list:?} {:?}",
+                failure.message().text
+            );
+            let line = shown(&failure);
+            assert!(
+                line.contains(&value) && !line.contains('~'),
+                "{list:?}: {line}"
+            );
+        }
+        let records = format!("{id}#r1");
+        for verb in ["tag", "forget"] {
+            let failure = held(&[verb, &records]);
+            assert_eq!(data_of(&failure), [format!("'{records}'")], "{verb}");
+        }
+        let extra = crate::help::run(&root, &[OsString::from("remember"), OsString::from(VALUE)])
+            .expect_err("a usage error");
+        assert!(shown(&extra).contains(&quoted), "{}", shown(&extra));
+        let notes = crate::derive::all_kinds(&["note".to_owned()], &["markdown"], "note")
+            .expect_err("the notes' kind");
+        assert_eq!(
+            Failure::Misconfigured(notes.message()).message().runs.len(),
+            1
+        );
         let said = super::Misuse::quoting(format!("a '{VALUE}' and a '{VALUE}'"), &[VALUE, VALUE])
             .message();
         let spans: Vec<&str> = said

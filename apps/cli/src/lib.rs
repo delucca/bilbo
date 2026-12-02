@@ -978,7 +978,7 @@ fn dispatch(
                     let note = notes();
                     let hand = derive::Hand {
                         readers: &readers,
-                        tokenizer: &tokenizer,
+                        tokenizer: indexing.tokenizer,
                         lookup: &committed,
                         chunk: indexing.request.chunk,
                         render: &rendering,
@@ -1055,7 +1055,7 @@ fn dispatch(
                             .map(|reader| reader.kind())
                             .filter(|kind| *kind != notes_kind)
                             .collect();
-                        derive::all_kinds(named, &kinds, notes_kind).map_err(|misuse| misuse.reason)
+                        derive::all_kinds(named, &kinds, notes_kind)
                     };
                     let hand = setup::Hand {
                         kind: follow_kind,

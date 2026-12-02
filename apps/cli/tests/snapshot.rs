@@ -457,6 +457,150 @@ fn the_tag_listings_in_the_plain_view() {
     assert_eq!(entries, include_str!("snapshots/tag-entries.txt"));
 }
 
+#[test]
+fn the_tag_tables_and_summaries_on_a_terminal() {
+    use bilbo_entries::tag::{Carrier, Output};
+    use bilbo_store::labels::{By, Tagged};
+    let tagged = |name: &str, kind: &str, entries: u64| Tagged {
+        tag: Tag::new(name).expect("a tag"),
+        kind: kind.to_owned(),
+        entries,
+    };
+    let list = [
+        tagged("carpentry-docs", "markdown", 40),
+        tagged("garden", "markdown", 4),
+        tagged("garden", "session", 209),
+        tagged("rust", "markdown", 117),
+    ];
+    assert_eq!(
+        bilbo_cli::tag::view::tags(&list, &View::HUMAN),
+        include_str!("snapshots/tag-list.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::tag::view::tags(&[tagged("shed", "markdown", 1)], &View::HUMAN),
+        include_str!("snapshots/tag-list-one.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::tag::view::tags(&[tagged("shed", "markdown", 1)], &View::PLAIN),
+        include_str!("snapshots/tag-list-one.txt")
+    );
+    let carrier = |id: &str, kind: &str, capture: Option<&str>, by| Carrier {
+        id: Id::parse(id).expect("an id"),
+        kind: kind.to_owned(),
+        capture: capture.and_then(|text| CaptureLabel::new(text.to_owned())),
+        by,
+    };
+    let carriers = [
+        carrier(
+            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
+            "markdown",
+            Some("file:/home/me/notes/garden-log.md"),
+            By::Model,
+        ),
+        carrier("01JC5Q3V7XKM4P8R2T6W9YB0DD", "markdown", None, By::Person),
+        carrier(
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+            "session",
+            Some(
+                "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
+            ),
+            By::Person,
+        ),
+    ];
+    assert_eq!(
+        bilbo_cli::tag::view::entries(&carriers, &View::HUMAN),
+        include_str!("snapshots/tag-entries.human.ansi")
+    );
+    let output = |changed, unchanged| Output {
+        changed,
+        unchanged,
+        new: Vec::new(),
+    };
+    assert_eq!(
+        bilbo_cli::tag::view::human(&output(1, 0), false, &View::HUMAN),
+        include_str!("snapshots/tag-changed.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::tag::view::human(&output(0, 1), false, &View::HUMAN),
+        include_str!("snapshots/tag-unchanged.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::tag::view::human(&output(1, 0), true, &View::HUMAN),
+        include_str!("snapshots/tag-close-failed.human.ansi")
+    );
+}
+
+#[test]
+fn the_forget_summaries_on_a_terminal() {
+    use bilbo_entries::forget::{Gone, Named, Output};
+    use bilbo_store::entries::Generation;
+    let gone = |id: &str, forgot, held: Option<u32>, kind: &str, had: &str| Gone {
+        id: Id::parse(id).expect("an id"),
+        forgot,
+        held: held.map(Generation),
+        kind: kind.to_owned(),
+        had: CaptureLabel::new(had.to_owned()).expect("a label"),
+    };
+    let a = "01M8PBGSNP1V5M2XH197XRVRJ6";
+    let b = "01M8PBGSNP1V5M2XH197XRVRJ7";
+    let one = Output {
+        named: vec![Named {
+            gone: gone(
+                a,
+                true,
+                Some(1),
+                "markdown",
+                "file:/home/me/notes/garden.md",
+            ),
+            with: vec![
+                gone(b, true, Some(1), "session", "file:/home/me/a.jsonl"),
+                gone(b, true, None, "markdown", "file:/home/me/b.md"),
+                gone(a, true, Some(1), "summary", "summary:x"),
+            ],
+        }],
+    };
+    assert_eq!(
+        bilbo_cli::forget::view::human(&one, false, &View::HUMAN),
+        include_str!("snapshots/forget-output.human.ansi")
+    );
+    assert_eq!(
+        bilbo_cli::forget::view::counts(&one),
+        "forgotten 1, belonging 3, unchanged 0\n"
+    );
+    let nothing = Output {
+        named: vec![Named {
+            gone: gone(
+                a,
+                false,
+                Some(1),
+                "markdown",
+                "file:/home/me/notes/garden.md",
+            ),
+            with: Vec::new(),
+        }],
+    };
+    assert_eq!(
+        bilbo_cli::forget::view::human(&nothing, false, &View::HUMAN),
+        include_str!("snapshots/forget-nothing.human.ansi")
+    );
+    let single = Output {
+        named: vec![Named {
+            gone: gone(
+                a,
+                true,
+                Some(1),
+                "markdown",
+                "file:/home/me/notes/garden.md",
+            ),
+            with: Vec::new(),
+        }],
+    };
+    assert_eq!(
+        bilbo_cli::forget::view::human(&single, true, &View::HUMAN),
+        include_str!("snapshots/forget-close-failed.human.ansi")
+    );
+}
+
 fn configured(list: &[&str], view: &View) -> String {
     let outcome = run(&args(list), &mut Env::quiet(), Ok(defaults())).expect("a result");
     assert_eq!(outcome.exit_code(), 0, "{list:?}");
@@ -1311,6 +1455,20 @@ fn the_dry_run_in_the_plain_view() {
     let mut text = lines(&dry).join("\n");
     text.push('\n');
     assert_eq!(text, include_str!("snapshots/derive-dry-run.txt"));
+    assert_eq!(
+        dry_human_text(&dry),
+        include_str!("snapshots/derive-dry-run.human.ansi")
+    );
+}
+
+fn dry_human_text(dry: &bilbo_cli::derive::view::Dry) -> String {
+    let view = View {
+        home: Some("/home/me"),
+        ..View::HUMAN
+    };
+    let mut text = bilbo_cli::derive::view::dry_human(dry, &view, true).join("\n");
+    text.push('\n');
+    text
 }
 
 #[test]
@@ -1367,6 +1525,10 @@ fn the_dry_run_with_the_tags_on_in_the_plain_view() {
     let mut text = lines(&dry).join("\n");
     text.push('\n');
     assert_eq!(text, include_str!("snapshots/derive-dry-run-tags.txt"));
+    assert_eq!(
+        dry_human_text(&dry),
+        include_str!("snapshots/derive-dry-run-tags.human.ansi")
+    );
 }
 
 #[test]
@@ -1431,6 +1593,72 @@ fn the_dry_run_with_the_summary_on_in_the_plain_view() {
     let mut text = lines(&dry).join("\n");
     text.push('\n');
     assert_eq!(text, include_str!("snapshots/derive-dry-run-summaries.txt"));
+    assert_eq!(
+        dry_human_text(&dry),
+        include_str!("snapshots/derive-dry-run-summaries.human.ansi")
+    );
+}
+
+#[test]
+fn the_dry_run_with_a_row_of_each_kind_and_a_scope_that_cannot_be_trusted() {
+    use bilbo_cli::derive::view::{Dry, KindRow, NotDue, SummariesDry, TagsDry};
+    use bilbo_derive::instruction::Origin;
+    let dry = Dry {
+        by_scope: false,
+        off: Vec::new(),
+        kinds: vec![KindRow {
+            kind: "session".to_owned(),
+            origin: Origin::Shipped,
+            instruction: "9f86d081884c7d65".to_owned(),
+        }],
+        named: 1,
+        left_out: 0,
+        due: 1,
+        not_due: NotDue::default(),
+        calls: 1,
+        entries: 1,
+        tokens: 1,
+        limit: 20,
+        provider: Vec::new(),
+        entry_lines: vec!["entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()],
+        tags: Some(TagsDry {
+            due: 1,
+            calls: 1,
+            tokens: 1,
+            pick: 5,
+            model: None,
+            instruction: Some((Origin::Shipped, "a5d31572b3105b1b".to_owned())),
+            lines: vec!["tags\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-".to_owned()],
+        }),
+        summaries: Some(SummariesDry {
+            due: 1,
+            calls: 1,
+            tokens: 1,
+            instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
+            lines: vec!["summary\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue".to_owned()],
+        }),
+    };
+    assert_eq!(
+        dry_human_text(&dry),
+        include_str!("snapshots/derive-dry-run-rows.human.ansi")
+    );
+    let untrusted = |dry: &Dry| {
+        let mut text = bilbo_cli::derive::view::dry_human(dry, &View::HUMAN, false).join("\n");
+        text.push('\n');
+        text
+    };
+    assert_eq!(
+        untrusted(&dry),
+        include_str!("snapshots/derive-dry-run-untrusted.human.ansi")
+    );
+    let off = Dry {
+        off: vec!["derive.enabled is false".to_owned()],
+        ..dry
+    };
+    assert_eq!(
+        untrusted(&off),
+        include_str!("snapshots/derive-dry-run-untrusted-off.human.ansi")
+    );
 }
 
 #[test]

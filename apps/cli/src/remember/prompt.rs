@@ -213,6 +213,41 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_answer_is_shown_whole_in_its_quotes() {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut env = env(Some("/home/me"), &said);
+        let sink = Rc::clone(&seen);
+        env.notice = Box::new(move |message: &Message| {
+            let wide = crate::console::view::View {
+                paint: false,
+                columns: 1000,
+                home: Some("/home/me"),
+                ..crate::console::view::View::HUMAN
+            };
+            sink.borrow_mut().push((
+                message.runs.len(),
+                message.human_lines(&wide),
+                message.plain_lines(),
+            ));
+        });
+        let mut ways = Noted::default();
+        ask(&mut env, &mut cursor(b"it's /home/me/x\n2\n"), &mut ways).expect("asked");
+        let seen = seen.borrow();
+        let wrong = seen
+            .iter()
+            .find(|(_, _, plain)| plain[0].contains("is not 1, 2 or 3"))
+            .expect("the warning");
+        assert_eq!(wrong.0, 1);
+        assert!(
+            wrong.1[0].contains("'it's /home/me/x' is not 1, 2 or 3"),
+            "{:?}",
+            wrong.1
+        );
+        assert_eq!(wrong.2, ["bilbo: 'it's /home/me/x' is not 1, 2 or 3"]);
+    }
+
+    #[test]
     fn each_answer_runs_its_way_and_a_wrong_one_is_asked_again() {
         let (result, ways, said) = run(None, b"x\n2\n");
         assert!(result.is_ok());

@@ -1215,3 +1215,83 @@ fn the_attributes_are_read_before_and_after() {
     let changed = converse(with_stty("\"$1\" -echo"), vec![], Duration::from_secs(20));
     assert_ne!(changed.before, changed.after);
 }
+
+const FIRST_NOTE: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DE";
+const SECOND_NOTE: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DF";
+
+#[test]
+fn forget_tag_and_the_dry_run_print_their_plain_bytes_on_an_agents_terminal() {
+    let scratch = super::scratch::Scratch::new("tty_agent_plain");
+    for (file, id) in [("a.md", FIRST_NOTE), ("b.md", SECOND_NOTE)] {
+        scratch.write(
+            file,
+            &format!("---\nid: {id}\n---\n# {file}\n\nSeville marmalade ripens.\n"),
+        );
+    }
+    let kept = scratch.run(&["remember", &scratch.path("notes")]);
+    assert_eq!(kept.code, 0, "{}", kept.stderr);
+    let tagged = scratch.run(&["tag", FIRST_NOTE, "--add", "garden"]);
+    assert_eq!(tagged.code, 0, "{}", tagged.stderr);
+
+    let plain = |args: &[&str]| {
+        let seen = on_a_terminal(&scratch, args, true);
+        assert!(
+            !seen.terminal.contains('\u{1b}') && !seen.terminal.contains(['◆', '◇', '○', '▲']),
+            "{args:?}: {:?}",
+            seen.terminal
+        );
+        seen
+    };
+    let list = plain(&["tag"]);
+    assert_eq!(list.terminal, "tag:garden\t1 entries\tmarkdown 1\n");
+    let entries = plain(&["tag", "tag:garden"]);
+    assert!(
+        entries
+            .terminal
+            .starts_with(&format!("{FIRST_NOTE}\tmarkdown\tfile:")),
+        "{:?}",
+        entries.terminal
+    );
+    assert!(
+        entries.terminal.ends_with("\tperson\n"),
+        "{:?}",
+        entries.terminal
+    );
+    let changed = plain(&["tag", SECOND_NOTE, "--add", "garden"]);
+    assert_eq!(changed.terminal, "changed 1, unchanged 0\n");
+    let forgotten = plain(&["forget", FIRST_NOTE]);
+    assert_eq!(
+        forgotten.terminal,
+        "forgotten 1, belonging 0, unchanged 0\n"
+    );
+
+    let program = "/bin/c\u{1b}[2Jlaude";
+    scratch.config(&super::scratch::closed(
+        "derive.enabled = true\nllm.provider = \"anthropic\"\nderive.in = [\"notes\"]\nllm.anthropic.model = \"claude-test-1\"\nllm.anthropic.via = \"tool\"\nllm.anthropic.tool.program = \"/bin/c\\u001b[2Jlaude\"\n",
+    ));
+    let piped = scratch.run(&["derive", "--dry-run"]);
+    assert_eq!(piped.code, 0, "{}", piped.stderr);
+    assert!(piped.stdout.contains(program), "{:?}", piped.stdout);
+    let dry = plain(&["derive", "--dry-run"]);
+    assert!(
+        dry.terminal.contains("c\\u{1b}[2Jlaude"),
+        "{:?}",
+        dry.terminal
+    );
+    assert!(dry.terminal.starts_with("kinds: "), "{:?}", dry.terminal);
+    let person = on_a_terminal(&scratch, &["derive", "--dry-run"], false);
+    assert!(
+        !person.terminal.contains("\u{1b}[2J"),
+        "{:?}",
+        person.terminal
+    );
+    assert!(
+        person.terminal.contains("c\\u{1b}[2Jlaude"),
+        "{:?}",
+        person.terminal
+    );
+    assert!(
+        person.terminal.contains('\u{1b}'),
+        "a person's view is painted"
+    );
+}

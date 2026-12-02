@@ -2,7 +2,10 @@ use bilbo_entries::forget::{Gone, Named, Output};
 use bilbo_store::id::Id;
 
 use crate::console::message::{Message, Piece, then_command_escaped};
+use crate::console::summary::Summary;
+use crate::console::text::count;
 use crate::console::theme::Mark;
+use crate::console::view::View;
 
 pub fn counts(output: &Output) -> String {
     let forgotten = output
@@ -13,6 +16,46 @@ pub fn counts(output: &Output) -> String {
     let belonging: usize = output.named.iter().map(|named| named.with.len()).sum();
     let unchanged = output.named.len() - forgotten;
     format!("forgotten {forgotten}, belonging {belonging}, unchanged {unchanged}\n")
+}
+
+pub fn human(output: &Output, trouble: bool, view: &View) -> String {
+    let forgotten = output
+        .named
+        .iter()
+        .filter(|named| named.gone.forgot)
+        .count() as u64;
+    let belonging: u64 = output
+        .named
+        .iter()
+        .map(|named| named.with.len() as u64)
+        .sum();
+    let unchanged = output.named.len() as u64 - forgotten;
+    let (mark, clause) = if forgotten > 0 {
+        (
+            Mark::Done,
+            format!("forgot {}", count(forgotten, "entry", "entries")),
+        )
+    } else if belonging > 0 {
+        (
+            Mark::Done,
+            format!(
+                "forgot what was left of {}",
+                count(unchanged, "entry", "entries")
+            ),
+        )
+    } else {
+        (Mark::Same, "nothing new to forget".to_owned())
+    };
+    let mark = if trouble { Mark::Warning } else { mark };
+    let message = Summary::new(mark, clause)
+        .counts(&[
+            (belonging, "belonging", "belonging"),
+            (unchanged, "unchanged", "unchanged"),
+        ])
+        .message();
+    let mut text = message.human_lines(view).join("\n");
+    text.push('\n');
+    text
 }
 
 fn said(gone: &Gone, with: Option<Id>, read: &dyn Fn(&str) -> bool) -> Message {
@@ -65,7 +108,7 @@ mod tests {
     use bilbo_store::id::Id;
     use bilbo_store::labels::CaptureLabel;
 
-    use super::{counts, lines, stopped};
+    use super::{counts, human, lines, stopped};
 
     const A: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
     const B: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
@@ -167,6 +210,85 @@ mod tests {
             said[0],
             format!("bilbo: forgot {A}: its label was file:/n/a\\tb\\nc.md")
         );
+    }
+
+    fn first(text: &str) -> &str {
+        text.lines().next().unwrap_or_default()
+    }
+
+    #[test]
+    fn each_outcome_has_its_mark_and_its_first_line() {
+        use crate::console::view::View;
+        let held = |text: &str| gone(text, true, Some(1), "markdown", "file:/n/a.md");
+        let done = Output {
+            named: vec![named(held(A), vec![held(B), held(C), held(B)])],
+        };
+        assert_eq!(
+            human(&done, false, &View::HUMAN),
+            "\x1b[32m◆\x1b[39m  forgot 1 entry\n   \x1b[2m3 belonging\x1b[22m\n"
+        );
+        let left = Output {
+            named: vec![named(
+                gone(A, false, Some(1), "markdown", "file:/n/a.md"),
+                vec![held(B)],
+            )],
+        };
+        let said = human(&left, false, &View::HUMAN);
+        assert_eq!(
+            first(&said),
+            "\x1b[32m◆\x1b[39m  forgot what was left of 1 entry"
+        );
+        assert!(said.contains("1 belonging, 1 unchanged"));
+        let nothing = Output {
+            named: vec![named(
+                gone(A, false, Some(1), "markdown", "file:/n/a.md"),
+                vec![],
+            )],
+        };
+        let said = human(&nothing, false, &View::HUMAN);
+        assert_eq!(first(&said), "\x1b[2m◇\x1b[22m  nothing new to forget");
+        assert!(said.contains("1 unchanged"));
+        for output in [&done, &left, &nothing] {
+            let failed = human(output, true, &View::HUMAN);
+            assert!(
+                first(&failed).starts_with("\x1b[33m▲\x1b[39m  "),
+                "{failed}"
+            );
+        }
+        assert!(!human(&done, true, &View::HUMAN).contains("0 entries"));
+        let many = Output {
+            named: vec![named(held(A), vec![]), named(held(B), vec![])],
+        };
+        assert_eq!(
+            first(&human(&many, false, &View::HUMAN)),
+            "\x1b[32m◆\x1b[39m  forgot 2 entries"
+        );
+    }
+
+    #[test]
+    fn the_command_in_a_forgotten_line_is_a_piece() {
+        let output = Output {
+            named: vec![named(
+                gone(A, true, Some(2), "session", "file:/home/me/a.jsonl"),
+                vec![],
+            )],
+        };
+        let said = &lines(&output, &reads)[0];
+        let command = format!("bilbo read {A}#g2");
+        let runs: Vec<&str> = said
+            .runs
+            .iter()
+            .filter(|run| run.kind == crate::console::message::Kind::Command)
+            .map(|run| &said.text[run.start..run.end])
+            .collect();
+        assert_eq!(runs, [command.as_str()]);
+        let data: Vec<&str> = said
+            .runs
+            .iter()
+            .filter(|run| run.kind == crate::console::message::Kind::Data)
+            .map(|run| &said.text[run.start..run.end])
+            .collect();
+        assert_eq!(data, ["file:/home/me/a.jsonl"]);
     }
 
     #[test]

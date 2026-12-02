@@ -1577,6 +1577,19 @@ mod tests {
                 "{roomy:?}"
             );
             let plain = said.plain_lines();
+            assert_eq!(
+                plain,
+                [
+                    "bilbo: cannot save the answers in /c/config.toml: it is locked; set them by hand:".to_owned(),
+                    "bilbo: setup.agy.enabled = false".to_owned(),
+                    "bilbo: take out the [[follow]] table of /home/me/.codex/sessions, kind session".to_owned(),
+                    "bilbo: add these lines to it:".to_owned(),
+                    "bilbo: [[follow]]".to_owned(),
+                    format!("bilbo: {whole}"),
+                    "bilbo: kind = \"markdown\"".to_owned(),
+                    format!("bilbo: {}", crate::setup::texts::BY_HAND_NOT_SAVED),
+                ]
+            );
             assert!(plain.contains(&format!("bilbo: {whole}")));
             assert_eq!(
                 plain.last().map(String::as_str),

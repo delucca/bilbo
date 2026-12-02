@@ -4,11 +4,19 @@ use bilbo_derive::run::{Counts, Ended};
 use bilbo_llm::model::{Cause, What};
 use bilbo_store::id::Id;
 
-use crate::console::message::{Message, Piece};
+use crate::console::facts;
+use crate::console::message::{Message, Piece, line};
 use crate::console::summary::Summary;
-use crate::console::text::{count, span};
-use crate::console::theme::Mark;
+use crate::console::table::{Cell, Role, rows};
+use crate::console::text::{count, group, home, span};
+use crate::console::theme::{Mark, Style, paint};
 use crate::console::view::View;
+
+type Field<'a> = &'a dyn Fn(&str) -> String;
+
+fn kept(text: &str) -> String {
+    text.to_owned()
+}
 
 pub fn counts(counts: &Counts) -> String {
     format!(
@@ -318,6 +326,10 @@ pub fn tags_ref_line(entry: Id, state: &str, held: &[String]) -> String {
 }
 
 pub fn tags_line(tags: &TagsDry) -> String {
+    tags_line_in(tags, &kept)
+}
+
+fn tags_line_in(tags: &TagsDry, field: Field<'_>) -> String {
     if tags.pick == 0 {
         return "tags: none to pick from: derive.tags.pick is empty".to_owned();
     }
@@ -326,10 +338,14 @@ pub fn tags_line(tags: &TagsDry) -> String {
         tags.due, tags.calls, tags.tokens, tags.pick
     );
     if let Some((held, id)) = &tags.instruction {
-        line.push_str(&format!("; instruction ({}, {id})", origin(held)));
+        line.push_str(&format!(
+            "; instruction ({}, {})",
+            origin_in(held, field),
+            field(id)
+        ));
     }
     if let Some(model) = &tags.model {
-        line.push_str(&format!("; model {model}"));
+        line.push_str(&format!("; model {}", field(model)));
     }
     line
 }
@@ -362,13 +378,18 @@ pub fn summary_ref_line(entry: Id, state: &str) -> String {
 }
 
 pub fn summaries_line(summaries: &SummariesDry) -> String {
+    summaries_line_in(summaries, &kept)
+}
+
+fn summaries_line_in(summaries: &SummariesDry, field: Field<'_>) -> String {
     let (held, id) = &summaries.instruction;
     format!(
-        "summaries: {} entries due; this run {} calls, {} tokens to send; instruction ({}, {id})",
+        "summaries: {} entries due; this run {} calls, {} tokens to send; instruction ({}, {})",
         summaries.due,
         summaries.calls,
         summaries.tokens,
-        origin(held)
+        origin_in(held, field),
+        field(id)
     )
 }
 
@@ -391,14 +412,23 @@ pub struct Dry {
     pub summaries: Option<SummariesDry>,
 }
 
-fn origin(origin: &Origin) -> String {
+fn origin_in(origin: &Origin, field: Field<'_>) -> String {
     match origin {
         Origin::Shipped => "built in".to_owned(),
-        Origin::File(path) => path.display().to_string(),
+        Origin::File(path) => field(&path.display().to_string()),
     }
 }
 
 pub fn lines(dry: &Dry) -> Vec<String> {
+    lines_in(dry, &kept)
+}
+
+/// An agent's terminal gets the plain lines with each text from outside escaped.
+pub fn lines_for_agent(dry: &Dry, view: &View) -> Vec<String> {
+    lines_in(dry, &|text| line(view, text))
+}
+
+fn lines_in(dry: &Dry, field: Field<'_>) -> Vec<String> {
     let mut lines: Vec<String> = dry
         .off
         .iter()
@@ -410,9 +440,9 @@ pub fn lines(dry: &Dry) -> Vec<String> {
         .map(|row| {
             format!(
                 "{} ({}, {})",
-                row.kind,
-                origin(&row.origin),
-                row.instruction
+                field(&row.kind),
+                origin_in(&row.origin, field),
+                field(&row.instruction)
             )
         })
         .collect();
@@ -451,9 +481,13 @@ pub fn lines(dry: &Dry) -> Vec<String> {
         "this run: {} calls for {} entries, {} tokens of records to send (derive.calls {})",
         dry.calls, dry.entries, dry.tokens, dry.limit
     ));
-    lines.extend(dry.tags.iter().map(tags_line));
-    lines.extend(dry.summaries.iter().map(summaries_line));
-    lines.extend(dry.provider.iter().cloned());
+    lines.extend(dry.tags.iter().map(|tags| tags_line_in(tags, field)));
+    lines.extend(
+        dry.summaries
+            .iter()
+            .map(|summaries| summaries_line_in(summaries, field)),
+    );
+    lines.extend(dry.provider.iter().map(|text| field(text)));
     lines.extend(dry.entry_lines.iter().cloned());
     lines.extend(dry.tags.iter().flat_map(|tags| tags.lines.iter().cloned()));
     lines.extend(
@@ -462,6 +496,214 @@ pub fn lines(dry: &Dry) -> Vec<String> {
             .flat_map(|summaries| summaries.lines.iter().cloned()),
     );
     lines
+}
+
+fn fact(view: &View, key: &str, value: &str) -> String {
+    facts::lines(view, &[(key, value.to_owned())]).remove(0)
+}
+
+fn shown_origin(origin: &Origin, view: &View) -> String {
+    match origin {
+        Origin::Shipped => "built in".to_owned(),
+        Origin::File(path) => line(view, &home(&path.display().to_string(), view.home)),
+    }
+}
+
+fn table(view: &View, heading: &str, table: &[Vec<Cell>]) -> Vec<String> {
+    if table.is_empty() {
+        return Vec::new();
+    }
+    let mut found = vec![paint(view, Style::Heading, heading)];
+    found.extend(rows(view, table));
+    found
+}
+
+fn fields(row: &str) -> Vec<&str> {
+    row.split('\t').skip(1).collect()
+}
+
+/// A person's view of the dry run. `whole` is false for a scope that cannot be trusted: the
+/// reasons it is off and `kinds:` alone.
+pub fn dry_human(dry: &Dry, view: &View, whole: bool) -> Vec<String> {
+    let mut found = Vec::new();
+    if !dry.off.is_empty() {
+        let mut off = Message::made_of(
+            Mark::Nothing,
+            &[Piece::Words("derive is off; a run would send nothing")],
+        );
+        off.details = dry
+            .off
+            .iter()
+            .map(|why| crate::console::message::Detail::Text(why.clone()))
+            .collect();
+        found.extend(off.human_lines(view));
+    }
+    let kinds: Vec<String> = dry
+        .kinds
+        .iter()
+        .map(|row| {
+            format!(
+                "{} ({}, {})",
+                line(view, &row.kind),
+                shown_origin(&row.origin, view),
+                line(view, &row.instruction)
+            )
+        })
+        .collect();
+    let kinds = if kinds.is_empty() {
+        "none".to_owned()
+    } else {
+        kinds.join(", ")
+    };
+    found.push(fact(view, "kinds", &kinds));
+    if !whole {
+        return found;
+    }
+    let by = if dry.by_scope {
+        "derive.all and derive.in"
+    } else {
+        "derive.in"
+    };
+    found.push(fact(
+        view,
+        "named",
+        &format!(
+            "{} by {by}, {} of them left out by derive.not_in",
+            count(dry.named, "entry", "entries"),
+            group(dry.left_out)
+        ),
+    ));
+    found.push(fact(view, "due", &count(dry.due, "entry", "entries")));
+    let due = &dry.not_due;
+    let items: Vec<String> = [
+        (due.growing, "still growing"),
+        (due.covered, "covered"),
+        (due.belongs, "belong to another entry"),
+        (due.passed, "passed over"),
+        (due.labels, "with labels not current"),
+    ]
+    .into_iter()
+    .filter(|(number, _)| *number > 0)
+    .map(|(number, what)| format!("{} {what}", group(number)))
+    .collect();
+    if !items.is_empty() {
+        found.push(fact(view, "not due", &items.join(", ")));
+    }
+    found.push(fact(
+        view,
+        "this run",
+        &format!(
+            "{} for {}, {} of records to send (derive.calls {})",
+            count(dry.calls, "call", "calls"),
+            count(dry.entries, "entry", "entries"),
+            count(dry.tokens, "token", "tokens"),
+            dry.limit
+        ),
+    ));
+    let outside = |text: &str| line(view, text);
+    for text in dry
+        .tags
+        .iter()
+        .map(|tags| tags_facts(tags, view, &outside))
+        .chain(
+            dry.summaries
+                .iter()
+                .map(|summaries| summaries_facts(summaries, view, &outside)),
+        )
+    {
+        found.push(text);
+    }
+    for text in &dry.provider {
+        let shown = line(view, text);
+        match shown.split_once(": ") {
+            Some((key, value)) if !key.contains(' ') => found.push(fact(view, key, value)),
+            _ => found.push(shown),
+        }
+    }
+    let entries: Vec<Vec<Cell>> = dry
+        .entry_lines
+        .iter()
+        .map(|row| {
+            let at = fields(row);
+            vec![
+                Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
+                Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
+                Cell::new(Role::Meta, at.get(2).copied().unwrap_or_default()),
+                Cell::new(Role::Number, at.get(3).copied().unwrap_or_default()),
+            ]
+        })
+        .collect();
+    found.extend(table(view, "entries:", &entries));
+    if let Some(tags) = &dry.tags {
+        let own: Vec<Vec<Cell>> = tags
+            .lines
+            .iter()
+            .map(|row| {
+                let at = fields(row);
+                vec![
+                    Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
+                    Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
+                    Cell::new(Role::Meta, at.get(2).copied().unwrap_or_default()),
+                ]
+            })
+            .collect();
+        found.extend(table(view, "tags:", &own));
+    }
+    if let Some(summaries) = &dry.summaries {
+        let own: Vec<Vec<Cell>> = summaries
+            .lines
+            .iter()
+            .map(|row| {
+                let at = fields(row);
+                vec![
+                    Cell::new(Role::Name, at.first().copied().unwrap_or_default()),
+                    Cell::new(Role::Plain, at.get(1).copied().unwrap_or_default()),
+                ]
+            })
+            .collect();
+        found.extend(table(view, "summaries:", &own));
+    }
+    found
+}
+
+fn tags_facts(tags: &TagsDry, view: &View, field: Field<'_>) -> String {
+    if tags.pick == 0 {
+        return fact(view, "tags", "none to pick from: derive.tags.pick is empty");
+    }
+    let mut value = format!(
+        "{} due; this run {}, {} of notes to send; {} to pick from",
+        count(tags.due, "entry", "entries"),
+        count(tags.calls, "call", "calls"),
+        count(tags.tokens, "token", "tokens"),
+        count(tags.pick as u64, "tag", "tags")
+    );
+    if let Some((held, id)) = &tags.instruction {
+        value.push_str(&format!(
+            "; instruction ({}, {})",
+            shown_origin(held, view),
+            field(id)
+        ));
+    }
+    if let Some(model) = &tags.model {
+        value.push_str(&format!("; model {}", field(model)));
+    }
+    fact(view, "tags", &value)
+}
+
+fn summaries_facts(summaries: &SummariesDry, view: &View, field: Field<'_>) -> String {
+    let (held, id) = &summaries.instruction;
+    fact(
+        view,
+        "summaries",
+        &format!(
+            "{} due; this run {}, {} to send; instruction ({}, {})",
+            count(summaries.due, "entry", "entries"),
+            count(summaries.calls, "call", "calls"),
+            count(summaries.tokens, "token", "tokens"),
+            shown_origin(held, view),
+            field(id)
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -475,9 +717,10 @@ mod tests {
     use bilbo_store::id::Id;
 
     use super::{
-        Dry, KindRow, NotDue, Noted, counts, entry_line, lines, plain, sentence, stopped,
-        summary_what, tail, what, why_after,
+        Dry, KindRow, NotDue, Noted, counts, dry_human, entry_line, lines, lines_for_agent, plain,
+        sentence, stopped, summary_what, tail, what, why_after,
     };
+    use crate::console::view::View;
 
     #[test]
     fn the_counts_are_two_lines_of_plain_digits() {
@@ -636,6 +879,206 @@ mod tests {
                 "due: 37 entries",
                 "this run: 20 calls for 14 entries, 380122 tokens of records to send (derive.calls 20)",
             ]
+        );
+    }
+
+    fn full() -> Dry {
+        Dry {
+            off: vec![
+                "derive.enabled is false".to_owned(),
+                "llm.provider is not set".to_owned(),
+                "derive.in is empty".to_owned(),
+            ],
+            kinds: vec![KindRow {
+                kind: "markdown".to_owned(),
+                origin: Origin::File(PathBuf::from("/home/me/notes/markdown.txt")),
+                instruction: "4c1a70b9e2d355f0".to_owned(),
+            }],
+            named: 1,
+            left_out: 0,
+            due: 1,
+            calls: 1,
+            entries: 1,
+            tokens: 1,
+            limit: 20,
+            provider: vec![
+                "provider: anthropic, via api, model m".to_owned(),
+                "version: 2026-10-21".to_owned(),
+                "key: the variable ANTHROPIC_API_KEY, which is set".to_owned(),
+            ],
+            entry_lines: vec!["entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()],
+            tags: Some(super::TagsDry {
+                due: 1,
+                calls: 1,
+                tokens: 1,
+                pick: 5,
+                lines: vec!["tags\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-".to_owned()],
+                ..super::TagsDry::default()
+            }),
+            summaries: Some(super::SummariesDry {
+                due: 1,
+                calls: 1,
+                tokens: 1,
+                instruction: (Origin::Shipped, "7fdf9f0d93f443e3".to_owned()),
+                lines: vec!["summary\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue".to_owned()],
+            }),
+            ..Dry::default()
+        }
+    }
+
+    fn at_home() -> View {
+        View {
+            home: Some("/home/me"),
+            ..View::HUMAN
+        }
+    }
+
+    #[test]
+    fn the_dry_run_is_a_message_a_fact_list_and_tables() {
+        let shown = dry_human(&full(), &at_home(), true);
+        assert_eq!(
+            shown[0],
+            "\x1b[2m○\x1b[22m  derive is off; a run would send nothing"
+        );
+        assert!(shown.contains(&"   \x1b[2mderive.enabled is false\x1b[22m".to_owned()));
+        assert!(shown.contains(
+            &"\x1b[2mkinds:\x1b[22m markdown (~/notes/markdown.txt, 4c1a70b9e2d355f0)".to_owned()
+        ));
+        assert!(shown.contains(&"\x1b[2mdue:\x1b[22m 1 entry".to_owned()));
+        assert!(shown.contains(&"\x1b[1mentries:\x1b[22m".to_owned()));
+        assert!(shown.contains(&"\x1b[1mtags:\x1b[22m".to_owned()));
+        assert!(shown.contains(&"\x1b[1msummaries:\x1b[22m".to_owned()));
+        assert!(shown.iter().all(|row| !row.contains('\t')), "{shown:?}");
+        let mut big = full();
+        big.tokens = 380_122;
+        assert!(
+            dry_human(&big, &at_home(), true)
+                .iter()
+                .any(|row| row.contains("380,122 tokens of records"))
+        );
+    }
+
+    #[test]
+    fn the_dry_runs_plain_lines_are_not_touched() {
+        let mut dry = full();
+        dry.tokens = 380_122;
+        dry.calls = 1;
+        let plain = lines(&dry);
+        assert!(plain.contains(
+            &"this run: 1 calls for 1 entries, 380122 tokens of records to send (derive.calls 20)"
+                .to_owned()
+        ));
+        assert!(plain.contains(&"due: 1 entries".to_owned()));
+        assert!(plain.contains(&"entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()));
+        assert!(plain.iter().all(|row| !row.contains('\x1b')));
+    }
+
+    #[test]
+    fn every_shape_of_a_dry_run_has_its_view() {
+        let shown = dry_human(&full(), &at_home(), true);
+        let reasons = shown
+            .iter()
+            .filter(|row| row.starts_with("   \x1b[2m") && !row.contains("entries"))
+            .count();
+        assert_eq!(reasons, 3);
+        assert_eq!(shown.iter().filter(|row| row.contains('○')).count(), 1);
+        for key in ["tags", "summaries", "provider", "version", "key"] {
+            assert!(
+                shown
+                    .iter()
+                    .any(|row| row.starts_with(&format!("\x1b[2m{key}:\x1b[22m "))),
+                "{key}: {shown:?}"
+            );
+        }
+        assert!(shown.contains(&"\x1b[1mtags:\x1b[22m".to_owned()));
+        assert!(shown.contains(&"\x1b[1msummaries:\x1b[22m".to_owned()));
+        let untrusted = dry_human(&full(), &at_home(), false);
+        assert_eq!(untrusted.len(), 5);
+        assert!(untrusted[4].starts_with("\x1b[2mkinds:\x1b[22m"));
+        let mut quiet = full();
+        quiet.off.clear();
+        let untrusted = dry_human(&quiet, &at_home(), false);
+        assert_eq!(untrusted.len(), 1);
+        assert!(untrusted[0].starts_with("\x1b[2mkinds:\x1b[22m"));
+        let mut none = full();
+        none.tags = Some(super::TagsDry::default());
+        assert!(dry_human(&none, &at_home(), true).contains(
+            &"\x1b[2mtags:\x1b[22m none to pick from: derive.tags.pick is empty".to_owned()
+        ));
+    }
+
+    #[test]
+    fn the_dry_runs_numbers_take_the_count_rule() {
+        let shown = dry_human(&full(), &at_home(), true);
+        assert!(shown.contains(
+            &"\x1b[2mthis run:\x1b[22m 1 call for 1 entry, 1 token of records to send (derive.calls 20)"
+                .to_owned()
+        ));
+        assert!(shown.iter().any(|row| row.contains(
+            "1 entry due; this run 1 call, 1 token of notes to send; 5 tags to pick from"
+        )));
+        assert!(shown.iter().any(|row| {
+            row.contains("1 entry due; this run 1 call, 1 token to send; instruction (built in")
+        }));
+        let plain = lines(&full());
+        assert!(
+            plain.contains(
+                &"this run: 1 calls for 1 entries, 1 tokens of records to send (derive.calls 20)"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn no_field_of_a_dry_run_sends_an_escape_to_a_terminal() {
+        let mut dry = full();
+        dry.off.clear();
+        dry.kinds[0].origin = Origin::File(PathBuf::from("/home/me/not\u{1b}[31mes/markdown.txt"));
+        dry.provider = vec!["provider: anthropic, program /bin/c\u{1b}[2Jlaude\u{202e}".to_owned()];
+        dry.tags.as_mut().expect("tags").instruction = Some((
+            Origin::File(PathBuf::from("/home/me/t\u{1b}x.txt")),
+            "a5d3".to_owned(),
+        ));
+        dry.summaries.as_mut().expect("summaries").instruction = (
+            Origin::File(PathBuf::from("/home/me/s\u{1b}x.txt")),
+            "7fdf".to_owned(),
+        );
+        let person = dry_human(&dry, &at_home(), true).join("\n");
+        assert!(!person.contains("\u{1b}[31m") && !person.contains("\u{1b}[2J"));
+        assert!(!person.contains('\u{202e}'));
+        assert!(
+            person.contains("~/not\\u{1b}[31mes/markdown.txt"),
+            "{person}"
+        );
+        assert!(
+            person.contains("/bin/c\\u{1b}[2Jlaude\\u{202e}"),
+            "{person}"
+        );
+        let agent_view = View {
+            human: false,
+            paint: false,
+            terminal: true,
+            ..View::HUMAN
+        };
+        let agent = lines_for_agent(&dry, &agent_view);
+        let all = agent.join("\n");
+        assert!(
+            !all.contains('\u{1b}') && !all.contains('\u{202e}'),
+            "{all}"
+        );
+        for escaped in [
+            "not\\u{1b}[31mes",
+            "t\\u{1b}x.txt",
+            "s\\u{1b}x.txt",
+            "c\\u{1b}[2Jlaude",
+        ] {
+            assert!(all.contains(escaped), "{escaped}: {all}");
+        }
+        assert!(agent.contains(&"entry\t01M6ZGE4KTBYYH07AS2KVMSCAF\tdue\t-\t0".to_owned()));
+        assert!(
+            lines(&dry)
+                .iter()
+                .any(|row| row.contains('\u{1b}') && row.starts_with("kinds:"))
         );
     }
 

@@ -18,6 +18,7 @@ use crate::console::indexing::Indexing;
 use crate::console::message::{Message, new_tags, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
+use crate::console::text::count;
 
 pub struct Written {
     pub kind: &'static str,
@@ -194,7 +195,10 @@ pub fn answered(
             };
             let mut diagnostics = vec![Message::info(&format!("kept the note as {id}"))];
             if tagged {
-                diagnostics.push(Message::info("tagged 1 entry"));
+                diagnostics.push(Message::info(&format!(
+                    "tagged {}",
+                    count(1, "entry", "entries")
+                )));
                 diagnostics.extend(new_tags(fresh));
             }
             diagnostics.extend(closing.messages);

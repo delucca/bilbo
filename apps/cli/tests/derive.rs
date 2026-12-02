@@ -77,6 +77,7 @@ static RUNS: RwLock<()> = RwLock::new(());
 thread_local! {
     static REFUSING: Cell<bool> = const { Cell::new(false) };
     static HELD: Cell<bool> = const { Cell::new(false) };
+    static TOKENIZER_GONE: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Together {
@@ -152,8 +153,19 @@ impl Index for Refusing {
     }
 }
 
+fn tokenizer_gone()
+-> Result<bilbo_search::tokenizer::Tokenizer, bilbo_cli::console::outcome::Failure> {
+    Err(bilbo_cli::console::outcome::Failure::Refused(
+        "cannot load the tokenizer: it is gone".to_owned(),
+    ))
+}
+
 fn tune(mut indexing: Indexing<'_>) -> Indexing<'_> {
-    indexing.tokenizer = &runner::shared_tokenizer;
+    indexing.tokenizer = if TOKENIZER_GONE.with(Cell::get) {
+        &tokenizer_gone
+    } else {
+        &runner::shared_tokenizer
+    };
     if REFUSING.with(Cell::get) {
         let inner = indexing.index;
         indexing.index = Box::leak(Box::new(move |cache: &Path| -> Box<dyn Index> {
@@ -1943,6 +1955,41 @@ fn a_run_that_died_after_a_call_keeps_its_notes_at_the_next_run() {
     assert_eq!((generation, records.len()), (Generation(1), 2));
     assert!(records[0].contains("The user asked about the garden fence."));
     assert!(spool_names(&sandbox).is_empty());
+    assert!(requests(&provider).is_empty());
+}
+
+#[test]
+fn a_run_whose_tokenizer_is_gone_after_its_first_replay_wrote_says_what_it_wrote() {
+    use bilbo_cli::console::view::View;
+    let sandbox = Sandbox::filled("derive-tokenizer-gone", false);
+    let provider = Provider::start(Vec::new());
+    let first = sandbox.session(FIRST);
+    sandbox.configure(&only(first, &provider.url()));
+    spooled(&sandbox, &kept_block(&sandbox, first));
+    TOKENIZER_GONE.with(|flag| flag.set(true));
+    let result = outcome_of(sandbox.vars(), &["derive"], Box::new(|_| {}));
+    TOKENIZER_GONE.with(|flag| flag.set(false));
+    let outcome = result.expect("a run that stopped keeps its summary");
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(outcome.stdout(&View::PLAIN), "");
+    let person = outcome.stdout(&View::HUMAN);
+    assert_eq!(person, "\x1b[33m▲\x1b[39m  wrote 1 note\n");
+    assert_eq!(
+        outcome.stderr_lines(&View::HUMAN),
+        [
+            "\x1b[31m■\x1b[39m  the search index was not updated: cannot load the tokenizer: it is gone",
+            "\x1b[31m■\x1b[39m  cannot load the tokenizer: it is gone",
+        ]
+    );
+    assert_eq!(
+        outcome.stderr_lines(&View::PLAIN),
+        [
+            "bilbo: the search index was not updated: cannot load the tokenizer: it is gone",
+            "bilbo: cannot load the tokenizer: it is gone",
+        ]
+    );
+    let (_, generation, records) = sandbox.notes_of(first).expect("notes");
+    assert_eq!((generation, records.len()), (Generation(1), 2));
     assert!(requests(&provider).is_empty());
 }
 

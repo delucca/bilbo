@@ -1,0 +1,13 @@
+[2m○[22m  derive is off; a run would send nothing
+   [2mderive.enabled is false[22m
+[2mkinds:[22m session (built in, 9f86d081884c7d65), markdown (~/notes/markdown.txt, 4c1a70b9e2d355f0)
+[2mnamed:[22m 412 entries by derive.in, 14 of them left out by derive.not_in
+[2mdue:[22m 37 entries
+[2mnot due:[22m 12 still growing, 340 covered, 9 belong to another entry, 2 passed over, 1 with labels not current
+[2mthis run:[22m 20 calls for 14 entries, 380,122 tokens of records to send (derive.calls 20)
+[2mprovider:[22m anthropic, via api, model claude-haiku-5-5, at https://api.anthropic.com/v1/messages
+[2mversion:[22m 2026-10-21
+[2mkey:[22m the variable ANTHROPIC_API_KEY, which is set
+[1mentries:[22m
+[1m01M6ZGE4KTBYYH07AS2KVMSCAF[22m  covered                  [2m01M7Q9TDMQ9SBDXT8T7VKDGZVH[22m  12
+[1m01M6ZGF2D0XH5T0S4B7W1N9RQK[22m  left out: derive.not_in  [2m-[22m                            0

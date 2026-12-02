@@ -137,18 +137,24 @@ pub fn run(
             let mut index = (indexing.index)(store.cache());
             let closed = closing(store, index.as_mut(), &mut *env.notice);
             drop(index);
-            let exit = if closed.failed || closed.refused {
-                Exit::Refused
-            } else {
-                Exit::Success
-            };
-            let mut diagnostics = new_tags(&output.new);
-            diagnostics.extend(closed.messages);
-            Ok(Outcome::new(view::changed(&output))
-                .with_diagnostics(diagnostics)
-                .with_exit(exit))
+            Ok(change_outcome(output, closed))
         }
     }
+}
+
+pub fn change_outcome(output: tag::Output, closed: crate::console::closing::Closing) -> Outcome {
+    let trouble = closed.failed || closed.refused;
+    let mut diagnostics = new_tags(&output.new);
+    diagnostics.extend(closed.messages);
+    let plain = view::changed(&output);
+    Outcome::new(plain)
+        .with_human(move |view| view::human(&output, trouble, view))
+        .with_diagnostics(diagnostics)
+        .with_exit(if trouble {
+            Exit::Refused
+        } else {
+            Exit::Success
+        })
 }
 
 fn open_read_only(env: &mut Env, settings: &Settings, options: Options) -> Result<Store, Failure> {
@@ -243,7 +249,46 @@ fn change_failure(root: &Command, error: &ChangeError, cap: usize) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Form, form};
+    use super::{Args, Form, change_outcome, form};
+    use crate::console::closing::Closing;
+    use crate::console::view::View;
+
+    #[test]
+    fn a_close_refused_after_a_change_is_trouble_and_a_new_tag_is_said() {
+        let output = |changed, unchanged| bilbo_entries::tag::Output {
+            changed,
+            unchanged,
+            new: vec![bilbo_store::labels::Tag::new("garden2").expect("a tag")],
+        };
+        let said = change_outcome(output(1, 0), Closing::default());
+        assert_eq!(said.exit_code(), 0);
+        assert_eq!(
+            said.stdout(&View::HUMAN),
+            "\x1b[32m◆\x1b[39m  changed the tags of 1 entry\n"
+        );
+        assert_eq!(said.stdout(&View::PLAIN), "changed 1, unchanged 0\n");
+        assert_eq!(
+            said.stderr_lines(&View::PLAIN),
+            ["bilbo: tag:garden2 is new"]
+        );
+        let refused = change_outcome(
+            output(1, 0),
+            Closing {
+                refused: true,
+                ..Closing::default()
+            },
+        );
+        assert_eq!(refused.exit_code(), 1);
+        assert_eq!(
+            refused.stdout(&View::HUMAN),
+            "\x1b[33m▲\x1b[39m  changed the tags of 1 entry\n"
+        );
+        let nothing = change_outcome(output(0, 1), Closing::default());
+        assert_eq!(
+            nothing.stdout(&View::HUMAN),
+            "\x1b[2m◇\x1b[22m  nothing changed\n   \x1b[2m1 unchanged\x1b[22m\n"
+        );
+    }
 
     fn args(refs: &[&str], add: &[&str], remove: &[&str]) -> Args {
         let owned = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect();
