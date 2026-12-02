@@ -19,28 +19,42 @@ pub struct Plan {
 
 pub fn plan(result: &Result<Outcome, Failure>, out: &View, err: &View) -> Plan {
     match result {
-        Ok(outcome) => {
-            let result = Some(outcome.stdout(out))
-                .filter(|text| !text.is_empty())
-                .map(Emit::Stdout);
-            let mut lines = outcome.stderr_lines(err);
-            if !out.human {
-                lines.extend(outcome.plain_stderr_lines(err));
-            }
-            let diagnostics = lines.into_iter().map(Emit::Stderr);
-            let writes = if out.human {
-                result.into_iter().chain(diagnostics).collect()
-            } else {
-                diagnostics.chain(result).collect()
-            };
-            Plan {
-                writes,
-                code: outcome.exit_code(),
-                write_code: outcome.write_failure_code(),
-            }
-        }
+        Ok(outcome) => plan_outcome(outcome, out, err),
         Err(failure) => failed(failure, err),
     }
+}
+
+pub fn plan_outcome(outcome: &Outcome, out: &View, err: &View) -> Plan {
+    let result = Some(outcome.stdout(out))
+        .filter(|text| !text.is_empty())
+        .map(Emit::Stdout);
+    let mut lines = outcome.stderr_lines(err);
+    if !out.human {
+        lines.extend(outcome.plain_stderr_lines(err));
+    }
+    let diagnostics = lines.into_iter().map(Emit::Stderr);
+    let writes = if out.human {
+        result.into_iter().chain(diagnostics).collect()
+    } else {
+        diagnostics.chain(result).collect()
+    };
+    Plan {
+        writes,
+        code: outcome.exit_code(),
+        write_code: outcome.write_failure_code(),
+    }
+}
+
+/// What a person or a pipe sees of one outcome, both streams in the order they are written.
+pub fn written(outcome: &Outcome, view: &View) -> String {
+    plan_outcome(outcome, view, view)
+        .writes
+        .into_iter()
+        .map(|emit| match emit {
+            Emit::Stdout(text) => text,
+            Emit::Stderr(line) => format!("{line}\n"),
+        })
+        .collect()
 }
 
 pub fn execute(

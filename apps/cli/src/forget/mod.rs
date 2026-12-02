@@ -204,11 +204,12 @@ mod tests {
         let a = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
         let b = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
         let c = "01JC5Q3V7XKM4P8R2T6W9YB0DC";
+        let d = "01JC5Q3V7XKM4P8R2T6W9YB0DD";
         let output = Output {
             named: vec![
                 Named {
                     gone: held(a, false, "session"),
-                    with: vec![held(c, true, "session")],
+                    with: vec![held(c, true, "session"), held(d, true, "session")],
                 },
                 Named {
                     gone: held(b, false, "session"),
@@ -220,12 +221,76 @@ mod tests {
         let shown = said.stdout(&View::HUMAN);
         assert_eq!(
             shown,
-            "\x1b[32m◆\x1b[39m  forgot what was left of 1 entry\n   \x1b[2m1 belonging, 2 unchanged\x1b[22m\n"
+            "\x1b[32m◆\x1b[39m  forgot what was left of 1 entry\n   \x1b[2m2 belonging, 2 unchanged\x1b[22m\n"
         );
         assert_eq!(
             said.stdout(&View::PLAIN),
-            "forgotten 0, belonging 1, unchanged 2\n"
+            "forgotten 0, belonging 2, unchanged 2\n"
         );
+    }
+
+    #[test]
+    fn each_headline_turns_to_trouble_with_a_close_refused_or_failed() {
+        let gone = |id: &str, forgot: bool| Gone {
+            id: Id::parse(id).expect("an id"),
+            forgot,
+            held: Some(Generation(1)),
+            kind: "session".to_owned(),
+            had: CaptureLabel::new("file:/n/a.md".to_owned()).expect("a label"),
+        };
+        let a = "01JC5Q3V7XKM4P8R2T6W9YB0DA";
+        let b = "01JC5Q3V7XKM4P8R2T6W9YB0DB";
+        let outputs = [
+            (
+                Output {
+                    named: vec![Named {
+                        gone: gone(a, true),
+                        with: Vec::new(),
+                    }],
+                },
+                "forgot 1 entry",
+            ),
+            (
+                Output {
+                    named: vec![Named {
+                        gone: gone(a, false),
+                        with: vec![gone(b, true)],
+                    }],
+                },
+                "forgot what was left of 1 entry",
+            ),
+            (
+                Output {
+                    named: vec![Named {
+                        gone: gone(a, false),
+                        with: Vec::new(),
+                    }],
+                },
+                "nothing new to forget",
+            ),
+        ];
+        for (output, words) in outputs {
+            let closings = |refused: bool| Closing {
+                failed: !refused,
+                refused,
+                ..Closing::default()
+            };
+            for refused in [false, true] {
+                let said = outcome(
+                    Output {
+                        named: output.named.clone(),
+                    },
+                    closings(refused),
+                    &|_| true,
+                );
+                assert_eq!(said.exit_code(), 1, "{words}");
+                assert_eq!(
+                    said.stdout(&View::HUMAN).lines().next(),
+                    Some(format!("\x1b[33m▲\x1b[39m  {words}").as_str()),
+                    "{words}, refused {refused}"
+                );
+            }
+        }
     }
 
     #[test]

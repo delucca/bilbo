@@ -1189,6 +1189,9 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
     let first = sandbox.session(FIRST);
     let layout = stores::layout(&sandbox.vars());
     notes::noted(&layout, first, &[b"{\"text\":\"a note\"}\n".to_vec()]);
+    let id = instruction::id(instruction::shipped()[0].1);
+    let kinds = format!("kinds: session (built in, {id})");
+    let behind = "the index is behind the store, so labels may be missing; bilbo refresh brings it up to date";
     for (off, config_text) in [
         (false, config(&provider.url(), "")),
         (
@@ -1200,39 +1203,28 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
         let outcome = outcome_of(sandbox.vars(), &["derive", "--dry-run"], Box::new(|_| {}))
             .expect("an outcome");
         assert_eq!(outcome.exit_code(), 1, "off {off}");
-        let plain = outcome.stdout(&View::PLAIN);
-        let lines: Vec<&str> = plain.lines().collect();
-        assert_eq!(lines.len(), usize::from(off) + 1, "{plain}");
-        assert!(
-            lines.last().is_some_and(|line| line.starts_with("kinds: ")),
-            "{plain}"
-        );
+        let first_lines = if off {
+            "off: derive.enabled is false; a run would send nothing\n"
+        } else {
+            ""
+        };
         assert_eq!(
-            lines
-                .first()
-                .is_some_and(|line| line.starts_with("off: derive.enabled is false")),
-            off,
-            "{plain}"
+            bilbo_cli::console::streams::written(&outcome, &View::PLAIN),
+            format!("bilbo: {behind}\n{first_lines}{kinds}\n"),
+            "plain, off {off}"
         );
-        let person = outcome.stdout(&View::HUMAN);
-        assert_eq!(person.lines().count(), if off { 3 } else { 1 }, "{person}");
+        let person_head = if off {
+            "\x1b[2m○\x1b[22m  derive is off; a run would send nothing\n   \x1b[2mderive.enabled is false\x1b[22m\n"
+        } else {
+            ""
+        };
         assert_eq!(
-            person.contains("derive is off; a run would send nothing"),
-            off
+            bilbo_cli::console::streams::written(&outcome, &View::HUMAN),
+            format!(
+                "{person_head}\x1b[2mkinds:\x1b[22m session (built in, {id})\n\x1b[31m■\x1b[39m  the index is behind the store, so labels may be missing; \x1b[36mbilbo refresh\x1b[39m brings\n   it up to date\n"
+            ),
+            "person, off {off}"
         );
-        assert!(
-            person
-                .lines()
-                .last()
-                .is_some_and(|line| line.starts_with("\x1b[2mkinds:\x1b[22m "))
-        );
-        for view in [&View::PLAIN, &View::HUMAN] {
-            let said = outcome.stderr_lines(view).join(" ");
-            assert!(said.contains("the index is behind the store"), "{said:?}");
-            assert!(said.contains("labels may be missing"), "{said:?}");
-        }
-        assert!(outcome.stderr_lines(&View::HUMAN)[0].starts_with("\x1b[31m■\x1b[39m  "));
-        assert_eq!(outcome.stderr_lines(&View::PLAIN).len(), 1);
     }
     assert!(requests(&provider).is_empty());
 }
@@ -1250,12 +1242,8 @@ fn a_run_kept_for_notes_the_store_has_other_notes_for_is_dropped_at_replay_and_s
     spooled(&sandbox, &kept_block_of(&sandbox, first, 3));
     let outcome = outcome_of(sandbox.vars(), &["derive"], Box::new(|_| {})).expect("an outcome");
     let said = |view: &View| {
-        let mut text = outcome.stdout(view);
-        for line in outcome.stderr_lines(view) {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        text.replace(&first.to_string(), "01JC5Q3V7XKM4P8R2T6W9YB0DE")
+        bilbo_cli::console::streams::written(&outcome, view)
+            .replace(&first.to_string(), "01JC5Q3V7XKM4P8R2T6W9YB0DE")
     };
     assert_eq!(
         said(&View::HUMAN),

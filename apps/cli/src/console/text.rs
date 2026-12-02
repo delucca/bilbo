@@ -126,7 +126,6 @@ pub fn home(text: &str, home: Option<&str>) -> String {
     shortened
 }
 
-/// A whole path: shortened only when it is the home or goes on from it after a `/`.
 pub fn home_path(path: &str, home: Option<&str>) -> String {
     let Some(home) = home
         .map(|home| home.trim_end_matches('/'))

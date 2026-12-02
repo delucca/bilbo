@@ -1154,6 +1154,14 @@ mod tests {
         assert!(shown.iter().any(|row| row.contains("due\\tx\\u{1b}[2J")));
         let plain = lines(&dry);
         assert!(plain.iter().any(|row| row.contains("due\tx\u{1b}[2J")));
+        assert!(
+            shown.contains(&format!("tags\t{entry}\tasked\ta\\nb,c\\u{{202e}}")),
+            "{shown:?}"
+        );
+        assert!(
+            plain.contains(&format!("tags\t{entry}\tasked\ta\nb,c{}", '\u{202e}')),
+            "{plain:?}"
+        );
     }
 
     #[test]

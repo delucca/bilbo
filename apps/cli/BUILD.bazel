@@ -97,6 +97,16 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
+    name = "look",
+    srcs = ["tests/look.rs"],
+    data = glob(["tests/snapshots/*"]),
+    env = {"SNAPSHOTS": "$(rlocationpath tests/snapshots/overview.human.ansi)"},
+    layer = "snapshot",
+    lint_config = ":lints",
+    deps = all_crate_deps(normal_dev = True),
+)
+
+bilbo_rust_test(
     name = "remember",
     srcs = [
         "tests/keeping/mod.rs",

@@ -406,15 +406,14 @@ fn a_removals_rows_as_setup_prints_them() {
         setup_view::rows(&report, &View::PLAIN),
         include_str!("snapshots/setup-remove.txt")
     );
+    assert_eq!(
+        setup_view::rows(&report, &View::HUMAN),
+        include_str!("snapshots/setup-remove.human.ansi")
+    );
 }
 
 fn streams(outcome: &bilbo_cli::console::outcome::Outcome, view: &View) -> String {
-    let mut text = outcome.stdout(view);
-    for line in outcome.stderr_lines(view) {
-        text.push_str(&line);
-        text.push('\n');
-    }
-    text
+    bilbo_cli::console::streams::written(outcome, view)
 }
 
 fn tag_carriers() -> Vec<bilbo_entries::tag::Carrier> {
@@ -2721,6 +2720,16 @@ fn a_message_wraps_to_the_narrow_window() {
     );
     text.push('\n');
     assert_eq!(text, include_str!("snapshots/message-narrow.human.ansi"));
+    let plain = bilbo_cli::console::outcome::Outcome::new(view::plain_totals(&view::Totals::of(
+        std::slice::from_ref(&output),
+    )))
+    .with_diagnostics(vec![bilbo_cli::console::message::Message::error(
+        "cannot read /notes/garden/nothere.md: no such file or folder",
+    )]);
+    assert_eq!(
+        streams(&plain, &View::PLAIN),
+        include_str!("snapshots/message-narrow.txt")
+    );
 }
 
 #[test]

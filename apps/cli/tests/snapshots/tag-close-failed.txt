@@ -1,2 +1,2 @@
-changed 1, unchanged 0
 bilbo: the close failed
+changed 1, unchanged 0

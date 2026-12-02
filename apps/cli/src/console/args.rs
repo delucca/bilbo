@@ -656,10 +656,19 @@ mod tests {
             let failure = held(&list);
             assert_eq!(failure.message().text, reason, "{list:?}");
             assert_eq!(data_of(&failure), [format!("'{records}'")], "{list:?}");
-            let Failure::Usage { reason: plain, .. } = &failure else {
-                panic!("a usage error")
-            };
-            assert_eq!(plain, &reason);
+            assert!(
+                failure
+                    .message()
+                    .runs
+                    .iter()
+                    .all(|run| run.kind == crate::console::message::Kind::Data),
+                "{list:?}"
+            );
+            assert_eq!(
+                failure.stderr_lines(&View::PLAIN)[0],
+                format!("bilbo: {reason}"),
+                "{list:?}"
+            );
         }
         let extra = crate::help::run(&root, &[OsString::from("remember"), OsString::from(VALUE)])
             .expect_err("a usage error");
