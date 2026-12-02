@@ -18,6 +18,7 @@ use crate::console::indexing::Indexing;
 use crate::console::message::{Message, ambiguous, new_tags, not_a_tag, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
+use crate::console::theme::Mark;
 use crate::console::view::View;
 
 const SUMMARY: &str = "List the tags, or change the tags of entries";
@@ -212,10 +213,11 @@ fn form(args: &Args, listed: usize) -> Result<Form, String> {
 
 fn change_failure(root: &Command, error: &ChangeError, cap: usize) -> Failure {
     match error {
-        ChangeError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error).map_or_else(
-            || Failure::Refused(sanitize(&error.to_string())),
-            |said| usage_said(root, &said, Some("tag")),
-        ),
+        ChangeError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error, Mark::Error)
+            .map_or_else(
+                || Failure::Refused(sanitize(&error.to_string())),
+                |said| usage_said(root, &said, Some("tag")),
+            ),
         ChangeError::Ref(read::Error::Store(error))
         | ChangeError::Tag(tag::Error::Store(error)) => Failure::from(error),
         ChangeError::Ref(error) => Failure::Refused(sanitize(&error.to_string())),

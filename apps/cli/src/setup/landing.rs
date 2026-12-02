@@ -73,11 +73,12 @@ pub struct Refusal {
     pub config: PathBuf,
     pub reason: String,
     pub details: Vec<String>,
+    pub toml: Vec<bool>,
 }
 
 impl Refusal {
     pub fn message(&self) -> Message {
-        texts::refused(&self.config, &self.reason, &self.details)
+        texts::refused(&self.config, &self.reason, &self.details, &self.toml)
     }
 }
 

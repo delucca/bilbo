@@ -170,7 +170,7 @@ impl From<&StoreError> for Failure {
                     key.about.name
                 )))
             }
-            StoreError::CaptureHeld { label, by } => Self::Said(Message::made_of(
+            StoreError::CaptureHeld { label, by } => Self::Said(Message::escaped_of(
                 Mark::Error,
                 &[
                     Piece::Words("the capture label "),
@@ -188,7 +188,7 @@ impl From<&bilbo_search::index::IndexError> for Failure {
         let text = match error {
             bilbo_search::index::IndexError::Failed { .. }
             | bilbo_search::index::IndexError::Inconsistent(_) => {
-                return Self::Said(Message::made_of(
+                return Self::Said(Message::escaped_of(
                     Mark::Error,
                     &[
                         Piece::Words(&format!("{error}; ")),

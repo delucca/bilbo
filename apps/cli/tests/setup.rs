@@ -2184,6 +2184,7 @@ mod saving {
                 config: sandbox.file(),
                 reason: "the reread failed with a distinct error".to_owned(),
                 details: ROW5_LOST.iter().map(|line| (*line).to_owned()).collect(),
+                toml: vec![true],
             }
         );
         assert_eq!(sandbox.text(), READ);

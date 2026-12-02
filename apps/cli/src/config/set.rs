@@ -45,6 +45,13 @@ fn names_a_folder(name: &str) -> bool {
     folder_variables().contains(&name)
 }
 
+fn refused(place: &Place<'_>, why: &Why<'_>) -> Outcome {
+    let (text, line) = place.said(why);
+    Outcome::new(line)
+        .with_diagnostics(vec![Message::error(sanitize(&text))])
+        .with_exit(Exit::Config)
+}
+
 pub fn run(
     root: &Command,
     set: &Set,
@@ -83,12 +90,7 @@ pub fn run(
         file: &shown,
         value: value.as_str(),
     };
-    let stop = |why: Why<'_>| {
-        let (text, line) = place.said(&why);
-        Ok(Outcome::new(line)
-            .with_diagnostics(vec![Message::error(sanitize(&text))])
-            .with_exit(Exit::Config))
-    };
+    let stop = |why: Why<'_>| Ok(refused(&place, &why));
     if let Err(reason) = edit::check(&config) {
         return stop(Why::Refused(&reason));
     }
@@ -241,41 +243,27 @@ mod tests {
 
     #[test]
     fn a_set_that_cannot_write_keeps_its_line_as_the_result() {
-        let folder = std::env::temp_dir().join(format!("bilbo-set-refused-{}", std::process::id()));
-        std::fs::create_dir(&folder).expect("a scratch folder");
-        let config = folder.clone().into_os_string();
-        let var = |name: &str| match name {
-            "BILBO_CONFIG" => Some(config.clone()),
-            "HOME" => Some("/home/me".into()),
-            _ => None,
+        let place = Place {
+            key: "derive.enabled",
+            file: "/home/me/.config/bilbo/config.toml",
+            value: "true",
         };
-        let set = super::Set {
-            key: "derive.enabled".to_owned(),
-            value: "true".to_owned(),
-        };
-        let outcome = super::run(
-            &crate::bilbo(),
-            &set,
-            &var,
-            &crate::kind_keys(),
-            &crate::provider_keys(),
-        );
-        std::fs::remove_dir(&folder).expect("the folder this test made");
-        let outcome = outcome.expect("a result");
+        let outcome = super::refused(&place, &Why::Refused("it is a symbolic link"));
         assert_eq!(outcome.exit_code(), 2);
-        let wide = View {
+        for view in [View::PLAIN, View::HUMAN] {
+            assert_eq!(outcome.stdout(&view), "derive.enabled = true\n");
+        }
+        let human = outcome.stderr_lines(&View {
             columns: 1000,
             ..View::HUMAN
-        };
-        for view in [View::PLAIN, wide] {
-            assert_eq!(outcome.stdout(&view), "derive.enabled = true\n");
-            let lines = outcome.stderr_lines(&view);
-            assert!(
-                lines[0].contains("cannot set derive.enabled in"),
-                "{lines:?}"
-            );
-            assert_eq!(lines.len(), 1, "{lines:?}");
-        }
-        assert!(outcome.stderr_lines(&wide)[0].starts_with("\x1b[31m■\x1b[39m  "));
+        });
+        assert_eq!(human.len(), 1);
+        assert!(human[0].starts_with("\x1b[31m■\x1b[39m  cannot set derive.enabled in"));
+        assert_eq!(
+            outcome.stderr_lines(&View::PLAIN),
+            [
+                "bilbo: cannot set derive.enabled in /home/me/.config/bilbo/config.toml: it is a symbolic link; set it by hand:"
+            ]
+        );
     }
 }

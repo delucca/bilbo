@@ -180,6 +180,7 @@ pub struct Built {
     pub planned: Vec<Follow>,
     pub followed: Option<PathBuf>,
     pub lines: Vec<String>,
+    pub toml: Vec<bool>,
 }
 
 struct Intent {
@@ -262,15 +263,20 @@ fn empties(intent: &Intent, declared: Declared) -> bool {
         }
 }
 
-fn details(request: &Request<'_>, intent: &Intent, declared: Declared, empty: bool) -> Vec<String> {
+fn details(
+    request: &Request<'_>,
+    intent: &Intent,
+    declared: Declared,
+    empty: bool,
+) -> Vec<(String, bool)> {
     let now = request.now;
-    let mut lines: Vec<String> = intent
+    let mut lines: Vec<(String, bool)> = intent
         .keys
         .iter()
-        .map(|(key, value)| format!("{key} = {value}"))
+        .map(|(key, value)| (format!("{key} = {value}"), true))
         .collect();
     if empty {
-        lines.push(format!("{LIST} = {}", (FOLLOW.show)(&Vec::new())));
+        lines.push((format!("{LIST} = {}", (FOLLOW.show)(&Vec::new())), true));
     }
     for at in intent
         .removals
@@ -280,12 +286,15 @@ fn details(request: &Request<'_>, intent: &Intent, declared: Declared, empty: bo
         let held = &now.list[*at];
         let kind = held.kind.as_deref().unwrap_or("none");
         let path = held.path.display();
-        lines.push(match declared {
-            Declared::Otherwise => {
-                format!("take out of the follow array the item of {path}, kind {kind}")
-            }
-            _ => format!("take out the [[follow]] table of {path}, kind {kind}"),
-        });
+        lines.push((
+            match declared {
+                Declared::Otherwise => {
+                    format!("take out of the follow array the item of {path}, kind {kind}")
+                }
+                _ => format!("take out the [[follow]] table of {path}, kind {kind}"),
+            },
+            false,
+        ));
     }
     if !intent.additions.is_empty()
         || (matches!(declared, Declared::No | Declared::Empty) && intent.touch)
@@ -296,21 +305,28 @@ fn details(request: &Request<'_>, intent: &Intent, declared: Declared, empty: bo
             &intent.additions
         };
         if matches!(declared, Declared::Otherwise) {
-            lines.push("add this table to its follow array:".to_owned());
-            lines.extend(follows.iter().map(settings::inline_follow));
+            lines.push(("add this table to its follow array:".to_owned(), false));
+            lines.extend(
+                follows
+                    .iter()
+                    .map(|follow| (settings::inline_follow(follow), true)),
+            );
         } else if !follows.is_empty() {
             if declared == Declared::Empty {
-                lines.push(format!(
-                    "take out the line {LIST} = {} first",
-                    (FOLLOW.show)(&Vec::new())
+                lines.push((
+                    format!(
+                        "take out the line {LIST} = {} first",
+                        (FOLLOW.show)(&Vec::new())
+                    ),
+                    false,
                 ));
             }
-            lines.push("add these lines to it:".to_owned());
+            lines.push(("add these lines to it:".to_owned(), false));
             let tables: Vec<String> = follows
                 .iter()
                 .map(|follow| (request.table)(follow))
                 .collect();
-            lines.push(tables.join("\n").trim_end().to_owned());
+            lines.push((tables.join("\n").trim_end().to_owned(), true));
         }
     }
     lines
@@ -347,6 +363,7 @@ pub fn build(request: &Request<'_>) -> Result<Built, Refusal> {
             planned,
             followed: None,
             lines: Vec::new(),
+            toml: Vec::new(),
         });
     }
     let followed = follow.notes.clone().filter(|_| follow.owed);
@@ -357,10 +374,16 @@ pub fn build(request: &Request<'_>) -> Result<Built, Refusal> {
         planned,
         touch: follow.owed,
     };
-    let refuse = |reason: String, declared: Declared| Refusal {
-        config: request.config.to_path_buf(),
-        reason,
-        details: details(request, &intent, declared, empties(&intent, declared)),
+    let refuse = |reason: String, declared: Declared| {
+        let (details, toml) = details(request, &intent, declared, empties(&intent, declared))
+            .into_iter()
+            .unzip();
+        Refusal {
+            config: request.config.to_path_buf(),
+            reason,
+            details,
+            toml,
+        }
     };
     let mut bytes = request.read.bytes.clone();
     let read = edit::declares(&bytes, LIST);
@@ -411,12 +434,15 @@ pub fn build(request: &Request<'_>) -> Result<Built, Refusal> {
                 .map_err(|failed| refuse(format!("{LIST}: {failed}"), declared))?;
         }
     }
-    let lines = details(request, &intent, declared, empty);
+    let (lines, toml) = details(request, &intent, declared, empty)
+        .into_iter()
+        .unzip();
     Ok(Built {
         bytes: Some(bytes),
         planned: intent.planned,
         followed,
         lines,
+        toml,
     })
 }
 
@@ -594,10 +620,10 @@ pub fn keep_of(kept: &Kept, place: &str) -> Keep {
     }
 }
 
-fn lines_of(built: &Result<Built, Refusal>) -> Vec<String> {
+fn lines_of(built: &Result<Built, Refusal>) -> (Vec<String>, Vec<bool>) {
     match built {
-        Ok(built) => built.lines.clone(),
-        Err(refusal) => refusal.details.clone(),
+        Ok(built) => (built.lines.clone(), built.toml.clone()),
+        Err(refusal) => (refusal.details.clone(), refusal.toml.clone()),
     }
 }
 
@@ -608,6 +634,7 @@ fn ready(request: &Request<'_>, built: &Built, bytes: &[u8]) -> Result<(), Stopp
             config: config.to_path_buf(),
             reason,
             details: built.lines.clone(),
+            toml: built.toml.clone(),
         })
     };
     let (seen, _) = views(
@@ -657,11 +684,12 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         })
     });
     let before_key = second.as_ref().unwrap_or(&first);
-    let refuse_at = |reason: String, lines: Vec<String>| {
+    let refuse_at = |reason: String, (lines, toml): (Vec<String>, Vec<bool>)| {
         Stopped::Refused(Refusal {
             config: config.to_path_buf(),
             reason,
             details: lines,
+            toml,
         })
     };
     if keeping.is_none() {
@@ -757,7 +785,11 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         };
     };
     if let Err(reason) = checked {
-        return stopped(Stop::Refused, key, refuse_at(reason, built.lines));
+        return stopped(
+            Stop::Refused,
+            key,
+            refuse_at(reason, (built.lines, built.toml)),
+        );
     }
     hook(Saving::Writing);
     match (request.replace)(config, &bytes) {
@@ -773,7 +805,7 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         Err(error) => stopped(
             Stop::WriteFailed,
             key,
-            refuse_at(error.to_string(), built.lines),
+            refuse_at(error.to_string(), (built.lines, built.toml)),
         ),
     }
 }
@@ -1480,6 +1512,42 @@ mod tests {
 
     #[test]
     fn a_refusal_gives_the_lines_to_set_by_hand() {
+        {
+            use crate::console::view::View;
+            let long = format!("path = \"/home/me/{}\"", "a".repeat(50));
+            let lines = vec![
+                "add these lines to it:".to_owned(),
+                long.clone(),
+                crate::setup::texts::BY_HAND_NOT_SAVED.to_owned(),
+            ];
+            let said = crate::setup::texts::refused(
+                std::path::Path::new("/c/config.toml"),
+                "it is locked",
+                &lines,
+                &[false, true],
+            );
+            let narrow = View {
+                columns: 40,
+                ..View::HUMAN
+            };
+            let shown = said.human_lines(&narrow);
+            assert!(
+                shown.contains(&format!("   \x1b[2m{long}\x1b[22m")),
+                "{shown:?}"
+            );
+            assert!(
+                shown
+                    .iter()
+                    .any(|line| line.contains("\x1b[36mbilbo setup --ask\x1b[39m")),
+                "{shown:?}"
+            );
+            let plain = said.plain_lines();
+            assert_eq!(plain[2], format!("bilbo: {long}"));
+            assert_eq!(
+                plain[3],
+                format!("bilbo: {}", crate::setup::texts::BY_HAND_NOT_SAVED)
+            );
+        }
         let read = "[[follow]]\npath = \"/home/me/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/home/me/.codex/sessions\"\nkind = \"session\"\n";
         let mut now = now();
         now.follow = file(1);

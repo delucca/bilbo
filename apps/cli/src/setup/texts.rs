@@ -1,5 +1,5 @@
 use crate::console::frame::{self, Block};
-use crate::console::message::{Detail, Message, Piece, sanitize};
+use crate::console::message::{Detail, Kind, Message, Piece, Run, sanitize};
 use crate::console::theme::{Glyph, Mark};
 use crate::console::view::View;
 
@@ -688,7 +688,21 @@ pub fn changed() -> Message {
     )
 }
 
-pub fn refused(file: &std::path::Path, why: &str, by_hand: &[String]) -> Message {
+const ASK_AGAIN: &str = "bilbo setup --ask";
+
+fn ask_again(line: &str) -> Detail {
+    let start = line.find(ASK_AGAIN).unwrap_or(0);
+    Detail::Marked {
+        text: line.to_owned(),
+        runs: vec![Run {
+            start,
+            end: start + ASK_AGAIN.len(),
+            kind: Kind::Command,
+        }],
+    }
+}
+
+pub fn refused(file: &std::path::Path, why: &str, by_hand: &[String], toml: &[bool]) -> Message {
     let mut message = Message::error(format!(
         "cannot save the answers in {}: {}; set them by hand:",
         sanitize(&file.to_string_lossy()),
@@ -696,6 +710,14 @@ pub fn refused(file: &std::path::Path, why: &str, by_hand: &[String]) -> Message
     ));
     message
         .details
-        .extend(by_hand.iter().cloned().map(Detail::Text));
+        .extend(by_hand.iter().enumerate().map(|(at, line)| {
+            if toml.get(at).copied().unwrap_or(false) {
+                Detail::Literal(line.clone())
+            } else if line == BY_HAND_NOT_SAVED || line == BY_HAND_NOT_CONFIRMED {
+                ask_again(line)
+            } else {
+                Detail::Text(line.clone())
+            }
+        }));
     message
 }

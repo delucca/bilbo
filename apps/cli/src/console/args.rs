@@ -3,8 +3,9 @@ use std::ffi::OsString;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{ArgMatches, Command, FromArgMatches};
 
-use crate::console::message::{Message, sanitize};
+use crate::console::message::{Message, Piece, sanitize};
 use crate::console::outcome::Failure;
+use crate::console::theme::Mark;
 
 #[derive(Debug)]
 pub enum Parsed {
@@ -24,7 +25,8 @@ pub fn with_verbs(root: &Command, reason: &str) -> String {
 }
 
 pub fn typed<T: FromArgMatches>(root: &Command, matches: &ArgMatches) -> Result<T, Failure> {
-    T::from_arg_matches(matches).map_err(|error| usage(root, reason(root, &error, false), None))
+    T::from_arg_matches(matches)
+        .map_err(|error| usage_said(root, &reason_said(root, &error, false), None))
 }
 
 pub fn parse(root: &Command, args: &[OsString]) -> Result<Parsed, Failure> {
@@ -42,7 +44,11 @@ pub fn parse(root: &Command, args: &[OsString]) -> Result<Parsed, Failure> {
                 named.map(OsString::from).into_iter().collect(),
             )),
             ErrorKind::DisplayVersion => Ok(Parsed::Version),
-            _ => Err(usage(root, reason(root, &error, named.is_some()), named)),
+            _ => Err(usage_said(
+                root,
+                &reason_said(root, &error, named.is_some()),
+                named,
+            )),
         },
     }
 }
@@ -99,28 +105,48 @@ pub fn usage_lines(command: &mut Command) -> Vec<String> {
 }
 
 pub fn reason(root: &Command, error: &clap::Error, verb_named: bool) -> String {
+    reason_said(root, error, verb_named).text
+}
+
+fn quoted_reason(head: &str, value: &str, tail: &str) -> Message {
+    Message::made_of(
+        Mark::Error,
+        &[
+            Piece::Words(head),
+            Piece::Data(&format!("'{value}'")),
+            Piece::Words(tail),
+        ],
+    )
+}
+
+fn verbs_tail(root: &Command) -> String {
+    format!("; the verbs are {}", verbs(root).join(", "))
+}
+
+pub fn reason_said(root: &Command, error: &clap::Error, verb_named: bool) -> Message {
     let text = |kind: ContextKind| match error.get(kind) {
         Some(ContextValue::String(value)) => Some(sanitize(value)),
         _ => None,
     };
+    let said = |text: String| Message::error(text);
     match error.kind() {
         ErrorKind::UnknownArgument => match text(ContextKind::InvalidArg) {
-            Some(arg) if arg.starts_with('-') => format!("unknown option '{arg}'"),
-            Some(arg) if verb_named => format!("unexpected argument '{arg}'"),
-            Some(arg) => with_verbs(root, &format!("unknown verb '{arg}'")),
-            None => bare(error),
+            Some(arg) if arg.starts_with('-') => quoted_reason("unknown option ", &arg, ""),
+            Some(arg) if verb_named => quoted_reason("unexpected argument ", &arg, ""),
+            Some(arg) => quoted_reason("unknown verb ", &arg, &verbs_tail(root)),
+            None => said(bare(error)),
         },
         ErrorKind::InvalidSubcommand => text(ContextKind::InvalidSubcommand).map_or_else(
-            || bare(error),
-            |name| with_verbs(root, &format!("unknown verb '{name}'")),
+            || said(bare(error)),
+            |name| quoted_reason("unknown verb ", &name, &verbs_tail(root)),
         ),
-        ErrorKind::MissingSubcommand => with_verbs(root, "missing verb"),
+        ErrorKind::MissingSubcommand => said(with_verbs(root, "missing verb")),
         ErrorKind::MissingRequiredArgument => match error.get(ContextKind::InvalidArg) {
             Some(ContextValue::Strings(names)) if !names.is_empty() => {
                 let names: Vec<String> = names.iter().map(|name| sanitize(name)).collect();
-                format!("missing {}", list(&names))
+                said(format!("missing {}", list(&names)))
             }
-            _ => bare(error),
+            _ => said(bare(error)),
         },
         ErrorKind::InvalidValue
             if matches!(
@@ -129,12 +155,12 @@ pub fn reason(root: &Command, error: &clap::Error, verb_named: bool) -> String {
             ) =>
         {
             text(ContextKind::InvalidArg).map_or_else(
-                || bare(error),
-                |arg| format!("{} needs a value", option_name(&arg)),
+                || said(bare(error)),
+                |arg| said(format!("{} needs a value", option_name(&arg))),
             )
         }
-        ErrorKind::InvalidUtf8 => "arguments must be valid UTF-8".to_owned(),
-        _ => bare(error),
+        ErrorKind::InvalidUtf8 => said("arguments must be valid UTF-8".to_owned()),
+        _ => said(bare(error)),
     }
 }
 
@@ -269,6 +295,16 @@ mod tests {
             "unknown option '--frobnicate'"
         );
         assert_eq!(top_reason(&["bilbo", "-x"]), "unknown option '-x'");
+        let failure = parse(&bilbo(), &args(&["bilbo", "--it's /home/me/x"])).expect_err("usage");
+        let at_home = crate::console::view::View {
+            paint: false,
+            home: Some("/home/me"),
+            ..crate::console::view::View::HUMAN
+        };
+        assert_eq!(
+            failure.stderr_lines(&at_home)[0],
+            "■  unknown option '--it's /home/me/x'"
+        );
         assert_eq!(
             top_reason(&["bilbo", "frob"]),
             format!("unknown verb 'frob'{VERBS}")

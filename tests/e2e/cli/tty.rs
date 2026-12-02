@@ -66,9 +66,31 @@ fn capture(command: Command, tty: &Tty) -> Seen {
     capture_within(command, tty, Stdio::piped(), DEADLINE)
 }
 
-fn capture_within(mut command: Command, tty: &Tty, other: Stdio, deadline: Duration) -> Seen {
+fn capture_within(command: Command, tty: &Tty, other: Stdio, deadline: Duration) -> Seen {
+    capture_sized(command, tty, other, deadline, None)
+}
+
+fn capture_sized(
+    mut command: Command,
+    tty: &Tty,
+    other: Stdio,
+    deadline: Duration,
+    columns: Option<u16>,
+) -> Seen {
     command.stdin(Stdio::null());
     let (master, slave) = open_pty();
+    if let Some(columns) = columns {
+        rustix::termios::tcsetwinsize(
+            &master,
+            rustix::termios::Winsize {
+                ws_row: 24,
+                ws_col: columns,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .expect("the window's size");
+    }
     let on_terminal = || Stdio::from(slave.try_clone().expect("a slave handle"));
     match tty {
         Tty::Stdout => command.stdout(on_terminal()).stderr(other),
@@ -145,6 +167,121 @@ fn an_error_on_a_terminal_stderr_is_marked_while_a_piped_stdout_stays_plain() {
         seen.terminal,
         "\x1b[31m■\x1b[39m  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read,\n   tag, forget, reindex, derive, config, setup\n   \x1b[2msee\x1b[22m \x1b[36mbilbo --help\x1b[39m\n"
     );
+}
+
+fn sized(scratch: &super::scratch::Scratch, args: &[&str], tty: &Tty, columns: u16) -> Seen {
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .envs(ENV)
+        .args(args);
+    capture_sized(command, tty, Stdio::piped(), DEADLINE, Some(columns))
+}
+
+fn without_escapes(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_message_wraps_at_the_ptys_width() {
+    let scratch = super::scratch::Scratch::new("tty_wraps");
+    let seen = sized(&scratch, &["frob"], &Tty::Stderr, 40);
+    assert_eq!(seen.code, 2);
+    assert!(seen.terminal.ends_with('\n'));
+    let plain = without_escapes(&seen.terminal);
+    let lines: Vec<&str> = plain.lines().collect();
+    assert!(lines.len() > 2, "{lines:?}");
+    assert!(
+        lines.iter().all(|line| line.chars().count() <= 40),
+        "{lines:?}"
+    );
+    assert!(lines[0].starts_with("■  unknown verb"), "{lines:?}");
+    assert!(
+        lines[1..].iter().all(|line| line.starts_with("   ")),
+        "{lines:?}"
+    );
+    let words: Vec<&str> = lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .skip(1)
+        .collect();
+    assert_eq!(
+        words.join(" "),
+        "unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup see bilbo --help"
+    );
+}
+
+#[test]
+fn a_word_wider_than_the_window_is_written_whole() {
+    let scratch = super::scratch::Scratch::new("tty_wide_word");
+    let target = format!("/nowhere/{}", "a".repeat(51));
+    assert_eq!(target.len(), 60);
+    let seen = sized(&scratch, &["remember", &target], &Tty::Stderr, 40);
+    let plain = without_escapes(&seen.terminal);
+    let lines: Vec<&str> = plain.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains(&target))
+        .unwrap_or_else(|| panic!("the path whole: {lines:?}"));
+    let rest = lines[at].trim_start().trim_end_matches(':');
+    assert_eq!(rest, target, "{lines:?}");
+    let words: Vec<&str> = lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .skip(1)
+        .collect();
+    assert!(words.join(" ").contains(&format!("{target}:")), "{lines:?}");
+}
+
+#[test]
+fn a_refused_set_keeps_its_line_on_standard_output() {
+    let scratch = super::scratch::Scratch::new("tty_refused_set");
+    let config = scratch.path("config/config.toml");
+    std::fs::create_dir_all(std::path::Path::new(&config).parent().expect("a parent"))
+        .expect("a folder");
+    std::fs::write(&config, "derive = { enabled = false }\n").expect("a config");
+    let line = "derive.enabled = true\n";
+    let args = ["config", "set", "derive.enabled", "true"];
+
+    let on_stderr = sized(&scratch, &args, &Tty::Stderr, 200);
+    assert_eq!(on_stderr.code, 2);
+    assert_eq!(on_stderr.piped, line);
+    assert!(
+        on_stderr
+            .terminal
+            .starts_with("\x1b[31m■\x1b[39m  cannot set derive.enabled in"),
+        "{}",
+        on_stderr.terminal
+    );
+
+    let on_stdout = sized(&scratch, &args, &Tty::Stdout, 200);
+    assert_eq!(on_stdout.code, 2);
+    assert_eq!(on_stdout.terminal, line);
+    assert!(
+        on_stdout
+            .piped
+            .starts_with("bilbo: cannot set derive.enabled in ")
+    );
+    assert!(!on_stdout.piped.contains('\x1b'));
 }
 
 #[test]

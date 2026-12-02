@@ -2,7 +2,7 @@ use bilbo_entries::remember::{self, Output};
 use bilbo_store::labels::Tag;
 
 use crate::console::message::{
-    Message, Piece, new_tags, renders_as_written, shell_word, then_command,
+    Message, Piece, new_tags, renders_as_written, shell_word, then_command_escaped,
 };
 use crate::console::theme::Mark;
 
@@ -27,7 +27,7 @@ fn refusal(item: &remember::Item, reason: &str) -> Message {
             .then(|| (at, at + label.len()))
     });
     match (label.as_deref(), held) {
-        (Some(label), Some((from, to))) => Message::made_of(
+        (Some(label), Some((from, to))) => Message::escaped_of(
             Mark::Warning,
             &[
                 Piece::Words(&format!("{head}{}", &reason[..from])),
@@ -47,7 +47,7 @@ pub fn moves(outputs: &[Output]) -> Vec<Message> {
         .flat_map(|output| &output.items)
         .filter_map(|item| {
             let moved = item.moved.as_ref()?;
-            Some(Message::made_of(
+            Some(Message::escaped_of(
                 Mark::Info,
                 &[
                     Piece::Words(&format!(
@@ -72,7 +72,7 @@ pub fn withdrawals(outputs: &[Output]) -> Vec<Message> {
             else {
                 return None;
             };
-            Some(then_command(
+            Some(then_command_escaped(
                 Mark::Info,
                 &format!("withdrew {}: its file is gone; ", item.path.display()),
                 &format!("bilbo read {id}#g{}", generation.0),
@@ -93,7 +93,7 @@ pub fn passed(outputs: &[Output]) -> Vec<Message> {
             let path = item.path.to_string_lossy();
             let said = format!("passed over {path}: its entry {id} was forgotten");
             Some(if renders_as_written(&path) {
-                then_command(
+                then_command_escaped(
                     Mark::Info,
                     &format!("{said}; "),
                     &format!("bilbo remember {}", shell_word(&path)),

@@ -1147,6 +1147,7 @@ mod tests {
                             config: "/home/me/.config/bilbo/config.toml".into(),
                             reason: reason.to_owned(),
                             details: chosen.iter().map(|line| (*line).to_owned()).collect(),
+                            toml: Vec::new(),
                         }),
                     };
                     let said = after(&s, &landing);

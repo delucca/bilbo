@@ -1406,6 +1406,30 @@ fn a_refusal_for_a_held_id_hands_the_label_it_names() {
 }
 
 #[test]
+fn a_capture_refused_for_a_held_id_names_the_label() {
+    let files = Memory::new().file("/t/new.fake", with_id("x|").as_bytes());
+    let mut entries = FakeEntries::new().on("file:/t/new.fake", held_by("file:/t/other.fake"));
+    let output = run(
+        FakeKind::new(),
+        &files,
+        &mut entries,
+        &request("/t/new.fake"),
+    )
+    .expect("run");
+    assert_eq!(
+        outcomes(&output),
+        vec![(
+            "/t/new.fake",
+            &Outcome::Refused(format!("its id {HELD} is held by file:/t/other.fake"))
+        )]
+    );
+    assert_eq!(
+        output.items[0].held_by.as_ref().map(ToString::to_string),
+        Some("file:/t/other.fake".to_owned())
+    );
+}
+
+#[test]
 fn an_id_held_with_no_file_label_or_by_another_kind_is_refused() {
     let files = Memory::new().file("/t/new.fake", with_id("x|").as_bytes());
     let rows = [

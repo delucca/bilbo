@@ -5,7 +5,7 @@ use bilbo_search::work::Error;
 use bilbo_store::segments::Store;
 
 use crate::console::indexing::Indexing;
-use crate::console::message::{Message, sanitize, then_command};
+use crate::console::message::{Message, sanitize, then_command_escaped};
 use crate::console::theme::Mark;
 
 #[derive(Default)]
@@ -92,12 +92,14 @@ pub fn update(
 /// bilbo's is left alone by everything.
 fn describe(error: &Error) -> Message {
     match error {
-        Error::Index(IndexError::Failed { .. } | IndexError::Inconsistent(_)) => then_command(
-            Mark::Error,
-            &format!("{error}; "),
-            "bilbo reindex",
-            " makes the index again",
-        ),
+        Error::Index(IndexError::Failed { .. } | IndexError::Inconsistent(_)) => {
+            then_command_escaped(
+                Mark::Error,
+                &format!("{error}; "),
+                "bilbo reindex",
+                " makes the index again",
+            )
+        }
         _ => Message::error(sanitize(&error.to_string())),
     }
 }

@@ -16,6 +16,7 @@ use crate::console::env::Env;
 use crate::console::message::{Message, ambiguous, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
+use crate::console::theme::Mark;
 
 const SUMMARY: &str = "Take entries out of recall; what they held stays readable";
 const ABOUT: &str = "bilbo forget: take entries out of recall; what they held stays readable.";
@@ -66,10 +67,11 @@ fn request(args: &Args, listed: usize) -> Result<Request, String> {
 
 fn refused(root: &Command, error: &ForgetError) -> Failure {
     match error {
-        ForgetError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error).map_or_else(
-            || Failure::Refused(sanitize(&error.to_string())),
-            |said| usage_said(root, &said, Some("forget")),
-        ),
+        ForgetError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error, Mark::Error)
+            .map_or_else(
+                || Failure::Refused(sanitize(&error.to_string())),
+                |said| usage_said(root, &said, Some("forget")),
+            ),
         ForgetError::Store { error, .. } => Failure::from(error),
         ForgetError::Ref(_) | ForgetError::NoLabel(_) | ForgetError::NotEmptied { .. } => {
             Failure::Refused(sanitize(&error.to_string()))

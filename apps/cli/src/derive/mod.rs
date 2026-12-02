@@ -39,7 +39,9 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::usage;
 use crate::console::closing::Closing;
 use crate::console::env::{Env, Var};
-use crate::console::message::{Message, notice_message, sanitize, then_command, unnamed_value};
+use crate::console::message::{
+    Message, ambiguous, notice_message, sanitize, then_command, then_command_escaped, unnamed_value,
+};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -732,7 +734,10 @@ fn look(
             Err(ReadError::Store(error)) => return Err(Failure::from(error)),
             Err(error) => {
                 problems = true;
-                problem_lines.push(Message::warning(&error.to_string()));
+                problem_lines.push(
+                    ambiguous(&error, Mark::Warning)
+                        .unwrap_or_else(|| Message::warning(&error.to_string())),
+                );
             }
         }
     }
@@ -1216,7 +1221,7 @@ fn not_sent(
     };
     let warning = |text: String| Some(Message::warning(&text));
     match state {
-        State::LabelsNotCurrent => Some(then_command(
+        State::LabelsNotCurrent => Some(then_command_escaped(
             Mark::Warning,
             &format!("{text} has labels that are not current; "),
             "bilbo refresh",

@@ -16,6 +16,7 @@ pub enum Detail {
     Text(String),
     Command { lead: &'static str, command: String },
     Literal(String),
+    Marked { text: String, runs: Vec<Run> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +98,14 @@ impl Message {
     }
 
     pub fn made_of(mark: Mark, pieces: &[Piece]) -> Self {
+        Self::built(mark, pieces, false)
+    }
+
+    pub fn escaped_of(mark: Mark, pieces: &[Piece]) -> Self {
+        Self::built(mark, pieces, true)
+    }
+
+    fn built(mark: Mark, pieces: &[Piece], escape: bool) -> Self {
         let mut text = String::new();
         let mut runs = Vec::new();
         for piece in pieces {
@@ -106,7 +115,11 @@ impl Message {
                 Piece::Data(words) => (words, Some(Kind::Data)),
             };
             let start = text.len();
-            text.push_str(&sanitize(words));
+            if escape {
+                text.push_str(&sanitize(words));
+            } else {
+                text.push_str(words);
+            }
             if let Some(kind) = kind {
                 runs.push(Run {
                     start,
@@ -178,6 +191,24 @@ impl Message {
                         }
                     }
                 }
+                Detail::Marked { text, runs } => {
+                    let said = Message {
+                        mark: self.mark,
+                        text: text.clone(),
+                        details: Vec::new(),
+                        runs: runs.clone(),
+                    };
+                    let own = said.pieces_of(0, text.len());
+                    for row in lay_out(
+                        view,
+                        &own,
+                        view.columns.saturating_sub(INDENT.len()),
+                        0,
+                        false,
+                    ) {
+                        lines.push(format!("{INDENT}{}", paint(view, Style::Note, &row)));
+                    }
+                }
                 Detail::Literal(text) => {
                     for piece in parts(text) {
                         let shown: String = sanitize(piece)
@@ -193,11 +224,20 @@ impl Message {
                         lines.push(indented(&paint(view, Style::Note, &shown)));
                     }
                 }
-                Detail::Command { lead, command } => lines.push(format!(
-                    "{INDENT}{} {}",
-                    paint(view, Style::Note, lead),
-                    paint(view, Style::Command, &line(view, command))
-                )),
+                Detail::Command { lead, command } => {
+                    let command = line(view, command);
+                    let room = view.columns.saturating_sub(INDENT.len());
+                    if lead.chars().count() + 1 + command.chars().count() <= room {
+                        lines.push(format!(
+                            "{INDENT}{} {}",
+                            paint(view, Style::Note, lead),
+                            paint(view, Style::Command, &command)
+                        ));
+                    } else {
+                        lines.push(format!("{INDENT}{}", paint(view, Style::Note, lead)));
+                        lines.push(format!("{INDENT}{}", paint(view, Style::Command, &command)));
+                    }
+                }
             }
         }
         lines
@@ -231,7 +271,7 @@ impl Message {
             .collect();
         for detail in &self.details {
             match detail {
-                Detail::Text(text) | Detail::Literal(text) => {
+                Detail::Text(text) | Detail::Literal(text) | Detail::Marked { text, .. } => {
                     lines.extend(parts(text).map(|line| format!("{PREFIX}{}", sanitize(line))));
                 }
                 Detail::Command { lead, command } => {
@@ -309,17 +349,26 @@ fn reorders(c: char) -> bool {
 }
 
 pub fn unnamed_value(name: &str, value: &str, why: &Unnamed, then: &str) -> Message {
-    Message::warning(&match why {
-        Unnamed::Nothing => format!("{name} '{value}' names no entry"),
+    let quoted = format!("'{value}'");
+    let tail = match why {
+        Unnamed::Nothing => " names no entry".to_owned(),
         Unnamed::Several(ids) => {
             let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
             format!(
-                "{name} '{value}' ends the id of {} entries: {}; {then}",
+                " ends the id of {} entries: {}; {then}",
                 ids.len(),
                 ids.join(", ")
             )
         }
-    })
+    };
+    Message::escaped_of(
+        Mark::Warning,
+        &[
+            Piece::Words(&format!("{name} ")),
+            Piece::Data(&quoted),
+            Piece::Words(&tail),
+        ],
+    )
 }
 
 pub fn not_a_tag(subject: &str) -> String {
@@ -420,7 +469,7 @@ pub fn notice_message(notice: &Notice) -> Message {
     }
 }
 
-pub fn ambiguous(error: &bilbo_entries::read::Error) -> Option<Message> {
+pub fn ambiguous(error: &bilbo_entries::read::Error, mark: Mark) -> Option<Message> {
     let bilbo_entries::read::Error::Ambiguous {
         given,
         entries,
@@ -458,7 +507,18 @@ pub fn ambiguous(error: &bilbo_entries::read::Error) -> Option<Message> {
         }
     }
     pieces.push(Piece::Words(&closing));
-    Some(Message::made_of(Mark::Error, &pieces))
+    Some(Message::escaped_of(mark, &pieces))
+}
+
+pub fn then_command_escaped(mark: Mark, before: &str, command: &str, after: &str) -> Message {
+    Message::escaped_of(
+        mark,
+        &[
+            Piece::Words(before),
+            Piece::Command(command),
+            Piece::Words(after),
+        ],
+    )
 }
 
 pub fn then_command(mark: Mark, before: &str, command: &str, after: &str) -> Message {
@@ -1038,7 +1098,11 @@ mod tests {
             ],
             listed: 2,
         };
-        let said = ambiguous(&two).expect("a message");
+        let said = ambiguous(&two, Mark::Error).expect("a message");
+        let warned = ambiguous(&two, Mark::Warning).expect("a message");
+        assert_eq!(warned.mark, Mark::Warning);
+        assert_eq!(warned.plain_lines(), said.plain_lines());
+        assert!(warned.runs.iter().any(|run| run.kind == super::Kind::Data));
         assert_eq!(said.plain_lines(), [format!("bilbo: {two}")]);
         assert_eq!(
             said.plain_lines(),
@@ -1063,15 +1127,73 @@ mod tests {
             listed: 2,
         };
         assert_eq!(
-            ambiguous(&three).expect("a message").plain_lines(),
+            ambiguous(&three, Mark::Error)
+                .expect("a message")
+                .plain_lines(),
             [format!("bilbo: {three}")]
         );
         assert!(
-            ambiguous(&three)
+            ambiguous(&three, Mark::Error)
                 .expect("a message")
                 .text
                 .ends_with(" and 1 more; give the id of one")
         );
+    }
+
+    #[test]
+    fn a_line_feed_in_a_piece_is_a_new_line_to_a_pipe() {
+        let cache = Cache::NoCatalog(PathBuf::from("/tmp/a\nb"));
+        let said = unsearched(Stand::Withheld, &cache).expect("a sentence");
+        assert_eq!(
+            said.plain_lines(),
+            [
+                "bilbo: the cache folder /tmp/a",
+                "bilbo: b holds no catalog of this store, so its search index cannot be trusted; bilbo refresh makes both again"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_quoted_value_is_shown_exact() {
+        use bilbo_search::recall::scope::Unnamed;
+        let said = super::unnamed_value("--in", "it's /home/me/x", &Unnamed::Nothing, "then");
+        assert_eq!(
+            said.human_lines(&View {
+                paint: false,
+                ..at(80)
+            }),
+            ["▲  --in 'it's /home/me/x' names no entry"]
+        );
+        assert_eq!(
+            said.plain_lines(),
+            ["bilbo: --in 'it's /home/me/x' names no entry"]
+        );
+    }
+
+    #[test]
+    fn a_see_line_wraps_at_the_window() {
+        let mut said = Message::error("x");
+        said.details = vec![Detail::Command {
+            lead: "see",
+            command: "bilbo --help".to_owned(),
+        }];
+        let narrow = View {
+            columns: 18,
+            ..View::HUMAN
+        };
+        assert_eq!(
+            said.human_lines(&narrow),
+            [
+                "\x1b[31m■\x1b[39m  x".to_owned(),
+                "   \x1b[2msee\x1b[22m".to_owned(),
+                "   \x1b[36mbilbo --help\x1b[39m".to_owned()
+            ]
+        );
+        assert_eq!(
+            said.human_lines(&View::HUMAN)[1],
+            "   \x1b[2msee\x1b[22m \x1b[36mbilbo --help\x1b[39m"
+        );
+        assert_eq!(said.plain_lines()[1], "bilbo: see 'bilbo --help'");
     }
 
     #[test]

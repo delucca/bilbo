@@ -169,7 +169,7 @@ pub fn rendered(
 fn failure(root: &Command, error: &read::Error) -> Failure {
     match error {
         read::Error::Store(error) => Failure::from(error),
-        read::Error::Ambiguous { .. } => ambiguous(error).map_or_else(
+        read::Error::Ambiguous { .. } => ambiguous(error, Mark::Error).map_or_else(
             || Failure::Refused(sanitize(&error.to_string())),
             |said| usage_said(root, &said, Some("read")),
         ),

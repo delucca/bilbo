@@ -39,6 +39,15 @@ impl View {
     };
 }
 
+pub fn home_of(var: &dyn Fn(&str) -> Option<OsString>) -> Option<&'static str> {
+    let home = bilbo_settings::folder::home(var)
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()?;
+    (!home.trim_end_matches('/').is_empty()).then(|| &*Box::leak(home.into_boxed_str()))
+}
+
 pub fn decide(terminal: bool, macos: bool, var: impl Fn(&str) -> Option<OsString>) -> View {
     let set = |name: &str| var(name).is_some_and(|value| !value.is_empty());
     let human = terminal && !AGENT_MARKERS.into_iter().any(set);
@@ -70,7 +79,7 @@ pub fn unicode(macos: bool, var: impl Fn(&str) -> Option<OsString>) -> bool {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{decide, unicode};
+    use super::{decide, home_of, unicode};
 
     const XTERM: (&str, &str) = ("TERM", "xterm-256color");
 
@@ -153,6 +162,18 @@ mod tests {
         macos: bool,
         env: &'static [(&'static str, &'static str)],
         unicode: bool,
+    }
+
+    #[test]
+    fn a_home_the_settings_refuse_shortens_nothing() {
+        let with = |home: &'static str| {
+            home_of(&move |name: &str| (name == "HOME").then(|| OsString::from(home)))
+        };
+        assert_eq!(with("/home/me/../other"), None);
+        assert_eq!(with("/"), None);
+        assert_eq!(with("/home/me"), Some("/home/me"));
+        assert_eq!(home_of(&|_| None), None);
+        assert_eq!(with("home/me"), None);
     }
 
     #[test]

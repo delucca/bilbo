@@ -1,7 +1,7 @@
 use bilbo_entries::forget::{Gone, Named, Output};
 use bilbo_store::id::Id;
 
-use crate::console::message::{Message, Piece, then_command};
+use crate::console::message::{Message, Piece, then_command_escaped};
 use crate::console::theme::Mark;
 
 pub fn counts(output: &Output) -> String {
@@ -21,7 +21,7 @@ fn said(gone: &Gone, with: Option<Id>, read: &dyn Fn(&str) -> bool) -> Message {
     let label = gone.had.to_string();
     let head = format!("forgot {id}{whose}: its label was ");
     match gone.held {
-        Some(generation) if read(&gone.kind) => Message::made_of(
+        Some(generation) if read(&gone.kind) => Message::escaped_of(
             Mark::Info,
             &[
                 Piece::Words(&head),
@@ -31,7 +31,7 @@ fn said(gone: &Gone, with: Option<Id>, read: &dyn Fn(&str) -> bool) -> Message {
                 Piece::Words(" prints the outline of what it held"),
             ],
         ),
-        _ => Message::made_of(Mark::Info, &[Piece::Words(&head), Piece::Data(&label)]),
+        _ => Message::escaped_of(Mark::Info, &[Piece::Words(&head), Piece::Data(&label)]),
     }
 }
 
@@ -50,7 +50,7 @@ pub fn lines(output: &Output, read: &dyn Fn(&str) -> bool) -> Vec<Message> {
 
 pub fn stopped(named: &[Id]) -> Message {
     let ids: Vec<String> = named.iter().map(ToString::to_string).collect();
-    then_command(
+    then_command_escaped(
         Mark::Info,
         "stopped part way: ",
         &format!("bilbo forget {}", ids.join(" ")),
