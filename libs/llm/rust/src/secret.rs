@@ -73,8 +73,12 @@ pub fn read(
             let (program, args) = command
                 .split_first()
                 .ok_or_else(|| format!("{key} printed no key"))?;
-            fs::create_dir_all(folder)
-                .map_err(|error| format!("{key} could not be started: {error}"))?;
+            fs::create_dir_all(folder).map_err(|error| {
+                format!(
+                    "{key} could not be started: {}",
+                    bilbo_settings::fault::words(&error)
+                )
+            })?;
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let run = child::run(
                 Path::new(program),
@@ -84,7 +88,12 @@ pub fn read(
                 b"",
                 bounds,
             )
-            .map_err(|error| format!("{key} could not be started: {error}"))?;
+            .map_err(|error| {
+                format!(
+                    "{key} could not be started: {}",
+                    bilbo_settings::fault::words(&error)
+                )
+            })?;
             match run.end {
                 End::NotStarted(error) => Err(format!("{key} could not be started: {error}")),
                 End::Exited(0) => {

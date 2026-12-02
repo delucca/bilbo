@@ -198,7 +198,10 @@ pub fn run(
         expanded,
         query: &request.query.text,
     });
-    let unlogged = log.append(&line).err().map(|error| error.to_string());
+    let unlogged = log
+        .append(&line)
+        .err()
+        .map(|error| bilbo_settings::fault::words(&error));
     Finished { result, unlogged }
 }
 

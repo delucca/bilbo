@@ -1480,6 +1480,33 @@ fn follow_refuses_a_config_its_user_cannot_write() {
 }
 
 #[test]
+fn follow_says_what_the_system_refused_in_words() {
+    for (name, lock_there, stage) in [("lock", false, "the lock"), ("write", true, "the write")] {
+        let sandbox = Sandbox::new(&format!("follow_refused_{name}"));
+        let folder = sandbox.dir.join("config");
+        let config = folder.join("config.toml");
+        let notes = sandbox.dir.join("notes");
+        write(&notes.join("a.md"), b"a\n");
+        write(&config, b"# mine\n");
+        if lock_there {
+            write(&folder.join("config.toml.lock"), b"");
+        }
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("chmod");
+        let run = sandbox.run(&[text(&notes), "--follow"]);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        assert_eq!(run.code, 2, "{stage}: {:?}", run.stderr);
+        assert_eq!(
+            run.stderr[0],
+            format!(
+                "bilbo: cannot save the follow in {}: permission denied; add these lines to it:",
+                text(&config)
+            ),
+            "{stage}"
+        );
+    }
+}
+
+#[test]
 fn follow_finds_a_folder_declared_through_a_link_followed_already() {
     let sandbox = Sandbox::new("follow_link");
     let config = sandbox.dir.join("config/config.toml");

@@ -68,12 +68,25 @@ const BASELINES: &[Baseline] = &[
         Family::Message,
         &["/home/me/.config/bilbo/config.toml"],
     ),
-    listed("derive-dropped", Family::Message),
-    listed("derive-dry-run-rows", Family::Mixed),
+    with_data(
+        "derive-dropped",
+        Family::Message,
+        &["01JC5Q3V7XKM4P8R2T6W9YB0DE"],
+    ),
+    with_data(
+        "derive-dry-run-rows",
+        Family::Mixed,
+        &["01M6ZGE4KTBYYH07AS2KVMSCAF"],
+    ),
     with_data(
         "derive-dry-run-summaries",
         Family::Mixed,
-        &["https://api.anthropic.com/v1/messages"],
+        &[
+            "01M6ZGE4KTBYYH07AS2KVMSCAF",
+            "01M7Q9TDMQ9SBDXT8T7VKDGZVH",
+            "01M6ZGF2D0XH5T0S4B7W1N9RQK",
+            "https://api.anthropic.com/v1/messages",
+        ],
     ),
     with_data(
         "derive-dry-run-tags",
@@ -89,6 +102,9 @@ const BASELINES: &[Baseline] = &[
         "derive-dry-run",
         Family::Mixed,
         &[
+            "01M6ZGE4KTBYYH07AS2KVMSCAF",
+            "01M7Q9TDMQ9SBDXT8T7VKDGZVH",
+            "01M6ZGF2D0XH5T0S4B7W1N9RQK",
             "~/notes/markdown.txt",
             "https://api.anthropic.com/v1/messages",
         ],
@@ -110,6 +126,10 @@ const BASELINES: &[Baseline] = &[
         "forget-output",
         Family::Message,
         &[
+            "01M8PBGSNP1V5M2XH197XRVRJ6",
+            "01M8PBGSNP1V5M2XH197XRVRJ7",
+            "01M8PBGSNP1V5M2XH197XRVRJ8",
+            "01M8PBGSNP1V5M2XH197XRVRJ9",
             "file:/home/me/notes/garden.md",
             "file:/home/me/a.jsonl",
             "file:/home/me/b.md",
@@ -123,6 +143,14 @@ const BASELINES: &[Baseline] = &[
         literal: false,
         data: &["/notes/garden/nothere.md"],
     },
+    with_data(
+        "message-os-error",
+        Family::Message,
+        &[
+            "/home/me/notes/garden.md",
+            "/home/me/.local/state/bilbo/open.since",
+        ],
+    ),
     listed("overview", Family::Records),
     listed("read-claude-cut", Family::Records),
     listed("read-claude-outline", Family::Records),
@@ -154,7 +182,11 @@ const BASELINES: &[Baseline] = &[
     listed("reindex-done", Family::Message),
     listed("reindex-empty", Family::Message),
     listed("reindex-help", Family::Records),
-    with_data("reindex-left-out", Family::Message, &["/s/a.seg"]),
+    with_data(
+        "reindex-left-out",
+        Family::Message,
+        &["070W3GE1R70W3GE1R70W3GE1R7", "/s/a.seg"],
+    ),
     listed("reindex-output", Family::Message),
     listed("reindex-unread-only", Family::Message),
     listed("remember-done", Family::Message),
@@ -217,6 +249,9 @@ const BASELINES: &[Baseline] = &[
         "tag-entries",
         Family::Table,
         &[
+            "01JC5Q3V7XKM4P8R2T6W9YB0DB",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DC",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DD",
             "file:/home/me/.claude/projects/-home-me-src-garden/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
             "file:/home/me/notes/garden-log.md",
         ],
@@ -835,8 +870,32 @@ fn leads_a_block(cell: &Cell) -> bool {
     cell.ch == '◈' || (cell.ch == '▲' && cell.style.colour == 33)
 }
 
-fn is_key_line(plain: &str) -> bool {
-    plain.contains('↑') || plain.contains('←') || plain.contains("up/down")
+fn block_corner(parsed: &[Parsed], from: usize) -> Option<usize> {
+    for (at, line) in parsed.iter().enumerate().skip(from + 1) {
+        match line.plain.chars().next() {
+            Some('└') => return Some(at),
+            Some('│') | None => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn asks_for_typed_text(question: &str) -> bool {
+    question == "Which file or folder?"
+        || question.starts_with("bilbo can't use that path")
+        || question.contains("API key")
+}
+
+fn second_option_of(chars: &[char]) -> Option<usize> {
+    if !chars.get(3).is_some_and(|ch| CONTROLS.contains(ch)) {
+        return None;
+    }
+    let text: String = chars[4..].iter().collect();
+    let at = text.find(" / ")?;
+    let index = 4 + text[..at].chars().count() + 3;
+    (chars.get(index).is_some_and(|ch| CONTROLS.contains(ch)) && chars.get(index + 1) == Some(&' '))
+        .then_some(index)
 }
 
 fn corner_segments(chars: &[char]) -> Vec<(usize, usize)> {
@@ -864,7 +923,9 @@ fn corner_segments(chars: &[char]) -> Vec<(usize, usize)> {
 fn check_rail(lines: &[&str], out: &mut Vec<String>) {
     let parsed: Vec<Parsed> = lines.iter().map(|raw| parse(raw)).collect();
     let mut lead: Option<(char, u8)> = None;
+    let mut open = false;
     let mut choosing = false;
+    let mut boxes: Option<bool> = None;
     for (number, line) in parsed.iter().enumerate() {
         let at = number + 1;
         let mut faults = Vec::new();
@@ -875,10 +936,10 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
             && leads_a_block(&cell)
         {
             lead = Some((cell.ch, cell.style.colour));
-            choosing = parsed[number..]
-                .iter()
-                .find(|later| later.plain.starts_with('└'))
-                .is_some_and(|corner| is_key_line(&corner.plain));
+            open = block_corner(&parsed, number).is_some();
+            boxes = None;
+            let question: String = chars.iter().skip(3).collect();
+            choosing = open && !asks_for_typed_text(&question);
         }
         if let Some(lead_cell) = first {
             if whole_dim && lead_cell.style.dim {
@@ -890,9 +951,9 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
                     ));
                 }
             } else if matches!(lead_cell.ch, '┌' | '│' | '└' | '├') {
-                let in_cyan = lead == Some(('◈', 36)) && matches!(lead_cell.ch, '│' | '└');
-                let right = if in_cyan {
-                    lead_cell.style.colour == 36
+                let in_block = open && matches!(lead_cell.ch, '│' | '└');
+                let right = if in_block {
+                    Some(lead_cell.style.colour) == lead.map(|(_, colour)| colour)
                 } else {
                     frame_bar_colour(lead_cell.style)
                 };
@@ -907,15 +968,32 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
         let on_a_row = matches!(chars.first(), Some('│' | '└'))
             && chars.get(1) == Some(&' ')
             && chars.get(2) == Some(&' ');
-        if on_a_row && choosing && !whole_dim {
-            for (index, cell) in line.cells.iter().enumerate().skip(3) {
-                let leads = index == 3 || (index >= 2 && chars.get(index - 2) == Some(&'/'));
-                if CONTROLS.contains(&cell.ch) && leads && !coloured_right(cell) {
-                    faults.push(format!(
-                        "G4: the control `{}` has the wrong colour",
-                        cell.ch
-                    ));
+        let second = second_option_of(&chars);
+        if on_a_row && chars[0] == '│' && choosing && !whole_dim {
+            match chars.get(3) {
+                None | Some(' ' | '+' | '▲') => {}
+                Some(ch) if CONTROLS.contains(ch) => {
+                    if !coloured_right(&line.cells[3]) {
+                        faults.push(format!("G4: the control `{ch}` has the wrong colour"));
+                    }
+                    let checkbox = matches!(ch, '◼' | '◻');
+                    if *boxes.get_or_insert(checkbox) != checkbox {
+                        faults.push(format!(
+                            "G4: the control `{ch}` is not of the kind its block's other rows have"
+                        ));
+                    }
                 }
+                Some(ch) => faults.push(format!(
+                    "G4: a row of a choice leads with `{ch}`, not with a control"
+                )),
+            }
+            if let Some(index) = second
+                && !coloured_right(&line.cells[index])
+            {
+                faults.push(format!(
+                    "G4: the second option's `{}` has the wrong colour",
+                    chars[index]
+                ));
             }
         }
         let corner = chars.first() == Some(&'└');
@@ -956,8 +1034,7 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
             }
             let single = to - from == 1;
             let row_yellow = first.is_some_and(|cell| cell.style.colour == 33);
-            let second_option =
-                choosing && on_a_row && chars.get(from.wrapping_sub(2)) == Some(&'/');
+            let second_option = choosing && second == Some(from);
             let allowed = match style.colour {
                 31 => from == 0,
                 32 | 34 => single && (from == 0 || (from == 3 && choosing) || second_option),
@@ -991,7 +1068,9 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
         }
         if corner {
             lead = None;
+            open = false;
             choosing = false;
+            boxes = None;
         }
         out.extend(
             line.faults
@@ -2289,7 +2368,7 @@ fn a_rows_kind_is_told_by_its_question_before_the_colour_rules_apply() {
     );
     assert!(check(&path, &rail).is_empty(), "{:?}", check(&path, &rail));
     let refused = format!(
-        "{YELLOW}▲{OFF}  The key contains a space.\n{YELLOW}│{OFF}  ***\n{YELLOW}└{OFF}  {YELLOW}The key contains a space. Use Backspace to correct it.{OFF}\n"
+        "{YELLOW}▲{OFF}  What is your Anthropic API key?\n{YELLOW}│{OFF}  ***\n{YELLOW}└{OFF}  {YELLOW}The key contains a space. Use Backspace to correct it.{OFF}\n"
     );
     assert!(
         check(&refused, &rail).is_empty(),
@@ -2330,8 +2409,15 @@ fn a_block_gives_its_bars_their_colour_and_each_key_its_style() {
     }
 }
 
+fn an_id(token: &str) -> bool {
+    token.len() == 26
+        && token
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || (ch.is_ascii_uppercase() && !"ILOU".contains(ch)))
+}
+
 fn outside_looking(token: &str) -> bool {
-    [
+    let leads = [
         "/",
         "~/",
         "file:",
@@ -2341,10 +2427,32 @@ fn outside_looking(token: &str) -> bool {
         "forgotten:",
         "http://",
         "https://",
-    ]
-    .iter()
-    .any(|lead| token.starts_with(lead))
-        && token.len() > 2
+    ];
+    (leads.iter().any(|lead| token.starts_with(lead)) && token.len() > 2) || an_id(token)
+}
+
+fn unnamed_in(name: &str, data: &[&str]) -> Vec<String> {
+    let mut unnamed = Vec::new();
+    let text = fs::read_to_string(folder().join(format!("{name}.human.ansi"))).expect("a baseline");
+    for line in text.lines() {
+        let plain = parse(line).plain;
+        let mask = data_mask(&plain, data);
+        let mut at = 0;
+        for token in plain.split(' ') {
+            let width = token.chars().count();
+            let punctuation = |c: char| matches!(c, '\'' | '"' | '(' | ')' | ',' | '.' | ':' | ';');
+            let bare = token.trim_matches(punctuation);
+            let lead = token.chars().take_while(|c| punctuation(*c)).count();
+            let from = at + lead;
+            let covered = (from..from + bare.chars().count())
+                .all(|index| mask.get(index).copied().unwrap_or(false));
+            if outside_looking(bare) && !covered {
+                unnamed.push(format!("{name}: `{bare}`"));
+            }
+            at += width + 1;
+        }
+    }
+    unnamed
 }
 
 #[test]
@@ -2354,28 +2462,97 @@ fn every_outside_looking_text_of_a_baseline_is_named_as_its_data() {
         if matches!(base.family, Family::Records | Family::Config) {
             continue;
         }
-        let text = fs::read_to_string(folder().join(format!("{}.human.ansi", base.name)))
-            .expect("a baseline");
-        for line in text.lines() {
-            let plain = parse(line).plain;
-            let data = data_mask(&plain, base.data);
-            let mut at = 0;
-            for token in plain.split(' ') {
-                let width = token.chars().count();
-                let covered =
-                    (at..at + width).all(|index| data.get(index).copied().unwrap_or(false));
-                let bare = token.trim_matches(|c: char| {
-                    matches!(c, '\'' | '"' | '(' | ')' | ',' | '.' | ':' | ';')
-                });
-                if outside_looking(bare)
-                    && !covered
-                    && !base.data.iter().any(|named| named.contains(bare))
-                {
-                    unnamed.push(format!("{}: `{bare}`", base.name));
-                }
-                at += width + 1;
-            }
-        }
+        unnamed.extend(unnamed_in(base.name, base.data));
     }
     assert!(unnamed.is_empty(), "{}", unnamed.join("\n"));
+}
+
+#[test]
+fn an_id_or_a_path_left_out_of_the_registration_is_found() {
+    for name in ["remember-refused-held", "tag-entries"] {
+        let base = BASELINES
+            .iter()
+            .find(|b| b.name == name)
+            .expect("a baseline");
+        assert!(unnamed_in(name, base.data).is_empty());
+        assert!(!base.data.is_empty());
+        for left in 0..base.data.len() {
+            let fewer: Vec<&str> = base
+                .data
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| *at != left)
+                .map(|(_, text)| *text)
+                .collect();
+            assert!(
+                !unnamed_in(name, &fewer).is_empty(),
+                "{name} without `{}`",
+                base.data[left]
+            );
+        }
+    }
+}
+
+#[test]
+fn a_checked_folder_is_a_control_while_the_add_row_is_open_and_a_folder_label_is_no_second_option()
+{
+    let rail = base(Family::Rail);
+    let keys = format!(
+        "{CYAN}enter{OFF} {DIM}add typed path{PLAIN_OFF}{DIM} · {PLAIN_OFF}{CYAN}esc{OFF} {DIM}clear the path{PLAIN_OFF}"
+    );
+    let folders = format!(
+        "{CYAN}◈{OFF}  Which folders should bilbo search?\n{CYAN}│{OFF}  {GREEN}◼{OFF} ~/vault\n{CYAN}│{OFF}  {DIM}◻ ~/Field Notes{PLAIN_OFF}\n{CYAN}│{OFF}  {CYAN}+{OFF} ~/ ◉seed\n{CYAN}└{OFF}  {keys}\n"
+    );
+    assert!(
+        check(&folders, &rail).is_empty(),
+        "{:?}",
+        check(&folders, &rail)
+    );
+    let wrong = folders.replace(&format!("{GREEN}◼{OFF}"), &format!("{BLUE}◼{OFF}"));
+    assert!(!check(&wrong, &rail).is_empty(), "a blue checked folder");
+    let label = folders.replace("~/beds/ ◉seed", "~/beds/ ◉ seed / ◉ more");
+    assert!(
+        check(&label, &rail).is_empty(),
+        "only the Yes/No row has a second option: {:?}",
+        check(&label, &rail)
+    );
+}
+
+#[test]
+fn each_control_position_has_its_glyph_and_its_colour() {
+    let (text, rail) = real("remember-prompt");
+    for (wrong, why) in [
+        (
+            text.replacen("\x1b[32m◉\x1b[39m", "\x1b[32m●\x1b[39m", 1),
+            "a green dot where the chosen control stands",
+        ),
+        (
+            text.replacen("\x1b[2m○ A note written", "\x1b[2m● A note written", 1),
+            "a dim dot where an unchosen control stands",
+        ),
+        (
+            text.replacen("\x1b[32m◉\x1b[39m", "\x1b[32m◼\x1b[39m", 1),
+            "a checkbox among a choice's radio controls",
+        ),
+    ] {
+        assert_ne!(wrong, text, "{why}");
+        assert!(!check(&wrong, rail).is_empty(), "{why}");
+    }
+}
+
+#[test]
+fn a_refusals_block_keeps_its_yellow_bar_and_corner() {
+    let (text, rail) = real("remember-prompt-refused");
+    let bar = "\x1b[33m│\x1b[39m  ~/x";
+    assert!(text.contains(bar), "{text:?}");
+    let red = text.replacen(bar, "\x1b[31m│\x1b[39m  ~/x", 1);
+    assert!(
+        !check(&red, rail).is_empty(),
+        "a red bar before the typed path"
+    );
+    let corner = text.replacen("\x1b[33m└\x1b[39m", "\x1b[36m└\x1b[39m", 1);
+    assert!(
+        !check(&corner, rail).is_empty(),
+        "a cyan corner in a refused block"
+    );
 }

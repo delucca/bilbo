@@ -36,7 +36,13 @@ impl Id {
         File::open("/dev/urandom")
             .and_then(|mut source| source.read_exact(&mut random))
             .map_err(|error| {
-                io::Error::new(error.kind(), format!("cannot read /dev/urandom: {error}"))
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "cannot read /dev/urandom: {}",
+                        bilbo_settings::fault::words(&error)
+                    ),
+                )
             })?;
         let random = random
             .iter()

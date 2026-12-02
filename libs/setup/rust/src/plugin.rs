@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::keys::said;
 use crate::program::{End, Ran};
 use crate::report::{Line, Status};
 
@@ -499,9 +500,11 @@ pub fn ended_without_code(end: &End, program: &Path, waited: &str) -> Option<Str
         End::NoExitCode => "a signal ended it".to_owned(),
         End::StillRunning => format!("it did not end within {waited}"),
         End::OutputOpen => format!("it left its output open past {waited}"),
-        End::Unreadable(error) => format!("its output could not be read: {error}"),
-        End::NotStarted(error) => format!("cannot start {}: {error}", program.display()),
-        End::InputRefused(error) => format!("its input could not be written: {error}"),
+        End::Unreadable(error) => format!("its output could not be read: {}", said(error)),
+        End::NotStarted(error) => format!("cannot start {}: {}", program.display(), said(error)),
+        End::InputRefused(error) => {
+            format!("its input could not be written: {}", said(error))
+        }
     })
 }
 
@@ -525,8 +528,31 @@ pub const NOT_JSON: &str = "its output is not the JSON bilbo reads";
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_system_said_of_a_program_is_said_in_words() {
+        let os = |code| Cause::of(std::io::Error::from_raw_os_error(code));
+        let program = Path::new("/p/tool");
+        let said = |end: End| super::ended_without_code(&end, program, "30s");
+        assert_eq!(
+            said(End::NotStarted(os(2))).as_deref(),
+            Some("cannot start /p/tool: no such file or folder")
+        );
+        assert_eq!(
+            said(End::Unreadable(os(5)))
+                .as_deref()
+                .map(|text| text.starts_with("its output could not be read: ")),
+            Some(true)
+        );
+        assert_eq!(
+            said(End::InputRefused(os(32))).as_deref(),
+            Some("its input could not be written: the reader went away")
+        );
+    }
+
     use std::cell::RefCell;
     use std::path::Path;
+
+    use crate::program::Cause;
 
     use super::{
         Act, Hook, Hooks, Installed, Marketplace, Seen, Stale, Standing, Status, decide,

@@ -214,14 +214,15 @@ fn append_to(sink: &mut dyn Sink, line: &str, what: &str) -> io::Result<()> {
     let failure = match sink.write(line.as_bytes()) {
         Ok(written) if written == line.len() => return Ok(()),
         Ok(written) => format!("wrote {written} of {} bytes", line.len()),
-        Err(error) => error.to_string(),
+        Err(error) => bilbo_settings::fault::words(&error),
     };
     match sink.cut(before) {
         Ok(()) => Err(io::Error::other(format!(
             "{failure}; {what} was cut back to its length of {before} bytes"
         ))),
         Err(error) => Err(io::Error::other(format!(
-            "{failure}; {what} could not be cut back: {error}"
+            "{failure}; {what} could not be cut back: {}",
+            bilbo_settings::fault::words(&error)
         ))),
     }
 }
@@ -510,6 +511,43 @@ mod tests {
             self.bytes.truncate(usize::try_from(len).expect("a length"));
             Ok(())
         }
+    }
+
+    struct Refusing {
+        cut: bool,
+    }
+
+    impl Sink for Refusing {
+        fn len(&self) -> std::io::Result<u64> {
+            Ok(7)
+        }
+
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from_raw_os_error(28))
+        }
+
+        fn cut(&mut self, _: u64) -> std::io::Result<()> {
+            if self.cut {
+                return Err(std::io::Error::from_raw_os_error(13));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_append_says_each_reason_of_the_system_in_words() {
+        let error = append_to(&mut Refusing { cut: false }, "line\n", "the log")
+            .expect_err("a failed append");
+        assert_eq!(
+            error.to_string(),
+            "the disk is full; the log was cut back to its length of 7 bytes"
+        );
+        let error = append_to(&mut Refusing { cut: true }, "line\n", "the log")
+            .expect_err("a failed append");
+        assert_eq!(
+            error.to_string(),
+            "the disk is full; the log could not be cut back: permission denied"
+        );
     }
 
     #[test]

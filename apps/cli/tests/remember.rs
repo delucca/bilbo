@@ -689,7 +689,7 @@ impl io::Read for Breaking {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let bytes = b"The beet";
         if self.0 == bytes.len() {
-            return Err(io::Error::other("the pipe broke"));
+            return Err(io::Error::from_raw_os_error(32));
         }
         let count = buffer.len().min(bytes.len() - self.0);
         buffer[..count].copy_from_slice(&bytes[self.0..self.0 + count]);
@@ -711,7 +711,7 @@ fn a_read_of_standard_input_that_fails_keeps_nothing() {
     assert_eq!(run.stdout, "");
     assert_eq!(
         run.stderr,
-        ["bilbo: cannot read standard input: the pipe broke"]
+        ["bilbo: cannot read standard input: the reader went away"]
     );
     sandbox.no_store_folders();
 }
@@ -1461,6 +1461,27 @@ fn nothing_to_keep_exits_1_and_creates_no_store() {
 }
 
 #[test]
+fn a_file_that_cannot_be_read_is_refused_in_the_systems_words() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new("unreadable_file");
+    let file = sandbox.dir.join("locked.md");
+    fs::write(&file, "# locked\n").expect("a file");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("a mode");
+    let run = sandbox.remember(&[text(&file)]);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("a mode");
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr[0],
+        format!(
+            "bilbo: refused {}: cannot read: permission denied",
+            text(&file)
+        ),
+        "{:?}",
+        run.stderr
+    );
+}
+
+#[test]
 fn a_missing_target_is_refused() {
     let sandbox = Sandbox::new("missing_target");
     let missing = sandbox.dir.join("nowhere");
@@ -1470,7 +1491,7 @@ fn a_missing_target_is_refused() {
     assert_eq!(
         run.stderr,
         [format!(
-            "bilbo: cannot read {}: No such file or directory (os error 2)",
+            "bilbo: cannot read {}: no such file or folder",
             text(&missing)
         )]
     );

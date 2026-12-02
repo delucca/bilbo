@@ -2,7 +2,15 @@ use std::time::Duration;
 
 use bilbo_settings::duration;
 use bilbo_settings::error::Error;
+use bilbo_settings::fault::words;
 use bilbo_settings::key::{About, Default, Key, Resolved, Shown, Source, Value, quote};
+
+use crate::program::Cause;
+
+#[must_use]
+pub fn said(cause: &Cause) -> String {
+    words(cause.error())
+}
 
 fn folders(value: &Value<'_>) -> Result<String, Error> {
     let text = value.text().ok_or_else(|| value.refuse())?;

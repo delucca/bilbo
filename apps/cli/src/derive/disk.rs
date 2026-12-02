@@ -39,7 +39,11 @@ fn said(action: &str, path: &Path, error: &io::Error) -> io::Error {
     if private::is_refusal(error) {
         return io::Error::new(error.kind(), error.to_string());
     }
-    io::Error::other(format!("cannot {action} {}: {error}", path.display()))
+    io::Error::other(format!(
+        "cannot {action} {}: {}",
+        path.display(),
+        bilbo_settings::fault::words(error)
+    ))
 }
 
 pub fn work(state: &Path) -> PathBuf {
@@ -1020,7 +1024,7 @@ mod tests {
         assert_eq!(
             said,
             format!(
-                "cannot read {}: Permission denied (os error 13)",
+                "cannot read {}: permission denied",
                 scratch.0.join("derive").display()
             )
         );

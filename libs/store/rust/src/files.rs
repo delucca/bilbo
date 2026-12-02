@@ -4,13 +4,15 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use bilbo_settings::fault::Fault;
+
 use crate::entries::StoreError;
 
 pub fn io_err(action: &'static str, path: &Path, error: io::Error) -> StoreError {
     StoreError::Io {
         action,
         path: path.to_path_buf(),
-        error,
+        fault: Fault::new(error),
     }
 }
 

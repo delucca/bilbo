@@ -212,9 +212,12 @@ pub fn run(
         millis,
         listed: done.listed.as_ref(),
     });
-    let unlogged = log::append(&state, &line)
-        .err()
-        .map(|error| Message::warning(&format!("the digest was not logged: {error}")));
+    let unlogged = log::append(&state, &line).err().map(|error| {
+        Message::warning(&format!(
+            "the digest was not logged: {}",
+            bilbo_settings::fault::words(&error)
+        ))
+    });
     finished(done.outcome, done.messages, unlogged)
 }
 

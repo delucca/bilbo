@@ -121,5 +121,10 @@ fn stdout() -> Result<File, Failure> {
         .as_fd()
         .try_clone_to_owned()
         .map(File::from)
-        .map_err(|error| Failure::Output(format!("cannot write to stdout: {error}")))
+        .map_err(|error| {
+            Failure::Output(format!(
+                "cannot write to stdout: {}",
+                bilbo_settings::fault::words(&error)
+            ))
+        })
 }

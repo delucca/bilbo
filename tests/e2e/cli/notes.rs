@@ -1033,7 +1033,13 @@ fn the_folder_of(run: &Run, under: &Path, error: i32) -> String {
     let rest = line
         .strip_prefix("bilbo: cannot make the note's folder ")
         .expect("row 1's line");
-    let ending = format!(": {}", std::io::Error::from_raw_os_error(error));
+    let words = match error {
+        2 => "no such file or folder",
+        13 => "permission denied",
+        20 => "it is not a folder",
+        other => panic!("no words for the system's error {other}"),
+    };
+    let ending = format!(": {words}");
     let folder = rest.strip_suffix(&ending).expect("the system's error");
     let path = Path::new(folder);
     assert_eq!(path.parent(), Some(under), "{folder}");

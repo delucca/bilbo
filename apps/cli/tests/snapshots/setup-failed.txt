@@ -1,0 +1,2 @@
+notes	failed	cannot make /home/me/notes: permission denied
+codex	failed	cannot read /home/me/.codex/config.toml: no such file or folder

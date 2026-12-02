@@ -47,9 +47,12 @@ fn with_ending(failure: Failure, ending: &str) -> Failure {
 
 pub fn from_input(input: &mut dyn Read) -> Result<String, Failure> {
     let mut bytes = Vec::new();
-    input
-        .read_to_end(&mut bytes)
-        .map_err(|error| refused(&format!("cannot read standard input: {error}")))?;
+    input.read_to_end(&mut bytes).map_err(|error| {
+        refused(&format!(
+            "cannot read standard input: {}",
+            bilbo_settings::fault::words(&error)
+        ))
+    })?;
     String::from_utf8(bytes)
         .map_err(|_| Failure::Refused("refused the note: it is not UTF-8".to_owned()))
 }

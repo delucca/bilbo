@@ -1,8 +1,9 @@
 use std::error::Error;
 use std::fmt;
-use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
+
+use bilbo_settings::fault::Fault;
 
 use crate::id::{Id, Short};
 use crate::labels::{CaptureLabel, StoredLabels, Tags};
@@ -195,7 +196,7 @@ pub enum StoreError {
     Io {
         action: &'static str,
         path: PathBuf,
-        error: io::Error,
+        fault: Fault,
     },
     Damaged {
         path: PathBuf,
@@ -229,7 +230,7 @@ pub enum StoreError {
     /// A folder that group or others can write: bilbo will not use it.
     Unsafe(PathBuf),
     /// An id could not be made: the clock or `/dev/urandom` failed.
-    Id(io::Error),
+    Id(Fault),
     /// The state folder was first opened for another store root.
     OtherRoot {
         state: PathBuf,
@@ -256,8 +257,8 @@ impl fmt::Display for StoreError {
             Self::Io {
                 action,
                 path,
-                error,
-            } => write!(f, "cannot {action} {}: {error}", path.display()),
+                fault,
+            } => write!(f, "cannot {action} {}: {fault}", path.display()),
             Self::Damaged { path, offset, what } => {
                 write!(f, "{} is damaged at byte {offset}: {what}", path.display())
             }
@@ -283,7 +284,7 @@ impl fmt::Display for StoreError {
                 "{} can be written by others; bilbo will not use it",
                 path.display()
             ),
-            Self::Id(error) => write!(f, "cannot make an id: {error}"),
+            Self::Id(fault) => write!(f, "cannot make an id: {fault}"),
             Self::Poisoned => f.write_str("the store stopped on an error; open it again"),
             Self::TooManyGenerations(id) => write!(f, "entry {id} has too many generations"),
             Self::MetaTooLarge => f.write_str("a meta field is larger than 4 GiB"),
@@ -312,7 +313,7 @@ impl fmt::Display for StoreError {
 impl Error for StoreError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Io { error, .. } | Self::Id(error) => Some(error),
+            Self::Io { fault, .. } | Self::Id(fault) => Some(fault),
             _ => None,
         }
     }
@@ -348,6 +349,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use xxhash_rust::xxh3;
+
+    use bilbo_settings::fault::Fault;
 
     use super::{CaptureError, Cursor, Mark, StoreError};
     use crate::id::Id;
@@ -395,7 +398,7 @@ mod tests {
                 StoreError::Io {
                     action: "lock",
                     path: path.clone(),
-                    error: io::Error::other("busy"),
+                    fault: Fault::new(io::Error::other("busy")),
                 }
                 .to_string(),
                 "cannot lock /s/open.seg: busy",
@@ -462,7 +465,7 @@ mod tests {
                 "/s can be written by others; bilbo will not use it",
             ),
             (
-                StoreError::Id(io::Error::other("the clock is behind")).to_string(),
+                StoreError::Id(Fault::new(io::Error::other("the clock is behind"))).to_string(),
                 "cannot make an id: the clock is behind",
             ),
             (
@@ -534,13 +537,13 @@ mod tests {
         let io_error = StoreError::Io {
             action: "read",
             path: PathBuf::from("/s"),
-            error: io::Error::other("busy"),
+            fault: Fault::new(io::Error::other("busy")),
         };
         assert_eq!(
             io_error.source().map(ToString::to_string),
             Some("busy".into())
         );
-        let id_error = StoreError::Id(io::Error::other("clock"));
+        let id_error = StoreError::Id(Fault::new(io::Error::other("clock")));
         assert_eq!(
             id_error.source().map(ToString::to_string),
             Some("clock".into())
@@ -552,5 +555,23 @@ mod tests {
             Some("the store is open read-only".into())
         );
         assert!(CaptureError::TooLarge.source().is_none());
+    }
+
+    #[test]
+    fn an_error_of_the_system_is_said_in_words_and_an_id_failure_too() {
+        let os = |code| Fault::new(io::Error::from_raw_os_error(code));
+        assert_eq!(
+            StoreError::Io {
+                action: "create",
+                path: PathBuf::from("/s/open.seg"),
+                fault: os(13),
+            }
+            .to_string(),
+            "cannot create /s/open.seg: permission denied"
+        );
+        assert_eq!(
+            StoreError::Id(os(2)).to_string(),
+            "cannot make an id: no such file or folder"
+        );
     }
 }

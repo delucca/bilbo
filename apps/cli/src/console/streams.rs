@@ -93,9 +93,10 @@ fn failed(failure: &Failure, err: &View) -> Plan {
 
 pub fn write_result(out: &mut impl Write, text: &str) -> Result<(), Failure> {
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => {
-            Err(Failure::Output(format!("cannot write to stdout: {error}")))
-        }
+        Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(Failure::Output(format!(
+            "cannot write to stdout: {}",
+            bilbo_settings::fault::words(&error)
+        ))),
         _ => Ok(()),
     }
 }
@@ -388,6 +389,25 @@ mod tests {
         assert_eq!(
             failure,
             Err(Failure::Output("cannot write to stdout: broken".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_write_error_of_the_system_is_said_in_words() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from_raw_os_error(9))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        assert_eq!(
+            write_result(&mut Closed, "x"),
+            Err(Failure::Output(
+                "cannot write to stdout: bad file descriptor".to_owned()
+            ))
         );
     }
 

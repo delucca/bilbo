@@ -64,6 +64,10 @@ pub trait Session: Send {
     fn draw(&mut self, frame: &Frame) -> io::Result<()>;
     fn waker(&self) -> Waker;
     fn pending(&mut self, _waiting: bool) {}
+    /// The terminal hung up: what is queued after this is the end, and a draw cannot succeed.
+    fn hung_up(&self) -> bool {
+        false
+    }
     fn close(&mut self) -> io::Result<()>;
 }
 
@@ -85,7 +89,10 @@ pub trait Terminal {
 }
 
 pub fn not_back(error: &io::Error) -> String {
-    format!("the terminal could not be put back as it was: {error}; run stty sane")
+    format!(
+        "the terminal could not be put back as it was: {}; run stty sane",
+        bilbo_settings::fault::words(error)
+    )
 }
 
 pub fn is_persons(
@@ -256,11 +263,10 @@ impl Terminal for Tty {
                     drawn = true;
                 }
                 let mut sleep = first.sleep;
-                let _ = ready.send(
-                    failed
-                        .as_ref()
-                        .map(|error| io::Error::new(error.kind(), error.to_string())),
-                );
+                let _ = ready.send(failed.as_ref().map(|error| match error.raw_os_error() {
+                    Some(code) => io::Error::from_raw_os_error(code),
+                    None => io::Error::new(error.kind(), error.to_string()),
+                }));
                 loop {
                     match receive.recv_timeout(sleep) {
                         Ok(Turn::Say(said)) => text = said,
@@ -434,6 +440,10 @@ impl TtySession {
 }
 
 impl Session for TtySession {
+    fn hung_up(&self) -> bool {
+        self.ended
+    }
+
     fn next(&mut self) -> io::Result<Input> {
         loop {
             if let Some(input) = self.queue.pop_front() {
@@ -603,7 +613,15 @@ impl Drop for TtySession {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::is_persons;
+    use super::{is_persons, not_back};
+
+    #[test]
+    fn a_terminal_that_could_not_be_put_back_is_said_in_words() {
+        assert_eq!(
+            not_back(&std::io::Error::from_raw_os_error(13)),
+            "the terminal could not be put back as it was: permission denied; run stty sane"
+        );
+    }
 
     #[test]
     fn the_first_frame_is_the_latest_text_at_the_waits_end() {

@@ -318,8 +318,10 @@ impl Walk {
     }
 
     fn refuse(&mut self, path: &Path, error: &std::io::Error) {
-        self.refused
-            .push((path.to_path_buf(), format!("cannot read: {error}")));
+        self.refused.push((
+            path.to_path_buf(),
+            format!("cannot read: {}", bilbo_settings::fault::words(error)),
+        ));
     }
 }
 

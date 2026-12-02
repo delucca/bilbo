@@ -902,9 +902,9 @@ fn a_missing_target_no_kind_claims_is_the_error_it_was() {
                 run: Run::ByHand,
             };
             match remember::plan(&request, &registry, &files) {
-                Err(Error::Target { path, error }) => {
+                Err(Error::Target { path, fault }) => {
                     assert_eq!(path, PathBuf::from(target));
-                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{target}");
+                    assert_eq!(fault.kind(), std::io::ErrorKind::NotFound, "{target}");
                 }
                 Err(other) => panic!("{target}: {other}"),
                 Ok(_) => panic!("{target} was planned"),

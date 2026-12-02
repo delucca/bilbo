@@ -91,6 +91,7 @@ bilbo_rust_test(
         "//libs/entries:rust",
         "//libs/llm:rust",
         "//libs/search:rust",
+        "//libs/settings:rust",
         "//libs/setup:rust",
         "//libs/store:rust",
     ],

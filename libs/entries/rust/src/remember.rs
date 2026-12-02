@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use bilbo_settings::fault::{self, Fault};
 use bilbo_store::entries::{
     Capture, CaptureError, Captured, Entries, Generation, Head, Meta, Stamp, StoreError,
 };
@@ -157,7 +158,7 @@ pub struct Tally {
 pub enum Error {
     UnknownKind { name: String, known: Vec<String> },
     SeveralKinds { target: PathBuf, names: Vec<String> },
-    Target { path: PathBuf, error: io::Error },
+    Target { path: PathBuf, fault: Fault },
     Store(StoreError),
 }
 
@@ -196,7 +197,7 @@ pub fn plan<'k>(
             }
             Err(Error::Target {
                 path: request.target.clone(),
-                error,
+                fault: Fault::new(error),
             })
         }
     }
@@ -453,7 +454,7 @@ fn keep_file(
         return Ok((path, Done::Refused(reason), trail));
     }
     let reason = match last {
-        Some(error) if !not_a_file => format!("cannot read: {error}"),
+        Some(error) if !not_a_file => format!("cannot read: {}", fault::words(&error)),
         _ => "it is not a regular file".to_owned(),
     };
     Ok((label_path, Done::Refused(reason), trail))
@@ -481,7 +482,9 @@ fn look(
         Ok(Node::File) => {}
         Ok(_) => return Ok(Step::NotAFile),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Step::Gone(error)),
-        Err(error) => return Ok(refused(format!("cannot read: {error}"))),
+        Err(error) => {
+            return Ok(refused(format!("cannot read: {}", fault::words(&error))));
+        }
     }
     let stamp = match files.stamp(file) {
         Ok(stamp) => Some(stamp),
@@ -529,7 +532,9 @@ fn look(
     let bytes = match files.read(file) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Step::Gone(error)),
-        Err(error) => return Ok(refused(format!("cannot read: {error}"))),
+        Err(error) => {
+            return Ok(refused(format!("cannot read: {}", fault::words(&error))));
+        }
     };
     let bytes = match kind.unpack(file, bytes) {
         Ok(bytes) => bytes,
@@ -1150,8 +1155,8 @@ impl fmt::Display for Error {
                 target.display(),
                 list(names)
             ),
-            Self::Target { path, error } => {
-                write!(f, "cannot read {}: {error}", path.display())
+            Self::Target { path, fault } => {
+                write!(f, "cannot read {}: {fault}", path.display())
             }
             Self::Store(error) => write!(f, "{error}"),
         }
@@ -1161,7 +1166,7 @@ impl fmt::Display for Error {
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
-            Self::Target { error, .. } => Some(error),
+            Self::Target { fault, .. } => Some(fault),
             Self::Store(error) => Some(error),
             Self::UnknownKind { .. } | Self::SeveralKinds { .. } => None,
         }
@@ -1187,6 +1192,7 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    use bilbo_settings::fault::Fault;
     use bilbo_store::entries::StoreError;
 
     use super::{Error, Output, Plan, Request, Tagging, plan};
@@ -1446,13 +1452,10 @@ mod tests {
         assert_eq!(
             Error::Target {
                 path: PathBuf::from("/t/x"),
-                error: io::Error::from(io::ErrorKind::NotFound),
+                fault: Fault::new(io::Error::from_raw_os_error(2)),
             }
             .to_string(),
-            format!(
-                "cannot read /t/x: {}",
-                io::Error::from(io::ErrorKind::NotFound)
-            )
+            "cannot read /t/x: no such file or folder"
         );
         assert_eq!(
             Error::from(StoreError::ReadOnly).to_string(),

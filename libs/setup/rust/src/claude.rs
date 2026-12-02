@@ -19,8 +19,13 @@ fn system_canon(path: &Path) -> Option<PathBuf> {
 
 fn resolve(folder: &Path) -> Result<Package, String> {
     let canonical = |path: PathBuf| {
-        let resolved = fs::canonicalize(&path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let resolved = fs::canonicalize(&path).map_err(|error| {
+            format!(
+                "cannot read {}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
         if resolved.is_dir() {
             Ok(resolved)
         } else {
@@ -245,7 +250,11 @@ impl Agent for Claude {
                 "no plugin at {}: it holds no {FILE}",
                 folder.display()
             )),
-            Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "cannot read {}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            )),
         }
     }
 

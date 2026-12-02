@@ -6,12 +6,12 @@ pub mod sessions;
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io;
 use std::time::{Duration, SystemTime};
 
 use bilbo_entries::day;
 use bilbo_entries::read::{kept_from, outline};
 use bilbo_entries::reader::Reader;
+use bilbo_settings::fault::Fault;
 use bilbo_store::entries::{Entries, Generation, RecordRange};
 use bilbo_store::id::{Id, Short};
 use bilbo_store::labels::{CaptureLabel, Labels};
@@ -82,7 +82,7 @@ impl First {
 pub enum Turn {
     First(First),
     Later,
-    Unmarked(io::Error),
+    Unmarked(Fault),
 }
 
 pub fn turn(prompt: Prompt, sessions: &mut dyn Sessions) -> Turn {
@@ -92,7 +92,7 @@ pub fn turn(prompt: Prompt, sessions: &mut dyn Sessions) -> Turn {
             text: prompt.text,
         }),
         Ok(Claimed::Seen) => Turn::Later,
-        Err(error) => Turn::Unmarked(error),
+        Err(error) => Turn::Unmarked(Fault::new(error)),
     }
 }
 

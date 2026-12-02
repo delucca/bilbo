@@ -217,7 +217,7 @@ fn a_result_that_cannot_be_written_still_exits_0() {
     assert_eq!(control_code, 1, "{control}");
     assert_eq!(
         control,
-        "bilbo: cannot write to stdout: Bad file descriptor (os error 9)\n"
+        "bilbo: cannot write to stdout: bad file descriptor\n"
     );
     for (what, input) in held {
         let args: Vec<&str> = if what == "a list" {

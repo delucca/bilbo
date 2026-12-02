@@ -792,7 +792,7 @@ fn read_config(hand: &Hand<'_>, config: &Path) -> Result<answers::Read, Failure>
         }
         Err(error) => Err(Failure::from(Error::Read {
             path: config.to_path_buf(),
-            reason: error.to_string(),
+            fault: bilbo_settings::fault::Fault::new(error),
         })),
     }
 }
@@ -999,7 +999,7 @@ fn stopped(message: Message) -> Outcome {
 }
 
 fn terminal_failure(error: &io::Error) -> Failure {
-    Failure::Refused(sanitize(&error.to_string()))
+    Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
 }
 
 fn spoken(step: &str) -> Option<String> {
@@ -1663,6 +1663,14 @@ mod tests {
             Ok(Parsed::Matches(matches)) => typed::<Cli>(&root, &matches).expect_err("an error"),
             Ok(other) => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_terminal_failure_of_the_system_is_said_in_words() {
+        assert_eq!(
+            super::terminal_failure(&io::Error::from_raw_os_error(5)),
+            super::Failure::Refused("input/output error".to_owned())
+        );
     }
 
     #[test]

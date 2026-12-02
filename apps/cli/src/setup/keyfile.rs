@@ -119,7 +119,11 @@ fn cannot(action: &str, path: &Path, error: &io::Error) -> Trouble {
     if private::is_refusal(error) {
         return Trouble::Words(error.to_string());
     }
-    Trouble::Words(format!("cannot {action} {}: {error}", path.display()))
+    Trouble::Words(format!(
+        "cannot {action} {}: {}",
+        path.display(),
+        bilbo_settings::fault::words(error)
+    ))
 }
 
 fn look(keys: &fs::File, name: &str, path: &Path) -> Result<Option<fs::File>, Trouble> {
@@ -400,6 +404,20 @@ mod tests {
             .collect();
         found.sort();
         found
+    }
+
+    #[test]
+    fn what_the_system_refused_of_a_key_file_is_said_in_words() {
+        assert_eq!(
+            super::cannot(
+                "read",
+                std::path::Path::new("/k/anthropic"),
+                &std::io::Error::from_raw_os_error(13)
+            ),
+            bilbo_setup::secret::Trouble::Words(
+                "cannot read /k/anthropic: permission denied".to_owned()
+            )
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -792,7 +810,7 @@ mod tests {
         let Held::Unasked(Trouble::Words(said)) = holding.give_back(&slot()) else {
             panic!("a store that could not be asked");
         };
-        assert!(said.contains("Not a directory"), "{said}");
+        assert!(said.contains("it is not a folder"), "{said}");
         assert!(!said.contains("can be written by others"), "{said}");
         assert!(said.contains(state.to_str().expect("UTF-8")), "{said}");
     }

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::disk;
-use crate::keys::waited;
+use crate::keys::{said, waited};
 use crate::plugin::ended_badly;
 use crate::program::{self, Bounds, End, Ran, first_stderr_line};
 use crate::report::Status;
@@ -191,7 +191,7 @@ impl Scheduler for Systemd {
             }
             End::NotStarted(error) => Manager::Not(
                 Status::Failed,
-                format!("cannot start {}: {error}", program.display()),
+                format!("cannot start {}: {}", program.display(), said(&error)),
             ),
             _ => Manager::Not(
                 Status::Failed,

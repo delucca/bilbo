@@ -247,7 +247,7 @@ fn a_program_that_cannot_start_is_said_with_the_systems_error() {
     let End::NotStarted(error) = ran.end else {
         panic!("{:?}", ran.end);
     };
-    assert!(error.contains("No such file"), "{error}");
+    assert_eq!(bilbo_setup::keys::said(&error), "no such file or folder");
     assert!(Talk::start(&folder.join("nothing"), &[], bounds(SECOND)).is_err());
 }
 

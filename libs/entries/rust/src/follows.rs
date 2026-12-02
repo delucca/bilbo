@@ -43,7 +43,7 @@ pub fn plan<'k>(
             };
             match remember::plan(&request, kinds, files) {
                 Ok(plan) => Planned::Ready(follow.clone(), plan),
-                Err(Error::Target { error, .. }) if error.kind() == io::ErrorKind::NotFound => {
+                Err(Error::Target { fault, .. }) if fault.kind() == io::ErrorKind::NotFound => {
                     Planned::Missing(follow.clone())
                 }
                 Err(error) => Planned::Failed(follow.clone(), error),

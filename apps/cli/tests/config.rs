@@ -433,10 +433,9 @@ fn every_reason_set_does_not_write_has_its_clause_its_line_and_leaves_the_file()
         assert_eq!(run.code, 2, "{:?}", run.stderr);
         assert_eq!(run.stdout, line);
         assert_eq!(run.stderr.len(), 1, "{:?}", run.stderr);
-        assert!(
-            run.stderr[0].starts_with(&format!("bilbo: cannot set derive.enabled in {path}: "))
-                && run.stderr[0].ends_with(by_hand)
-                && !run.stderr[0].contains("add "),
+        assert_eq!(
+            run.stderr[0],
+            format!("bilbo: cannot set derive.enabled in {path}: permission denied{by_hand}"),
             "{:?}",
             run.stderr
         );

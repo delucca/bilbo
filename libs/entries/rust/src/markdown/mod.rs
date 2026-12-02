@@ -129,9 +129,10 @@ fn is_markdown(path: &Path) -> bool {
 }
 
 fn refuse(claims: &mut Claims, path: &Path, error: &std::io::Error) {
-    claims
-        .refused
-        .push((path.to_path_buf(), format!("cannot read: {error}")));
+    claims.refused.push((
+        path.to_path_buf(),
+        format!("cannot read: {}", bilbo_settings::fault::words(error)),
+    ));
 }
 
 fn walk(files: &dyn Files, folder: &Path, claims: &mut Claims) {

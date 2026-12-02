@@ -22,8 +22,13 @@ fn system_canon(path: &Path) -> Option<PathBuf> {
 
 fn resolve(folder: &Path) -> Result<Package, String> {
     let canonical = |path: PathBuf| {
-        let resolved = fs::canonicalize(&path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let resolved = fs::canonicalize(&path).map_err(|error| {
+            format!(
+                "cannot read {}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
         if resolved.is_dir() {
             Ok(resolved)
         } else {
@@ -247,7 +252,11 @@ impl Agent for Codex {
                 "no plugin at {}: it holds no {FILE}",
                 folder.display()
             )),
-            Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "cannot read {}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            )),
         }
     }
 
@@ -770,8 +779,13 @@ impl Launched {
 impl Hooks for Launched {
     fn list(&mut self) -> Result<Vec<Hook>, String> {
         if self.over.is_none() {
-            let declared = read_regular(&self.file)
-                .map_err(|error| format!("cannot read {}: {error}", self.file.display()))?;
+            let declared = read_regular(&self.file).map_err(|error| {
+                format!(
+                    "cannot read {}: {}",
+                    self.file.display(),
+                    bilbo_settings::fault::words(&error)
+                )
+            })?;
             declared_in(&declared, &self.file)?;
             self.start(declared)?;
         }

@@ -62,6 +62,14 @@ pub(super) fn canonical_of(path: &Path) -> PathBuf {
     }
 }
 
+fn cannot(action: &str, folder: &Path, error: &std::io::Error) -> String {
+    format!(
+        "cannot {action} {}: {}",
+        folder.display(),
+        bilbo_settings::fault::words(error)
+    )
+}
+
 pub(super) fn looked_at(path: &Path) -> Result<Option<bool>, std::io::Error> {
     match fs::metadata(path) {
         Ok(meta) => Ok(Some(meta.is_dir())),
@@ -105,11 +113,7 @@ pub fn decide(
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    return failed(
-                        &follow.path,
-                        true,
-                        format!("cannot read {}: {error}", follow.path.display()),
-                    );
+                    return failed(&follow.path, true, cannot("read", &follow.path, &error));
                 }
             }
         }
@@ -155,11 +159,7 @@ pub fn decide(
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => {
-            return failed(
-                &folder,
-                followed,
-                format!("cannot read {}: {error}", folder.display()),
-            );
+            return failed(&folder, followed, cannot("read", &folder, &error));
         }
         _ => {}
     }
@@ -288,26 +288,26 @@ impl Notes for Keeper<'_> {
             Ok(_) => return Keeper::failed(format!("{} is not a folder", folder.display())),
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 if let Err(error) = fs::create_dir_all(folder) {
-                    return Keeper::failed(format!("cannot make {}: {error}", folder.display()));
+                    return Keeper::failed(cannot("make", folder, &error));
                 }
                 true
             }
             Err(error) => {
-                return Keeper::failed(format!("cannot make {}: {error}", folder.display()));
+                return Keeper::failed(cannot("make", folder, &error));
             }
         };
         self.made.set(made);
         let canonical = match fs::canonicalize(folder) {
             Ok(canonical) => canonical,
             Err(error) => {
-                return Keeper::failed(format!("cannot read {}: {error}", folder.display()));
+                return Keeper::failed(cannot("read", folder, &error));
             }
         };
         match fs::metadata(&canonical) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => return Keeper::failed(format!("{} is not a folder", folder.display())),
             Err(error) => {
-                return Keeper::failed(format!("cannot read {}: {error}", folder.display()));
+                return Keeper::failed(cannot("read", folder, &error));
             }
         }
         if self.decision.plan == Plan::Keep {
@@ -387,6 +387,52 @@ mod tests {
         assert_eq!(second.status, Status::Kept, "{second:?}");
         assert!(!made.get());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_notes_folder_the_system_refuses_is_said_in_words() {
+        let temp = std::env::temp_dir().canonicalize().expect("a temp folder");
+        let base = claim(&temp, &|path| fs::create_dir(path));
+        let file = base.join("in-the-way");
+        fs::write(&file, "x").expect("a file");
+        let folder = file.join("notes");
+        let save = |_: &Path| -> Answer { panic!("a decision that plans no save asks for one") };
+        let keeper = Keeper {
+            decision: Decision {
+                plan: Plan::Keep,
+                folder: folder.clone(),
+                followed: true,
+            },
+            kind: "markdown",
+            config: base.join("config.toml"),
+            save: &save,
+            said: Rc::new(RefCell::new(Vec::new())),
+            made: Rc::new(Cell::new(false)),
+        };
+        let line = keeper.see_to();
+        assert_eq!(line.status, Status::Failed, "{line:?}");
+        assert_eq!(
+            line.detail,
+            format!("cannot make {}: it is not a folder", folder.display())
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn what_the_system_refused_of_a_folder_is_said_in_words() {
+        let error = std::io::Error::from_raw_os_error(13);
+        assert_eq!(
+            super::cannot("read", Path::new("/n/notes"), &error),
+            "cannot read /n/notes: permission denied"
+        );
+        assert_eq!(
+            super::cannot(
+                "make",
+                Path::new("/n/notes"),
+                &std::io::Error::from_raw_os_error(2)
+            ),
+            "cannot make /n/notes: no such file or folder"
+        );
     }
 
     fn saved(defaults: bool, unsynced: Option<&str>) -> Answer {

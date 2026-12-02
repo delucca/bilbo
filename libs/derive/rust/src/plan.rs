@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use bilbo_entries::forget::{self, Forgotten};
 use bilbo_entries::reader::Reader;
 use bilbo_entries::tokens::Tokens;
+use bilbo_settings::fault::Fault;
 use bilbo_store::entries::{CaptureError, Entries, Generation, Head, RecordRange, StoreError};
 use bilbo_store::id::Id;
 use bilbo_store::labels::CaptureLabel;
@@ -27,7 +28,7 @@ use crate::window::{Sent, Sizes, Window, windows};
 pub enum Error {
     Store(StoreError),
     Capture(CaptureError),
-    Io(io::Error),
+    Io(Fault),
 }
 
 impl fmt::Display for Error {
@@ -35,7 +36,7 @@ impl fmt::Display for Error {
         match self {
             Error::Store(error) => error.fmt(f),
             Error::Capture(error) => error.fmt(f),
-            Error::Io(error) => error.fmt(f),
+            Error::Io(fault) => fault.fmt(f),
         }
     }
 }
@@ -56,7 +57,7 @@ impl From<CaptureError> for Error {
 
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
-        Error::Io(error)
+        Error::Io(Fault::new(error))
     }
 }
 
@@ -1255,7 +1256,13 @@ fn added_after(answered: &tags::asked::Answered, head: &Head, last: Option<usize
 mod tests {
     use bilbo_store::id::Id;
 
-    use super::turn;
+    use super::{Error, turn};
+
+    #[test]
+    fn an_io_error_of_a_plan_is_said_in_words() {
+        let error = Error::from(std::io::Error::from_raw_os_error(2));
+        assert_eq!(error.to_string(), "no such file or folder");
+    }
 
     fn id(n: u8) -> Id {
         Id::from_bytes([n; 16])

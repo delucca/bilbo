@@ -549,6 +549,19 @@ fn a_notice_at_a_pty_stands_above_a_spinner_that_goes_on() {
 }
 
 #[test]
+fn a_session_knows_the_terminal_hung_up_once_it_has_read_the_end() {
+    let ending = Pty::new();
+    let mut session = ending.tty().open(ESCAPE).expect("a session");
+    assert!(!session.hung_up());
+    let Pty { master, slave } = ending;
+    drop(master);
+    assert_eq!(session.next().expect("the end"), Input::End);
+    assert!(session.hung_up());
+    drop(session);
+    drop(slave);
+}
+
+#[test]
 fn a_wake_does_not_restart_the_escape_wait() {
     let base = Instant::now();
     let wait = Duration::from_millis(400);

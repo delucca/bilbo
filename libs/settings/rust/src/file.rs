@@ -6,6 +6,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::error::Error;
+use crate::fault::Fault;
 use crate::key::segment;
 
 /// A config file's keys, each with where it is written; no type of the toml crate leaks out.
@@ -80,7 +81,7 @@ impl File {
             }
             Err(error) => Err(Error::Read {
                 path: path.to_path_buf(),
-                reason: error.to_string(),
+                fault: Fault::new(error),
             }),
         }
     }

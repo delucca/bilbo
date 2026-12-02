@@ -1354,15 +1354,8 @@ fn nothing_is_kept(scratch: &super::scratch::Scratch) {
     );
 }
 
-fn kept(scratch: &super::scratch::Scratch, word: &str, records: usize) -> (String, Vec<String>) {
-    let found = scratch.run(&["recall", "--", word]);
-    assert_eq!(found.code, 0, "{}", found.stderr);
-    let entry = super::recall::hit_refs(&found.stdout)
-        .first()
-        .and_then(|reference| reference.split('#').next())
-        .expect("a hit")
-        .to_owned();
-    let read = scratch.run(&["read", &entry]);
+fn read_entry(scratch: &super::scratch::Scratch, entry: &str, records: usize) -> (String, String) {
+    let read = scratch.run(&["read", entry]);
     assert_eq!(read.code, 0, "{}", read.stderr);
     assert!(
         read.stdout
@@ -1373,14 +1366,29 @@ fn kept(scratch: &super::scratch::Scratch, word: &str, records: usize) -> (Strin
     );
     let text = scratch.run(&["read", &format!("{entry}#r1-{records}")]);
     assert_eq!(text.code, 0, "{}", text.stderr);
-    let lines: Vec<&str> = text.stdout.lines().collect();
-    (
-        lines[0].to_owned(),
-        lines[1..lines.len() - 1]
-            .iter()
-            .map(|line| (*line).to_owned())
-            .collect(),
-    )
+    let (header, rest) = text.stdout.split_once('\n').expect("a header line");
+    let trailer = rest.rfind("end: ").expect("a trailer");
+    (header.to_owned(), rest[..trailer].to_owned())
+}
+
+fn kept(scratch: &super::scratch::Scratch, word: &str, records: usize) -> (String, String) {
+    let found = scratch.run(&["recall", "--", word]);
+    assert_eq!(found.code, 0, "{}", found.stderr);
+    let entry = super::recall::hit_refs(&found.stdout)
+        .first()
+        .and_then(|reference| reference.split('#').next())
+        .expect("a hit")
+        .to_owned();
+    read_entry(scratch, &entry, records)
+}
+
+fn reported_id(talk: &Talk) -> String {
+    one_line(&talk.terminal)
+        .split("kept the note as ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("the id the keep reported")
+        .to_owned()
 }
 
 fn one_line(text: &str) -> String {
@@ -1463,7 +1471,7 @@ fn a_bare_remember_at_a_terminal_asks_on_the_rail() {
     );
     let (header, body) = kept(&scratch, "beet", 3);
     assert!(header.starts_with("#r1-3 "), "{header}");
-    assert_eq!(body, ["", "The beet seeds are in the drawer."]);
+    assert_eq!(body, "\nThe beet seeds are in the drawer.\n");
 }
 
 #[test]
@@ -1605,7 +1613,7 @@ fn a_typed_note_through_the_prompt_is_kept() {
     assert!(talk.piped.starts_with("new 1, "), "{}", talk.piped);
     assert_eq!(
         kept(&scratch, "beet", 1).1,
-        ["The beet seeds are in the drawer.", "A second line."]
+        "The beet seeds are in the drawer.\nA second line.\n"
     );
 }
 
@@ -1634,10 +1642,15 @@ fn letters_typed_with_the_accepting_enter_are_never_shown_and_the_note_is_what_f
         "{}",
         talk.terminal
     );
-    let note = kept(&scratch, "seeds", 1).1;
+    let id = reported_id(&talk);
+    let (_, body) = read_entry(&scratch, &id, 1);
+    let allowed: Vec<String> = ["beet", "eet", "et", "t", ""]
+        .iter()
+        .map(|suffix| format!("{suffix}seeds\n"))
+        .collect();
     assert!(
-        note == ["seeds"] || note == ["beetseeds"],
-        "the note is what followed the line, or what the terminal had not yet handed over with it: {note:?}"
+        allowed.contains(&body),
+        "the note is what followed the line, after any suffix of `beet` the terminal had not yet handed over: {body:?}"
     );
 }
 
@@ -1655,13 +1668,27 @@ fn the_editor_gets_the_terminal_as_it_was_found() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("a mode");
     }
-    let talk = at_the_prompt(
-        &scratch,
-        &[
-            ("EDITOR", script.to_str().expect("UTF-8")),
-            ("MARKER", marker.to_str().expect("UTF-8")),
-        ],
+    let before_marker = scratch.dir.join("terminal-before");
+    let mut command = Command::new("/bin/sh");
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .env("EDITOR", &script)
+        .env("MARKER", &marker)
+        .env("BEFORE", &before_marker)
+        .args(["-c", "stty -a > \"$BEFORE\" || exit 7; exec \"$0\" \"$@\""])
+        .arg(binary())
+        .arg("remember");
+    let talk = converse(
+        command,
         vec![Step::Wait(WHAT), Step::Bytes(TO_THE_EDITOR)],
+        Duration::from_secs(60),
     );
     assert_eq!(
         (talk.code, talk.signal),
@@ -1682,26 +1709,20 @@ fn the_editor_gets_the_terminal_as_it_was_found() {
         "the probe read the terminal it inherited"
     );
     let seen = std::fs::read_to_string(&marker).expect("the attributes the editor saw");
-    let flags: Vec<&str> = seen.split_whitespace().collect();
+    let found = std::fs::read_to_string(&before_marker).expect("the attributes before the launch");
     assert!(
-        flags.contains(&"icanon") && flags.contains(&"echo"),
-        "lines edited and echo on: {seen}"
+        !found.trim().is_empty(),
+        "the probe before the launch read the pty"
     );
-    assert!(
-        !flags.contains(&"-icanon") && !flags.contains(&"-echo"),
-        "{seen}"
-    );
-    let before = talk
-        .before
-        .as_deref()
-        .expect("the attributes before the run");
-    assert!(
-        before.contains("ICANON") && before.contains("ECHO"),
-        "the pty was found in the same mode: {before}"
+    let settled = |text: &str| text.replace(" -pendin", "").replace(" pendin", "");
+    assert_eq!(
+        settled(&seen),
+        settled(&found),
+        "the editor saw the pty's whole settings as they were before the launch, but for the transient retype flag"
     );
     assert_eq!(
         kept(&scratch, "beet", 1).1,
-        ["The beet seeds were written in the editor."]
+        "The beet seeds were written in the editor.\n"
     );
 }
 

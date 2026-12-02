@@ -9,7 +9,11 @@ use bilbo_settings::edit::read_regular;
 use crate::timer::{Files, LogPath};
 
 fn cannot_read(path: &Path, error: &io::Error) -> String {
-    format!("cannot read {}: {error}", path.display())
+    format!(
+        "cannot read {}: {}",
+        path.display(),
+        bilbo_settings::fault::words(error)
+    )
 }
 
 pub fn look(path: &Path) -> Result<LogPath, String> {
@@ -91,7 +95,11 @@ pub fn delete(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("cannot delete {}: {error}", path.display())),
+        Err(error) => Err(format!(
+            "cannot delete {}: {}",
+            path.display(),
+            bilbo_settings::fault::words(&error)
+        )),
     }
 }
 
@@ -104,11 +112,23 @@ pub fn make_log_folder(log: &Path) -> Result<(), String> {
         match fs::metadata(ancestor) {
             Ok(_) => break,
             Err(error) if error.kind() == ErrorKind::NotFound => missing.push(ancestor),
-            Err(error) => return Err(format!("cannot write {}: {error}", ancestor.display())),
+            Err(error) => {
+                return Err(format!(
+                    "cannot write {}: {}",
+                    ancestor.display(),
+                    bilbo_settings::fault::words(&error)
+                ));
+            }
         }
     }
     for ancestor in missing.into_iter().rev() {
-        let cannot = |error: io::Error| format!("cannot write {}: {error}", ancestor.display());
+        let cannot = |error: io::Error| {
+            format!(
+                "cannot write {}: {}",
+                ancestor.display(),
+                bilbo_settings::fault::words(&error)
+            )
+        };
         fs::DirBuilder::new()
             .mode(0o700)
             .create(ancestor)
@@ -119,7 +139,13 @@ pub fn make_log_folder(log: &Path) -> Result<(), String> {
 }
 
 pub fn write(path: &Path, text: &str) -> Result<(), String> {
-    let cannot = |error: io::Error| format!("cannot write {}: {error}", path.display());
+    let cannot = |error: io::Error| {
+        format!(
+            "cannot write {}: {}",
+            path.display(),
+            bilbo_settings::fault::words(&error)
+        )
+    };
     let folder = path
         .parent()
         .ok_or_else(|| cannot(io::Error::other("it has no folder")))?;

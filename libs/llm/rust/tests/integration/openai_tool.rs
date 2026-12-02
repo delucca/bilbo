@@ -326,7 +326,7 @@ fn t6b(path: &Path) -> String {
     format!(
         "llm.openai.tool: {} is there and cannot be read ({}), so bilbo cannot tell whether a file there configures codex: name the files you can read in llm.openai.tool.system_files instead",
         path.display(),
-        std::io::Error::from_raw_os_error(13)
+        "permission denied"
     )
 }
 

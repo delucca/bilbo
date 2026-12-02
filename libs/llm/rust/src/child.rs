@@ -64,7 +64,7 @@ pub fn run(
         Ok(child) => child,
         Err(error) => {
             return Ok(Run {
-                end: End::NotStarted(error.to_string()),
+                end: End::NotStarted(bilbo_settings::fault::words(&error)),
                 stdout: Vec::new(),
             });
         }
@@ -164,7 +164,13 @@ pub fn own(path: &Path, meta: &fs::Metadata) -> Result<(), String> {
 }
 
 fn cleaned(path: &Path, user: u32) -> Result<(), String> {
-    let failed = |error: io::Error| format!("{}: {error}", path.display());
+    let failed = |error: io::Error| {
+        format!(
+            "{}: {}",
+            path.display(),
+            bilbo_settings::fault::words(&error)
+        )
+    };
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {

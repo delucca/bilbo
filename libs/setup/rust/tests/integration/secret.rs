@@ -140,7 +140,7 @@ fn a_keep_whose_key_was_not_taken_is_no_keep() {
         said,
         format!(
             "secret-tool store failed: its input could not be written: {}",
-            std::io::Error::from_raw_os_error(32)
+            "the reader went away"
         )
     );
 }

@@ -166,7 +166,7 @@ impl Tantivy {
         Ok(found.iter().map(Row::extent).collect())
     }
 
-    fn failed(&self, action: &'static str, error: &dyn std::fmt::Display) -> IndexError {
+    fn failed(&self, action: &'static str, error: &dyn Said) -> IndexError {
         self.place().failed(action, error)
     }
 
@@ -324,12 +324,43 @@ enum Look {
     Unusable,
 }
 
+trait Said {
+    fn said(&self) -> String;
+}
+
+impl Said for io::Error {
+    fn said(&self) -> String {
+        bilbo_settings::fault::words(self)
+    }
+}
+
+impl Said for tantivy::TantivyError {
+    fn said(&self) -> String {
+        match self {
+            tantivy::TantivyError::IoError(error) => bilbo_settings::fault::words(error),
+            other => other.to_string(),
+        }
+    }
+}
+
+impl Said for std::string::FromUtf8Error {
+    fn said(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl Said for &str {
+    fn said(&self) -> String {
+        (*self).to_owned()
+    }
+}
+
 impl Place<'_> {
-    fn failed(&self, action: &'static str, error: &dyn std::fmt::Display) -> IndexError {
+    fn failed(&self, action: &'static str, error: &dyn Said) -> IndexError {
         IndexError::Failed {
             action,
             path: self.folder.to_path_buf(),
-            error: error.to_string(),
+            error: error.said(),
         }
     }
 
@@ -949,7 +980,7 @@ impl Committed {
             .ok_or_else(|| self.place().failed("read", &"it holds no index"))
     }
 
-    fn read_error(&self, error: &dyn std::fmt::Display) -> IndexError {
+    fn read_error(&self, error: &dyn Said) -> IndexError {
         self.place().failed("read", error)
     }
 
@@ -1389,7 +1420,24 @@ pub fn folder(cache: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_managed_list, is_tantivy_name};
+    use std::io;
+    use std::sync::Arc;
+
+    use super::{Said, is_managed_list, is_tantivy_name};
+
+    #[test]
+    fn an_error_of_the_system_is_said_in_words_also_inside_tantivys() {
+        let denied = || io::Error::from_raw_os_error(13);
+        assert_eq!(denied().said(), "permission denied");
+        assert_eq!(
+            tantivy::TantivyError::IoError(Arc::new(denied())).said(),
+            "permission denied"
+        );
+        assert_eq!(
+            io::Error::other("the disk is full").said(),
+            "the disk is full"
+        );
+    }
 
     #[test]
     fn a_tantivy_name_is_a_meta_file_a_lock_a_temporary_file_or_a_segment_file() {

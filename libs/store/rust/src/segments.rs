@@ -1,3 +1,4 @@
+use bilbo_settings::fault::Fault;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -553,7 +554,7 @@ fn lexical(path: &Path) -> PathBuf {
 /// A root that is gone is no store to a reader, not an I/O failure.
 fn vanished(error: StoreError, configured: &Layout) -> StoreError {
     match error {
-        StoreError::Io { error, .. } if error.kind() == io::ErrorKind::NotFound => {
+        StoreError::Io { fault, .. } if fault.kind() == io::ErrorKind::NotFound => {
             StoreError::Missing(format!("no store at {}", configured.root.display()))
         }
         other => other,
@@ -1455,7 +1456,7 @@ impl Store {
         let layout = self.layout.clone();
         let sealed = list_sealed(&layout.root)?;
         let floor = sealed.last().and_then(|(name, _)| Id::parse(name));
-        let id = Id::mint_after(floor).map_err(StoreError::Id)?;
+        let id = Id::mint_after(floor).map_err(|error| StoreError::Id(Fault::new(error)))?;
         let name = id.to_string();
         let open_path = open_seg(&layout);
         let length = self.open_len();
@@ -1554,7 +1555,7 @@ impl Entries for Store {
                     id
                 }
                 None => {
-                    let id = Id::mint().map_err(StoreError::Id)?;
+                    let id = Id::mint().map_err(|error| StoreError::Id(Fault::new(error)))?;
                     if self.catalog.entry_exists(id)? {
                         return Err(StoreError::IdTaken(id).into());
                     }

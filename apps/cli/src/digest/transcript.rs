@@ -27,7 +27,7 @@ fn read_tail<S: Read + Seek>(source: &mut S, size: u64, limit: u64) -> std::io::
 }
 
 pub fn tail(path: &str, limit: u64) -> Result<Tail, Unread> {
-    let failed = |error: &dyn ToString| Unread::Failed(error.to_string());
+    let failed = |error: &std::io::Error| Unread::Failed(bilbo_settings::fault::words(error));
     let fd = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,

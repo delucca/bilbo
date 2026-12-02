@@ -49,19 +49,20 @@ fn walk(root: &Path) -> Result<Files, (PathBuf, String)> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let folder = root.join(&relative);
-        let at = |error: io::Error| (folder.clone(), error.to_string());
+        let at = |error: io::Error| (folder.clone(), bilbo_settings::fault::words(&error));
         for entry in fs::read_dir(&folder).map_err(at)? {
-            let entry = entry.map_err(|error| (folder.clone(), error.to_string()))?;
+            let entry =
+                entry.map_err(|error| (folder.clone(), bilbo_settings::fault::words(&error)))?;
             let here = relative.join(entry.file_name());
             let path = root.join(&here);
             let kind = entry
                 .file_type()
-                .map_err(|error| (path.clone(), error.to_string()))?;
+                .map_err(|error| (path.clone(), bilbo_settings::fault::words(&error)))?;
             if kind.is_dir() {
                 pending.push(here);
             } else if kind.is_file() {
-                let bytes =
-                    read_regular(&path).map_err(|error| (path.clone(), error.to_string()))?;
+                let bytes = read_regular(&path)
+                    .map_err(|error| (path.clone(), bilbo_settings::fault::words(&error)))?;
                 found.insert(here, bytes);
             } else {
                 return Err((path, "not a regular file".to_owned()));
@@ -151,7 +152,11 @@ impl Agent for Agy {
                 "no plugin at {}: it holds no {FILE}",
                 folder.display()
             )),
-            Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "cannot read {}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            )),
         }
     }
 

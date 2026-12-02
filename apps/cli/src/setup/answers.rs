@@ -191,6 +191,10 @@ struct Intent {
     touch: bool,
 }
 
+fn os_words(error: &io::Error) -> String {
+    bilbo_settings::fault::words(error)
+}
+
 fn write(ask: bool, origin: &Origin, differs: bool) -> bool {
     if ask {
         differs
@@ -726,7 +730,7 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
             return stopped(
                 Stop::NoLock,
                 unkept,
-                refuse_at(error.to_string(), lines_of(before_key)),
+                refuse_at(os_words(&error), lines_of(before_key)),
             );
         }
     };
@@ -734,7 +738,7 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         return stopped(
             Stop::NoLock,
             unkept,
-            refuse_at(error.to_string(), lines_of(before_key)),
+            refuse_at(os_words(&error), lines_of(before_key)),
         );
     }
     hook(Saving::Held);
@@ -743,7 +747,7 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         stopped(
             Stop::Refused,
             unkept.clone(),
-            refuse_at(error.to_string(), lines_of(before_key)),
+            refuse_at(os_words(&error), lines_of(before_key)),
         )
     };
     let (present, current) = match &checked {
@@ -805,7 +809,7 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
         Err(error) => stopped(
             Stop::WriteFailed,
             key,
-            refuse_at(error.to_string(), (built.lines, built.toml)),
+            refuse_at(os_words(&error), (built.lines, built.toml)),
         ),
     }
 }

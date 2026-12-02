@@ -81,7 +81,12 @@ pub fn in_force(
             ));
         }
         let shown = path.display();
-        let bytes = read(path).map_err(|error| format!("{key}: cannot read {shown}: {error}"))?;
+        let bytes = read(path).map_err(|error| {
+            format!(
+                "{key}: cannot read {shown}: {}",
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{key}: {shown} is not UTF-8"))?;
         if text.trim().is_empty() {
             return Err(format!("{key}: {shown} is empty"));

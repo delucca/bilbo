@@ -155,7 +155,7 @@ fn a_program_that_cannot_be_started_is_its_own_end() {
     )
     .unwrap();
     assert!(
-        matches!(&run.end, End::NotStarted(text) if text.contains("No such file")),
+        matches!(&run.end, End::NotStarted(text) if text == "no such file or folder"),
         "{:?}",
         run.end
     );

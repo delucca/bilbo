@@ -223,11 +223,7 @@ pub fn render(s: &State, view: &View) -> Frame {
                     asking.lead(view),
                     paint(view, Style::Mark(Mark::Warning), REFUSED)
                 ));
-                let reason = if s.unknown {
-                    UNKNOWN_KEY
-                } else {
-                    s.refused.as_deref().unwrap_or(UNKNOWN_KEY)
-                };
+                let reason = s.refused.as_deref().unwrap_or(UNKNOWN_KEY);
                 lines.push(format!(
                     "{bar}  {}",
                     paint(
@@ -289,11 +285,11 @@ fn turn(
 ) -> (State, io::Result<bool>) {
     let mut state = start();
     loop {
+        if session.hung_up() {
+            state.end = Some(End::Nothing);
+            return (state, Ok(true));
+        }
         if let Err(error) = session.draw(&render(&state, view)) {
-            if matches!(session.next(), Ok(Input::End)) {
-                state.end = Some(End::Nothing);
-                return (state, Ok(true));
-            }
             return (state, Err(error));
         }
         if state.end.is_some() {
@@ -311,14 +307,16 @@ fn turn(
     }
 }
 
+fn failed(error: &io::Error) -> Failure {
+    Failure::Refused(sanitize(&bilbo_settings::fault::words(error)))
+}
+
 fn converse(
     terminal: &dyn Terminal,
     escape: Duration,
     var: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<State, Failure> {
-    let mut session = terminal
-        .open(escape)
-        .map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
+    let mut session = terminal.open(escape).map_err(|error| failed(&error))?;
     let view = terminal.view();
     let (state, looped) = turn(&mut *session, &view, var);
     let closed = session.close();
@@ -331,11 +329,11 @@ fn converse(
         return Ok(state);
     }
     closed.map_err(|error| Failure::Refused(sanitize(&terminal::not_back(&error))))?;
-    looped.map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
+    looped.map_err(|error| failed(&error))?;
     if let Some(end) = &state.end {
         terminal
             .print(&end_line(&view, end, &state.text))
-            .map_err(|error| Failure::Refused(sanitize(&error.to_string())))?;
+            .map_err(|error| failed(&error))?;
     }
     Ok(state)
 }
@@ -692,6 +690,7 @@ mod tests {
         close: bool,
         print: bool,
         draw_from: Option<usize>,
+        hangs_up_at: Option<usize>,
     }
 
     struct Floor {
@@ -706,10 +705,12 @@ mod tests {
         log: Log,
         faults: Faults,
         frames: Arc<Mutex<Vec<Frame>>>,
+        nexts: std::sync::atomic::AtomicUsize,
     }
 
     impl Session for Seat {
         fn next(&mut self) -> io::Result<Input> {
+            self.nexts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.log.lock().expect("held").push("next".to_owned());
             Ok(self
                 .keys
@@ -726,7 +727,7 @@ mod tests {
                 .draw_from
                 .is_some_and(|from| frames.len() + 1 >= from)
             {
-                return Err(io::Error::other("a terminal that is gone"));
+                return Err(io::Error::from_raw_os_error(5));
             }
             frames.push(frame.clone());
             Ok(())
@@ -734,10 +735,15 @@ mod tests {
         fn waker(&self) -> Waker {
             Waker::new(|| {})
         }
+        fn hung_up(&self) -> bool {
+            self.faults
+                .hangs_up_at
+                .is_some_and(|at| self.nexts.load(std::sync::atomic::Ordering::SeqCst) >= at)
+        }
         fn close(&mut self) -> io::Result<()> {
             self.log.lock().expect("held").push("close".to_owned());
             if self.faults.close {
-                Err(io::Error::other("a mode that stays"))
+                Err(io::Error::from_raw_os_error(25))
             } else {
                 Ok(())
             }
@@ -760,6 +766,7 @@ mod tests {
                 log: Arc::clone(&self.log),
                 faults: self.faults,
                 frames: Arc::clone(&self.frames),
+                nexts: std::sync::atomic::AtomicUsize::new(0),
             }))
         }
         fn print(&self, lines: &[String]) -> io::Result<()> {
@@ -768,7 +775,7 @@ mod tests {
                     .lock()
                     .expect("held")
                     .push("print failed".to_owned());
-                return Err(io::Error::other("a print that fails"));
+                return Err(io::Error::from_raw_os_error(32));
             }
             let plain: Vec<String> = lines
                 .iter()
@@ -926,7 +933,7 @@ mod tests {
         match failing.result {
             Err(Failure::Refused(said)) => assert_eq!(
                 said,
-                "the terminal could not be put back as it was: a mode that stays; run stty sane"
+                "the terminal could not be put back as it was: inappropriate ioctl for device; run stty sane"
             ),
             other => panic!("{other:?}"),
         }
@@ -954,7 +961,10 @@ mod tests {
         };
         for enter in [vec![Key::Enter], vec![Key::Down, Key::Enter]] {
             let run = walk_with(keys(&enter), faults, None);
-            assert!(matches!(run.result, Err(Failure::Refused(_))), "{enter:?}");
+            assert!(
+                matches!(&run.result, Err(Failure::Refused(said)) if said == "the reader went away"),
+                "{enter:?}"
+            );
             assert!(
                 run.log.iter().all(|call| !call.starts_with("way")),
                 "{:?}",
@@ -1002,27 +1012,58 @@ mod tests {
     }
 
     #[test]
-    fn a_hang_up_after_half_a_key_cancels_without_drawing_again() {
+    fn a_known_end_of_input_comes_before_the_keys_queued_ahead_of_it_and_nothing_is_drawn_after() {
+        let at_the_path = keys(&[Key::Down, Key::Down, Key::Enter]);
+        let mut two_bytes = at_the_path;
+        two_bytes.push(Input::Key(Key::Other));
+        two_bytes.push(Input::Key(Key::Other));
+        two_bytes.push(Input::End);
         let faults = Faults {
             draw_from: Some(5),
+            hangs_up_at: Some(4),
             ..Faults::default()
         };
-        let at_the_path = keys(&[Key::Down, Key::Down, Key::Enter]);
-        let mut half = at_the_path;
-        half.push(Input::Key(Key::Other));
-        half.push(Input::End);
-        let run = walk_with(half, faults, None);
+        let run = walk_with(two_bytes, faults, None);
         assert!(run.result.is_ok(), "{:?}", run.result.err());
         assert!(run.log.iter().all(|call| !call.starts_with("way")));
+        let draws = run.log.iter().filter(|call| *call == "draw").count();
+        assert_eq!(
+            draws, 4,
+            "no draw was tried after the end was known: {:?}",
+            run.log
+        );
+        assert_eq!(
+            run.log.iter().filter(|call| *call == "next").count(),
+            4,
+            "and no key was asked for after it"
+        );
+    }
+
+    #[test]
+    fn a_draw_that_fails_closes_the_session_at_once_and_asks_for_no_key() {
         let early = Faults {
             draw_from: Some(2),
             ..Faults::default()
         };
-        let broken = walk_with(keys(&[Key::Down, Key::Down]), early, None);
+        let broken = walk_with(keys(&[Key::Down, Key::Down, Key::Down]), early, None);
         assert!(
-            broken.result.is_err(),
-            "a draw that fails with no hang-up behind it is still an error"
+            matches!(&broken.result, Err(Failure::Refused(said)) if said == "input/output error")
         );
+        assert_eq!(
+            broken.log.iter().filter(|call| *call == "next").count(),
+            1,
+            "{:?}",
+            broken.log
+        );
+        assert_eq!(broken.log.last().map(String::as_str), Some("close"));
+        let stuck = Faults {
+            close: true,
+            ..early
+        };
+        match walk_with(keys(&[Key::Down, Key::Down]), stuck, None).result {
+            Err(Failure::Refused(said)) => assert!(said.ends_with("run stty sane"), "{said}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -1104,27 +1145,37 @@ mod tests {
     #[test]
     fn while_a_key_is_refused_the_screen_gives_its_reason_not_an_earlier_folders() {
         let at_the_path = [Key::Down, Key::Down, Key::Enter];
-        let all = [&at_the_path[..], &typed("~/x"), &[Key::Enter, Key::Tab]].concat();
         let home = var(None);
-        let s = all.iter().fold(start(), |s, key| step(s, *key, &home));
-        assert!(s.unknown);
-        assert_eq!(
-            s.refused, None,
-            "a key the line does not take clears the folder's reason"
-        );
-        let both = State {
-            refused: Some("'~/x' needs HOME, which is not set".to_owned()),
-            ..s.clone()
+        let walk = |keys: &[Key]| {
+            [&at_the_path[..], keys]
+                .concat()
+                .iter()
+                .fold(start(), |s, key| step(s, *key, &home))
         };
-        for held in [&s, &both] {
-            let shown = rows(&render(held, &unpainted()));
-            assert_eq!(
-                shown[1], "│  it holds a key or a byte that is no text; Esc clears it",
-                "{shown:?}"
-            );
-        }
-        assert_eq!(step(s, Key::Enter, &home).end, None);
-        assert_eq!(step(both, Key::Enter, &home).end, None);
+        let folder = walk(&[Key::Char('~'), Key::Char('/'), Key::Char('x'), Key::Enter]);
+        let shown = rows(&render(&folder, &unpainted()));
+        assert_eq!(
+            shown[1], "│  '~/x' needs HOME, which is not set",
+            "{shown:?}"
+        );
+        let held = step(
+            walk(&[
+                Key::Char('~'),
+                Key::Char('/'),
+                Key::Char('x'),
+                Key::Enter,
+                Key::Tab,
+            ]),
+            Key::Enter,
+            &home,
+        );
+        assert!(held.unknown);
+        assert_eq!(held.end, None, "Enter is held");
+        let shown = rows(&render(&held, &unpainted()));
+        assert_eq!(
+            shown[1], "│  it holds a key or a byte that is no text; Esc clears it",
+            "{shown:?}"
+        );
     }
 
     #[test]

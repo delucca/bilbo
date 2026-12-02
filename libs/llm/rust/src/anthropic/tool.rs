@@ -258,8 +258,9 @@ pub fn binds(arguments: &[String]) -> Result<(), String> {
 pub fn above(work: &Path, files: &[String], home: Option<&str>) -> Result<(), String> {
     let real = fs::canonicalize(work).map_err(|error| {
         format!(
-            "llm.anthropic.tool: {} cannot be resolved: {error}",
-            work.display()
+            "llm.anthropic.tool: {} cannot be resolved: {}",
+            work.display(),
+            bilbo_settings::fault::words(&error)
         )
     })?;
     let home = home.and_then(|home| fs::canonicalize(home).ok());

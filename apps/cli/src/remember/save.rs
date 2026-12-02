@@ -124,11 +124,11 @@ pub fn save_with(
         ))
     };
     edit::check(config).map_err(|reason| refusal(reason, first_lines.clone()))?;
-    let lock =
-        edit::lock_file(config).map_err(|error| refusal(error.to_string(), first_lines.clone()))?;
+    let locked =
+        |error: std::io::Error| refusal(bilbo_settings::fault::words(&error), first_lines.clone());
+    let lock = edit::lock_file(config).map_err(locked)?;
     hook(Saving::Locking);
-    lock.lock()
-        .map_err(|error| refusal(error.to_string(), first_lines.clone()))?;
+    lock.lock().map_err(locked)?;
     let kind: Vec<_> = settings.kind.iter().map(|(key, _)| *key).collect();
     let current = settings::load(var, &edit::read_regular, &kind, &settings.group)
         .map_err(|error| refusal(error.to_string(), first_lines.clone()))?;
@@ -168,7 +168,8 @@ pub fn save_with(
     if !loaded.follow.value.contains(follow) {
         return Err(refuse("the file would not declare it".to_owned()));
     }
-    let unsynced = edit::replace(config, &text).map_err(|error| refuse(error.to_string()))?;
+    let unsynced = edit::replace(config, &text)
+        .map_err(|error| refuse(bilbo_settings::fault::words(&error)))?;
     Ok(Saved::Added {
         config: config.clone(),
         defaults,

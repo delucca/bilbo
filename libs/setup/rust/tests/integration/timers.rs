@@ -6,13 +6,18 @@ use std::process::Command;
 use std::time::Duration;
 
 use bilbo_programs::{Fail, Programs};
+use bilbo_setup::keys::said;
 use bilbo_setup::launchd::Launchd;
-use bilbo_setup::program::Bounds;
+use bilbo_setup::program::{Bounds, Cause};
 use bilbo_setup::report::{Line, Status};
 use bilbo_setup::systemd::Systemd;
 use bilbo_setup::timer::{Job, Scheduler, removal, step};
 
 use super::{Folder, scratch, serial};
+
+fn words(error: std::io::Error) -> String {
+    said(&Cause::of(error))
+}
 
 fn bounds() -> Bounds {
     Bounds {
@@ -417,7 +422,7 @@ fn the_systemd_manager_answers_each_outcome_with_its_row() {
         (line.status, line.detail.as_str()),
         (
             Status::Failed,
-            format!("cannot start {}: {error}", script.display()).as_str()
+            format!("cannot start {}: {}", script.display(), words(error)).as_str()
         )
     );
     assert!(!world.units.exists(), "no units' folder");
@@ -708,7 +713,7 @@ fn a_log_that_is_a_link_or_no_regular_file_fails_before_anything_is_loaded() {
             (line.status, line.detail.as_str()),
             (
                 Status::Failed,
-                format!("cannot read {}: {error}", job.log.display()).as_str()
+                format!("cannot read {}: {}", job.log.display(), words(error)).as_str()
             ),
             "{scheduler}"
         );
@@ -851,7 +856,7 @@ fn a_unit_file_that_cannot_be_read_ends_the_step_before_any_unload() {
                 (line.status, line.detail.as_str()),
                 (
                     Status::Failed,
-                    format!("cannot read {}: {error}", file.display()).as_str()
+                    format!("cannot read {}: {}", file.display(), words(error)).as_str()
                 ),
                 "{scheduler}"
             );
@@ -1417,7 +1422,11 @@ fn a_launchd_removal_looks_whole_before_it_boots_out() {
         assert_eq!(line.status, Status::Failed);
         assert_eq!(
             line.detail,
-            format!("cannot read {}: {error}", plist(&world, &job).display())
+            format!(
+                "cannot read {}: {}",
+                plist(&world, &job).display(),
+                words(error)
+            )
         );
         assert!(
             world.calls("launchctl")[from..]

@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::fault::Fault;
+
 /// What an error names as the source of a refused value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum At {
@@ -78,7 +80,7 @@ pub enum Error {
     },
     Read {
         path: PathBuf,
-        reason: String,
+        fault: Fault,
     },
 }
 
@@ -126,7 +128,7 @@ impl fmt::Display for Error {
                 "{variable} names a file that does not exist: {}",
                 path.display()
             ),
-            Self::Read { path, reason } => write!(f, "cannot read {}: {reason}", path.display()),
+            Self::Read { path, fault } => write!(f, "cannot read {}: {fault}", path.display()),
         }
     }
 }
@@ -135,7 +137,10 @@ impl std::error::Error for Error {}
 
 #[cfg(test)]
 mod tests {
+    use std::io;
     use std::path::PathBuf;
+
+    use crate::fault::Fault;
 
     use super::{At, Error};
 
@@ -253,9 +258,11 @@ mod tests {
             (
                 Error::Read {
                     path: PathBuf::from("/c/config.toml"),
-                    reason: "Permission denied (os error 13)".to_owned(),
+                    fault: Fault::new(io::Error::from_raw_os_error(
+                        rustix::io::Errno::ACCESS.raw_os_error(),
+                    )),
                 },
-                "cannot read /c/config.toml: Permission denied (os error 13)",
+                "cannot read /c/config.toml: permission denied",
             ),
         ];
         for (error, text) in cases {

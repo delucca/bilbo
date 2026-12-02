@@ -1105,13 +1105,7 @@ fn why_the_tool_was_not_started_is_kept_for_the_run() {
     );
     assert_eq!(
         writer.why(),
-        Some(
-            format!(
-                "{}: No such file or directory (os error 2)",
-                script.display()
-            )
-            .as_str()
-        )
+        Some(format!("{}: no such file or folder", script.display()).as_str())
     );
 }
 

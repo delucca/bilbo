@@ -1935,6 +1935,23 @@ fn a_torn_log_line_never_takes_the_next_runs_line() {
 }
 
 #[test]
+fn a_state_folder_that_cannot_be_written_is_said_in_words_for_both_files() {
+    let sandbox = Sandbox::new("digest_read_only_state");
+    sandbox.files();
+    fs::set_permissions(sandbox.state(), fs::Permissions::from_mode(0o555)).expect("a mode");
+    let run = sandbox.first(PROMPT);
+    fs::set_permissions(sandbox.state(), fs::Permissions::from_mode(0o755)).expect("a mode");
+    assert_eq!((run.code, run.stdout.as_str()), (0, ""));
+    assert_eq!(
+        run.stderr,
+        [
+            "bilbo: the session was not marked, so nothing was listed: permission denied",
+            "bilbo: the digest was not logged: permission denied",
+        ]
+    );
+}
+
+#[test]
 fn a_run_that_can_write_neither_file_says_both() {
     let sandbox = Sandbox::new("digest_neither");
     sandbox.files();
@@ -2485,7 +2502,7 @@ fn only_the_end_of_a_regular_transcript_is_read() {
     assert_eq!(tail(&sandbox.path("notes"), limit), Err(Unread::NotRegular));
     let missing = sandbox.path("missing.jsonl");
     assert!(
-        matches!(tail(&missing, limit), Err(Unread::Failed(error)) if error.contains("No such file"))
+        matches!(tail(&missing, limit), Err(Unread::Failed(error)) if error == "no such file or folder")
     );
 }
 

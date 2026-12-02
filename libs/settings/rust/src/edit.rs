@@ -9,6 +9,7 @@ use std::path::Path;
 use rustix::fs::{FileType, Mode, OFlags};
 
 use crate::error::Error;
+use crate::fault::words;
 use crate::file::{self, File, Kind};
 use crate::key::{quote, segment};
 
@@ -43,14 +44,14 @@ pub fn check(config: &Path) -> Result<bool, String> {
             .map(|_| true)
             .map_err(|_| "it is read-only".to_owned()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(words(&error)),
     }
 }
 
 /// The bytes once `check` passes; none when there is no file.
 pub fn read(config: &Path) -> Result<Vec<u8>, String> {
     if check(config)? {
-        fs::read(config).map_err(|error| error.to_string())
+        fs::read(config).map_err(|error| words(&error))
     } else {
         Ok(Vec::new())
     }
@@ -768,7 +769,7 @@ fn finish(
     sync: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<Option<String>> {
     renamed?;
-    Ok(sync().err().map(|error| error.to_string()))
+    Ok(sync().err().map(|error| words(&error)))
 }
 
 #[cfg(test)]
@@ -777,9 +778,28 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Declared, Failed, How, Misplaced, Value, appended, declares, finish, inline, removed, set,
-        without_empty_list,
+        Declared, Failed, How, Misplaced, Value, appended, check, declares, finish, inline, read,
+        removed, set, without_empty_list,
     };
+
+    #[test]
+    fn a_config_that_cannot_be_looked_at_is_said_in_words() {
+        let under_a_file = Path::new("/dev/null/config.toml");
+        assert_eq!(check(under_a_file), Err("it is not a folder".to_owned()));
+        assert_eq!(read(under_a_file), Err("it is not a folder".to_owned()));
+        let dir = std::env::temp_dir().join(format!("edit-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let write_only = dir.join("config.toml");
+        std::fs::write(&write_only, "x").expect("a file");
+        std::fs::set_permissions(
+            &write_only,
+            std::os::unix::fs::PermissionsExt::from_mode(0o200),
+        )
+        .expect("a mode");
+        assert_eq!(read(&write_only), Err("permission denied".to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::file::File;
 
     const PATH: &str = "/c/config.toml";
@@ -1013,8 +1033,8 @@ mod tests {
     #[test]
     fn a_failed_folder_sync_after_the_rename_is_returned_not_refused() {
         assert_eq!(
-            finish(Ok(()), || Err(io::Error::other("no sync"))).expect("renamed"),
-            Some("no sync".to_owned())
+            finish(Ok(()), || Err(io::Error::from_raw_os_error(28))).expect("renamed"),
+            Some("the disk is full".to_owned())
         );
         assert!(
             finish(Err(io::Error::other("no rename")), || panic!(

@@ -417,7 +417,11 @@ fn misplaced(value: &str, setting: &str) -> bool {
 }
 
 fn unreadable(path: &Path, error: &io::Error) -> String {
-    format!("llm.openai.tool.home: {}: {error}", path.display())
+    format!(
+        "llm.openai.tool.home: {}: {}",
+        path.display(),
+        bilbo_settings::fault::words(error)
+    )
 }
 
 fn real(path: &Path) -> Result<PathBuf, String> {
@@ -568,8 +572,12 @@ pub fn resolve(program: &str, variables: &Variables) -> Result<PathBuf, String> 
             .find(|file| file.is_file())
             .ok_or_else(|| format!("llm.openai.tool.program: {program} is not on PATH"))?
     };
-    std::path::absolute(&file)
-        .map_err(|error| format!("llm.openai.tool.program: {program}: {error}"))
+    std::path::absolute(&file).map_err(|error| {
+        format!(
+            "llm.openai.tool.program: {program}: {}",
+            bilbo_settings::fault::words(&error)
+        )
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,8 +616,9 @@ pub fn system(files: &[PathBuf]) -> Result<(), String> {
 fn existing(front: PathBuf, rest: &[Component<'_>]) -> Result<Option<PathBuf>, String> {
     let cannot = |at: &Path, error: &io::Error| {
         format!(
-            "llm.openai.tool: {} is there and cannot be read ({error}), so bilbo cannot tell whether a file there configures codex: name the files you can read in llm.openai.tool.system_files instead",
-            at.display()
+            "llm.openai.tool: {} is there and cannot be read ({}), so bilbo cannot tell whether a file there configures codex: name the files you can read in llm.openai.tool.system_files instead",
+            at.display(),
+            bilbo_settings::fault::words(error)
         )
     };
     let Some(star) = rest.iter().position(|part| part.as_os_str() == "*") else {
@@ -863,7 +872,12 @@ impl Codex {
                 poll: self.poll,
             },
         )
-        .map_err(|error| format!("llm.openai.tool.program: {program}: {error}"))?;
+        .map_err(|error| {
+            format!(
+                "llm.openai.tool.program: {program}: {}",
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
         match run.end {
             End::NotStarted(error) => Err(format!("llm.openai.tool.program: {program}: {error}")),
             End::Exited(0) => Ok(run.stdout),
@@ -916,10 +930,18 @@ impl Model for Codex {
         environment.push((SET[1].to_owned(), standable(&self.folder)?.to_owned()));
         self.checks()?;
         let found = resolve(&program, &self.variables)?;
-        let file = fs::canonicalize(&found)
-            .map_err(|error| format!("llm.openai.tool.program: {program}: {error}"))?;
-        let identity = identity(&file)
-            .map_err(|error| format!("llm.openai.tool.program: {program}: {error}"))?;
+        let file = fs::canonicalize(&found).map_err(|error| {
+            format!(
+                "llm.openai.tool.program: {program}: {}",
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
+        let identity = identity(&file).map_err(|error| {
+            format!(
+                "llm.openai.tool.program: {program}: {}",
+                bilbo_settings::fault::words(&error)
+            )
+        })?;
         self.release(&found, &environment)?;
         let models = self.asked(
             &found,
@@ -968,7 +990,11 @@ impl Model for Codex {
         let folder = match fs::canonicalize(&self.folder) {
             Ok(folder) => folder,
             Err(error) => {
-                return self.stopped(format!("{}: {error}", self.folder.display()));
+                return self.stopped(format!(
+                    "{}: {}",
+                    self.folder.display(),
+                    bilbo_settings::fault::words(&error)
+                ));
             }
         };
         let catalog = folder.join(CATALOG_FILE);
@@ -978,7 +1004,11 @@ impl Model for Codex {
             (&catalog, prepared.catalog.as_slice()),
         ] {
             if let Err(error) = fs::write(path, bytes) {
-                return self.stopped(format!("{}: {error}", path.display()));
+                return self.stopped(format!(
+                    "{}: {}",
+                    path.display(),
+                    bilbo_settings::fault::words(&error)
+                ));
             }
         }
         let arguments = match invocation(&self.section, &catalog, &instruction) {
@@ -1066,7 +1096,10 @@ impl Model for Codex {
 fn not_run(program: &str, error: &io::Error) -> (Outcome, String) {
     (
         unknown(None),
-        format!("bilbo could not run {program}: {error}"),
+        format!(
+            "bilbo could not run {program}: {}",
+            bilbo_settings::fault::words(error)
+        ),
     )
 }
 

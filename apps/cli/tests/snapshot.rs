@@ -492,6 +492,26 @@ fn a_report_as_setup_prints_it() {
 }
 
 #[test]
+fn a_failed_row_of_setup_says_the_systems_error_in_words() {
+    use bilbo_cli::setup::view as setup_view;
+    use bilbo_setup::report::{Report, Status};
+    let mut report = Report::default();
+    for (step, detail) in [
+        ("notes", "cannot make /home/me/notes: permission denied"),
+        (
+            "codex",
+            "cannot read /home/me/.codex/config.toml: no such file or folder",
+        ),
+    ] {
+        report.push(step, Status::Failed, detail.to_owned());
+    }
+    assert_eq!(
+        setup_view::rows(&report, &View::PLAIN),
+        include_str!("snapshots/setup-failed.txt")
+    );
+}
+
+#[test]
 fn a_removals_rows_as_setup_prints_them() {
     use bilbo_cli::setup::view as setup_view;
     use bilbo_setup::report::{Report, Status};
@@ -2841,6 +2861,37 @@ fn a_message_wraps_to_the_narrow_window() {
     assert_eq!(
         streams(&outcome, &View::PLAIN),
         include_str!("snapshots/message-narrow.txt")
+    );
+}
+
+#[test]
+fn an_error_of_the_system_is_said_in_words_in_both_views() {
+    use bilbo_settings::fault::Fault;
+    let os = |code: i32| Fault::new(std::io::Error::from_raw_os_error(code));
+    let target = bilbo_entries::remember::Error::Target {
+        path: std::path::PathBuf::from("/home/me/notes/garden.md"),
+        fault: os(2),
+    };
+    let store = bilbo_store::entries::StoreError::Io {
+        action: "create",
+        path: std::path::PathBuf::from("/home/me/.local/state/bilbo/open.since"),
+        fault: os(13),
+    };
+    let outcome = bilbo_cli::console::outcome::Outcome::new("").with_diagnostics(vec![
+        bilbo_cli::console::message::Message::error(target.to_string()),
+        bilbo_cli::console::message::Message::error(store.to_string()),
+        bilbo_cli::console::message::Message::warning(&format!(
+            "the query was not logged: {}",
+            bilbo_settings::fault::words(&std::io::Error::from_raw_os_error(28))
+        )),
+    ]);
+    assert_eq!(
+        streams(&outcome, &View::HUMAN),
+        include_str!("snapshots/message-os-error.human.ansi")
+    );
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/message-os-error.txt")
     );
 }
 

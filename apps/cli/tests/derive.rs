@@ -2005,7 +2005,7 @@ fn a_bad_instruction_file_is_a_config_error() {
         (
             format!("session = \"{}\"", missing.display()),
             format!(
-                "bilbo: derive.instructions.session: cannot read {}: No such file or directory (os error 2)",
+                "bilbo: derive.instructions.session: cannot read {}: no such file or folder",
                 missing.display()
             ),
         ),
@@ -3133,7 +3133,7 @@ fn a_spool_that_cannot_be_opened_stops_the_run_before_any_call() {
     assert_eq!(
         run.stderr,
         [format!(
-            "bilbo: cannot list {}: Permission denied (os error 13)",
+            "bilbo: cannot list {}: permission denied",
             spool.display()
         )]
     );
@@ -3263,7 +3263,7 @@ fn a_file_of_charges_that_cannot_be_read_stops_the_run() {
         assert_eq!(
             run.stderr,
             [format!(
-                "bilbo: cannot read {}: Permission denied (os error 13)",
+                "bilbo: cannot read {}: permission denied",
                 failed.display()
             )]
         );
@@ -3335,7 +3335,7 @@ fn an_error_during_the_calls_comes_after_what_the_run_collected() {
         [
             "bilbo: derive.in 'nowhere' names no entry".to_owned(),
             format!(
-                "bilbo: cannot write {}: Permission denied (os error 13)",
+                "bilbo: cannot write {}: permission denied",
                 derive.join("failed.tmp").display()
             ),
         ]
@@ -3372,7 +3372,7 @@ fn an_error_after_the_calls_prints_what_the_run_said_and_its_counts() {
     assert_eq!(
         run.stderr[1],
         format!(
-            "bilbo: cannot create {}: Permission denied (os error 13)",
+            "bilbo: cannot create {}: permission denied",
             state.join("open.since").display()
         )
     );
@@ -3487,7 +3487,7 @@ fn the_run_says_why_the_tool_was_not_started() {
         run.stderr.last().map(String::as_str),
         Some(
             format!(
-                "bilbo: the provider stopped the run: its program could not be started: {}: No such file or directory (os error 2)",
+                "bilbo: the provider stopped the run: its program could not be started: {}: no such file or folder",
                 missing.display()
             )
             .as_str()
@@ -4985,9 +4985,7 @@ fn a_bad_tags_instruction_file_is_a_config_error_only_while_the_tags_are_on() {
     for (bytes, said) in [
         (
             None,
-            format!(
-                "bilbo: derive.tags.instruction: cannot read {name}: No such file or directory (os error 2)"
-            ),
+            format!("bilbo: derive.tags.instruction: cannot read {name}: no such file or folder"),
         ),
         (
             Some(b" \n".to_vec()),
@@ -5067,7 +5065,7 @@ fn a_bad_tags_instruction_file_is_a_config_error_only_while_the_tags_are_on() {
         (
             2,
             vec![format!(
-                "bilbo: derive.tags.instruction: cannot read {name}: No such file or directory (os error 2)"
+                "bilbo: derive.tags.instruction: cannot read {name}: no such file or folder"
             )]
         )
     );
@@ -6390,9 +6388,8 @@ fn a_bad_summary_instruction_file_is_a_config_error_only_while_the_summary_is_on
     let name = file.display().to_string();
     let key = format!("derive.summary.instruction = {name:?}\n");
     sandbox.configure(&summarising(&provider.url(), first, &key));
-    let said = format!(
-        "bilbo: derive.summary.instruction: cannot read {name}: No such file or directory (os error 2)"
-    );
+    let said =
+        format!("bilbo: derive.summary.instruction: cannot read {name}: no such file or folder");
     for args in [&["derive"][..], &["derive", "--dry-run"][..]] {
         let run = sandbox.run(args);
         assert_eq!((run.code, run.stderr), (2, vec![said.clone()]), "{args:?}");

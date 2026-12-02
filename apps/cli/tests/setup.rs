@@ -685,12 +685,13 @@ fn a_config_that_follows_a_markdown_folder_keeps_it() {
         sandbox.put(&text);
         let _closed = Closed::new(&locked);
         let error = fs::metadata(&follow).expect_err("the folder cannot be looked at");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         let run = bilbo(sandbox.vars(), &["setup"]);
         assert_eq!(
             first_row(&run),
             row(
                 "failed",
-                format!("cannot read {}: {error}", follow.display())
+                format!("cannot read {}: permission denied", follow.display())
             ),
             "{:?}",
             run.stderr
@@ -2162,11 +2163,7 @@ mod saving {
         let sandbox = Sandbox::new("keys-reread");
         sandbox.put(READ);
         calls.set(0);
-        let unreadable = |_: &Path| {
-            Err(std::io::Error::other(
-                "the reread failed with a distinct error",
-            ))
-        };
+        let unreadable = |_: &Path| Err(std::io::Error::from_raw_os_error(5));
         let landed = landing_reread(
             &sandbox.file(),
             &read_of(READ),
@@ -2185,7 +2182,7 @@ mod saving {
             *refusal,
             bilbo_cli::setup::landing::Refusal {
                 config: sandbox.file(),
-                reason: "the reread failed with a distinct error".to_owned(),
+                reason: "input/output error".to_owned(),
                 details: ROW5_LOST.iter().map(|line| (*line).to_owned()).collect(),
                 toml: vec![true],
             }
@@ -2353,7 +2350,7 @@ mod saving {
             sandbox.put(READ);
             let config = sandbox.file();
             calls.set(0);
-            let failing = |_: &Path, _: &[u8]| Err(std::io::Error::other("no space"));
+            let failing = |_: &Path, _: &[u8]| Err(std::io::Error::from_raw_os_error(28));
             let landed = landing_through(
                 &config,
                 &read_of(READ),
@@ -2392,7 +2389,7 @@ mod saving {
             };
             final_text.push("└  Setup stopped.".to_owned());
             final_text.push(format!(
-                "bilbo: cannot save the answers in {}: no space; set them by hand:",
+                "bilbo: cannot save the answers in {}: the disk is full; set them by hand:",
                 config.display()
             ));
             final_text.extend(expected.iter().map(|line| format!("bilbo: {line}")));
@@ -2407,7 +2404,7 @@ mod saving {
             assert_eq!(frame, final_text, "{name}");
             assert_eq!(exit, Some(2), "{name}");
             let mut whole = vec![format!(
-                "bilbo: cannot save the answers in {}: no space; set them by hand:",
+                "bilbo: cannot save the answers in {}: the disk is full; set them by hand:",
                 config.display()
             )];
             whole.extend(expected.iter().map(|line| format!("bilbo: {line}")));

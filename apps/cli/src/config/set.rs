@@ -101,15 +101,16 @@ pub fn run(
         value: value.as_str(),
     };
     let stop = |why: Why<'_>| Ok(refused(&place, &why));
+    let said = |error: &std::io::Error| bilbo_settings::fault::words(error);
     if let Err(reason) = edit::check(&config) {
         return stop(Why::Refused(&reason));
     }
     let lock = match edit::lock_file(&config) {
         Ok(lock) => lock,
-        Err(error) => return stop(Why::Refused(&error.to_string())),
+        Err(error) => return stop(Why::Refused(&said(&error))),
     };
     if let Err(error) = lock.lock() {
-        return stop(Why::Refused(&error.to_string()));
+        return stop(Why::Refused(&said(&error)));
     }
     let before = match edit::read(&config) {
         Ok(before) => before,
@@ -123,7 +124,7 @@ pub fn run(
     };
     let unsynced = match edit::replace(&config, &after) {
         Ok(unsynced) => unsynced,
-        Err(error) => return stop(Why::Refused(&error.to_string())),
+        Err(error) => return stop(Why::Refused(&said(&error))),
     };
     let mut diagnostics = set_lines(key, &shown, unsynced.as_deref());
     let folders = |name: &str| {
@@ -187,8 +188,8 @@ mod tests {
                 "cannot set derive.enabled in /c/config.toml: it is a symbolic link; {BY_HAND}",
             ),
             (
-                Why::Refused("Permission denied (os error 13)"),
-                "cannot set derive.enabled in /c/config.toml: Permission denied (os error 13); {BY_HAND}",
+                Why::Refused("permission denied"),
+                "cannot set derive.enabled in /c/config.toml: permission denied; {BY_HAND}",
             ),
             (
                 Why::Misplaced(Misplaced {

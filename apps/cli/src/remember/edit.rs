@@ -56,8 +56,9 @@ pub fn command(editor: &OsStr, file: &Path) -> (&'static str, Vec<OsString>) {
 
 fn removal_failed(folder: &Path, error: &io::Error) -> Message {
     Message::warning(&format!(
-        "cannot remove the note's folder {}: {error}",
-        folder.display()
+        "cannot remove the note's folder {}: {}",
+        folder.display(),
+        bilbo_settings::fault::words(error)
     ))
 }
 
@@ -74,8 +75,9 @@ pub fn unmade(
 ) -> Result<Outcome, Failure> {
     stopped(
         refused(&format!(
-            "cannot make the note's folder {}: {error}",
-            folder.display()
+            "cannot make the note's folder {}: {}",
+            folder.display(),
+            bilbo_settings::fault::words(error)
         )),
         removal.map(|removal| removal_failed(folder, removal)),
     )
@@ -98,7 +100,10 @@ pub fn session(
     let path = paths.file.display();
     if let Err(error) = steps.make() {
         return stopped(
-            refused(&format!("cannot make the note's file {path}: {error}")),
+            refused(&format!(
+                "cannot make the note's file {path}: {}",
+                bilbo_settings::fault::words(&error)
+            )),
             remove(&paths.folder),
         );
     }
@@ -106,7 +111,10 @@ pub fn session(
         Ok(started) => started,
         Err(error) => {
             return stopped(
-                refused(&format!("cannot start the editor: {error}")),
+                refused(&format!(
+                    "cannot start the editor: {}",
+                    bilbo_settings::fault::words(&error)
+                )),
                 remove(&paths.folder),
             );
         }
@@ -114,7 +122,8 @@ pub fn session(
     let failed = match started.wait() {
         Err(error) => {
             return Err(refused(&format!(
-                "cannot wait for the editor: {error}; nothing was kept; its file is {path}"
+                "cannot wait for the editor: {}; nothing was kept; its file is {path}",
+                bilbo_settings::fault::words(&error)
             )));
         }
         Ok(Ended::Exited(0)) => None,
@@ -133,8 +142,12 @@ pub fn session(
             Ok(_) => Err(refused(&format!("{line}; what was saved stays in {path}"))),
         };
     }
-    let bytes =
-        saved.map_err(|error| refused(&format!("cannot read the note's file {path}: {error}")))?;
+    let bytes = saved.map_err(|error| {
+        refused(&format!(
+            "cannot read the note's file {path}: {}",
+            bilbo_settings::fault::words(&error)
+        ))
+    })?;
     let Ok(text) = String::from_utf8(bytes) else {
         return Err(refused(&format!(
             "refused the note: it is not UTF-8; what was saved stays in {path}"
@@ -304,18 +317,17 @@ mod tests {
         fs::set_permissions(&base, fs::Permissions::from_mode(0o500)).expect("read-only");
         let warning = remove(&folder).expect("a warning");
         fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).expect("restored");
-        let error = io::Error::from_raw_os_error(13);
         assert_eq!(
             warning.text,
             format!(
-                "cannot remove the note's folder {}: {error}",
+                "cannot remove the note's folder {}: permission denied",
                 folder.display()
             )
         );
         assert_eq!(
             warning.lines(&View::PLAIN),
             [format!(
-                "bilbo: cannot remove the note's folder {}: {error}",
+                "bilbo: cannot remove the note's folder {}: permission denied",
                 folder.display()
             )]
         );
@@ -458,12 +470,12 @@ mod tests {
                 lines
             };
             let mut script = Script::new();
-            script.make = Some(io::Error::other("no room"));
+            script.make = Some(io::Error::from_raw_os_error(28));
             let held = conclude(script, removal);
             said(
                 &held,
                 &after(format!(
-                    "bilbo: cannot make the note's file {FILE}: no room"
+                    "bilbo: cannot make the note's file {FILE}: the disk is full"
                 )),
                 1,
                 goes(),
@@ -471,11 +483,11 @@ mod tests {
             );
 
             let mut script = Script::new();
-            script.start = Some(io::Error::other("no sh"));
+            script.start = Some(io::Error::from_raw_os_error(2));
             let held = conclude(script, removal);
             said(
                 &held,
-                &after("bilbo: cannot start the editor: no sh".to_owned()),
+                &after("bilbo: cannot start the editor: no such file or folder".to_owned()),
                 1,
                 goes(),
                 &name("4"),
@@ -483,13 +495,13 @@ mod tests {
         }
 
         let mut script = Script::new();
-        script.lost = Some(io::Error::other("lost"));
+        script.lost = Some(io::Error::from_raw_os_error(4));
         script.read = Some(Ok(b"a sentence".to_vec()));
         let held = conclude(script, None);
         said(
             &held,
             &[format!(
-                "bilbo: cannot wait for the editor: lost; nothing was kept; its file is {FILE}"
+                "bilbo: cannot wait for the editor: it was interrupted; nothing was kept; its file is {FILE}"
             )],
             1,
             stays(),
@@ -547,11 +559,13 @@ mod tests {
         );
 
         let mut script = Script::new();
-        script.read = Some(Err(io::Error::other("denied")));
+        script.read = Some(Err(io::Error::from_raw_os_error(13)));
         let held = conclude(script, None);
         said(
             &held,
-            &[format!("bilbo: cannot read the note's file {FILE}: denied")],
+            &[format!(
+                "bilbo: cannot read the note's file {FILE}: permission denied"
+            )],
             1,
             stays(),
             "6",
@@ -742,21 +756,25 @@ mod tests {
             Ok(outcome) => (outcome.stderr_lines(&View::PLAIN), outcome.exit_code()),
             Err(failure) => (failure.stderr_lines(&View::PLAIN), failure.exit_code()),
         };
-        let (shown, code) = lines(unmade(folder, &io::Error::other("no room"), None));
+        let (shown, code) = lines(unmade(folder, &io::Error::from_raw_os_error(28), None));
         assert_eq!(
             shown,
             [format!(
-                "bilbo: cannot make the note's folder {FOLDER}: no room"
+                "bilbo: cannot make the note's folder {FOLDER}: the disk is full"
             )]
         );
         assert_eq!(code, 1);
-        let denied = io::Error::other("denied");
-        let (shown, code) = lines(unmade(folder, &io::Error::other("no room"), Some(&denied)));
+        let denied = io::Error::from_raw_os_error(13);
+        let (shown, code) = lines(unmade(
+            folder,
+            &io::Error::from_raw_os_error(28),
+            Some(&denied),
+        ));
         assert_eq!(
             shown,
             [
-                format!("bilbo: cannot make the note's folder {FOLDER}: no room"),
-                format!("bilbo: cannot remove the note's folder {FOLDER}: denied"),
+                format!("bilbo: cannot make the note's folder {FOLDER}: the disk is full"),
+                format!("bilbo: cannot remove the note's folder {FOLDER}: permission denied"),
             ]
         );
         assert_eq!(code, 1);

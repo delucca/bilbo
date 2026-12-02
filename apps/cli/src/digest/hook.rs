@@ -105,7 +105,7 @@ fn taken(input: &mut dyn Read, limit: u64) -> Result<Vec<u8>, Refused> {
     input
         .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|error| Refused::Unread(error.to_string()))?;
+        .map_err(|error| Refused::Unread(bilbo_settings::fault::words(&error)))?;
     if u64::try_from(bytes.len()).is_ok_and(|read| read > limit) {
         return Err(Refused::TooLong(limit));
     }
@@ -275,6 +275,21 @@ mod tests {
     use super::{Given, Heard, Refused, Tail, Unread, read, read_agy};
 
     const LIMIT: u64 = 4096;
+
+    #[test]
+    fn a_standard_input_the_system_cannot_read_is_said_in_words() {
+        struct Closed;
+        impl Read for Closed {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::from_raw_os_error(5))
+            }
+        }
+        let refused = read(&mut Closed, LIMIT).expect_err("a refusal");
+        assert_eq!(
+            refused.sentence(),
+            "cannot read standard input: input/output error"
+        );
+    }
 
     fn of(text: &[u8]) -> Result<Given, Refused> {
         read(&mut &text[..], LIMIT)
@@ -632,10 +647,10 @@ mod tests {
             "the transcript /h/t.jsonl is not a regular file"
         );
         assert_eq!(not.session(), Some("c-1"));
-        let failed = refused(Unread::Failed("No such file".to_owned()));
+        let failed = refused(Unread::Failed("no such file or folder".to_owned()));
         assert_eq!(
             failed.sentence(),
-            "cannot read the transcript /h/t.jsonl: No such file"
+            "cannot read the transcript /h/t.jsonl: no such file or folder"
         );
         let empty = "the transcript's last steps hold no user input";
         for tail in [

@@ -21,15 +21,54 @@ pub struct Bounds {
     pub poll: Duration,
 }
 
+/// What the system or the program's own code said went wrong; the first module that may name
+/// `bilbo_settings` says it in words (`keys::said`).
+#[derive(Debug)]
+pub struct Cause(io::Error);
+
+impl Cause {
+    #[must_use]
+    pub fn of(error: io::Error) -> Cause {
+        Cause(error)
+    }
+
+    #[must_use]
+    pub fn own(text: &str) -> Cause {
+        Cause(io::Error::other(text.to_owned()))
+    }
+
+    fn copied(error: &io::Error) -> Cause {
+        Cause(match error.raw_os_error() {
+            Some(code) => io::Error::from_raw_os_error(code),
+            None => io::Error::new(error.kind(), error.to_string()),
+        })
+    }
+
+    #[must_use]
+    pub fn error(&self) -> &io::Error {
+        &self.0
+    }
+}
+
+impl PartialEq for Cause {
+    fn eq(&self, other: &Cause) -> bool {
+        self.0.kind() == other.0.kind()
+            && self.0.raw_os_error() == other.0.raw_os_error()
+            && self.0.to_string() == other.0.to_string()
+    }
+}
+
+impl Eq for Cause {}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum End {
     Exited(i32),
     NoExitCode,
     StillRunning,
     OutputOpen,
-    Unreadable(String),
-    NotStarted(String),
-    InputRefused(String),
+    Unreadable(Cause),
+    NotStarted(Cause),
+    InputRefused(Cause),
 }
 
 #[derive(Debug)]
@@ -160,7 +199,7 @@ fn looked<O: Default, E: Default>(
     written: bool,
 ) -> Option<Done<O, E>> {
     let broken = match (&*stdout, &*stderr) {
-        (Some(Err(error)), _) | (_, Some(Err(error))) => Some(error.to_string()),
+        (Some(Err(error)), _) | (_, Some(Err(error))) => Some(Cause::copied(error)),
         _ => None,
     };
     if let Some(error) = broken {
@@ -231,13 +270,13 @@ where
 {
     let mut child = match started(program, args) {
         Ok(child) => child,
-        Err(error) => return gone(End::NotStarted(error.to_string())),
+        Err(error) => return gone(End::NotStarted(Cause::of(error))),
     };
     let writing = match (child.stdin.take(), input) {
         (Some(mut stdin), Some(bytes)) => {
             let (done, writing) = mpsc::channel();
             thread::spawn(move || {
-                let _ = done.send(stdin.write_all(&bytes).map_err(|error| error.to_string()));
+                let _ = done.send(stdin.write_all(&bytes));
             });
             Some(writing)
         }
@@ -248,9 +287,9 @@ where
     };
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut Process::new(child));
-        return gone(End::NotStarted(
-            "a pipe of the program is missing".to_owned(),
-        ));
+        return gone(End::NotStarted(Cause::own(
+            "a pipe of the program is missing",
+        )));
     };
     let mut process = Process::new(child);
     let (out, err) = (reading(out, take_out), reading(err, take_err));
@@ -265,12 +304,12 @@ where
                 Ok(Ok(())) => written = true,
                 Ok(Err(error)) => {
                     stop(&mut process);
-                    return gone(End::InputRefused(error));
+                    return gone(End::InputRefused(Cause::of(error)));
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     stop(&mut process);
-                    return gone(End::InputRefused("the writer stopped".to_owned()));
+                    return gone(End::InputRefused(Cause::own("the writer stopped")));
                 }
             }
         }
@@ -915,11 +954,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_that_failed_keeps_the_systems_code_for_the_words_that_say_it() {
+        let broke = || Some(Err(std::io::Error::from_raw_os_error(5)));
+        let ended = looked::<Vec<u8>, Vec<u8>>(None, &mut broke(), &mut None, true)
+            .expect("an end")
+            .end;
+        assert_eq!(
+            ended,
+            End::Unreadable(super::Cause::of(std::io::Error::from_raw_os_error(5)))
+        );
+        let End::Unreadable(cause) = ended else {
+            unreachable!()
+        };
+        assert_eq!(cause.error().raw_os_error(), Some(5));
+    }
+
+    #[test]
     fn a_stream_that_failed_ends_the_run_at_once() {
         let broke = || Some(Err(std::io::Error::other("the pipe broke")));
         let ok = || Some(Ok(b"x".to_vec()));
         let words = |ran: Option<super::Done<Vec<u8>, Vec<u8>>>| ran.map(|ran| ran.end);
-        let broken = Some(End::Unreadable("the pipe broke".to_owned()));
+        let broken = Some(End::Unreadable(super::Cause::own("the pipe broke")));
         assert_eq!(words(looked(None, &mut broke(), &mut None, true)), broken);
         assert_eq!(words(looked(None, &mut None, &mut broke(), true)), broken);
         let status = exited(3);
