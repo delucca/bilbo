@@ -316,7 +316,6 @@ pub fn keep(
     Ok(output)
 }
 
-/// What was kept before an error stays in `output`.
 pub fn keep_into(
     plan: &Plan<'_>,
     files: &dyn Files,

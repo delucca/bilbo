@@ -33,7 +33,6 @@ const UNKNOWN_KEY: &str = "it holds a key or a byte that is no text; Esc clears 
 const NOTHING_KEPT: &str = "Nothing kept.";
 const TYPE_THE_NOTE: &str = "Type the note, then Ctrl-D on a line of its own.";
 const OPENING: &str = "Opening the editor.";
-const BODY: usize = frame::WIDTH - 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Q {
@@ -229,13 +228,13 @@ pub fn render(s: &State, view: &View) -> Frame {
                     paint(
                         view,
                         Style::Note,
-                        &frame::cut(view, &line(view, reason), BODY)
+                        &frame::cut(view, &line(view, reason), frame::BODY)
                     )
                 ));
             } else {
                 lines.push(format!("{}  {WHICH}", asking.lead(view)));
             }
-            let shown = tail(view, &line(view, &s.text), BODY);
+            let shown = tail(view, &line(view, &s.text), frame::BODY);
             let before = format!("{bar}  {shown}");
             lines.push(before.clone());
             cursor = Some(Cursor {
@@ -271,7 +270,7 @@ pub fn end_line(view: &View, end: &End, typed_text: &str) -> Vec<String> {
         End::Editor => OPENING.to_owned(),
         End::File(_) => {
             let shown = line(view, typed_text);
-            let room = frame::WIDTH - 3 - "Keeping .".len();
+            let room = frame::BODY - "Keeping .".len();
             format!("Keeping {}.", tail(view, &shown, room))
         }
     };
@@ -576,7 +575,8 @@ mod tests {
             for view in [painted(), unpainted()] {
                 for row in render(&s, &view).open {
                     assert!(
-                        crate::console::frame::plain(&row).chars().count() <= 80,
+                        crate::console::frame::plain(&row).chars().count()
+                            <= crate::console::frame::WIDTH,
                         "{row}"
                     );
                 }
@@ -659,7 +659,10 @@ mod tests {
         for view in [painted(), unpainted()] {
             for row in render(&typing, &view).open {
                 let plain = crate::console::frame::plain(&row);
-                assert!(plain.chars().count() <= 80, "{plain}");
+                assert!(
+                    plain.chars().count() <= crate::console::frame::WIDTH,
+                    "{plain}"
+                );
                 assert!(!plain.contains('\u{202e}'), "{plain}");
             }
         }
@@ -670,14 +673,20 @@ mod tests {
             for block in &frame.history {
                 for row in block {
                     let plain = crate::console::frame::plain(row);
-                    assert!(plain.chars().count() <= 80, "{plain}");
+                    assert!(
+                        plain.chars().count() <= crate::console::frame::WIDTH,
+                        "{plain}"
+                    );
                     assert!(!plain.contains('\u{202e}'), "{plain}");
                 }
             }
             let end = end_line(&view, done.end.as_ref().expect("an end"), &done.text);
             assert_eq!(end.len(), 1);
             let plain = crate::console::frame::plain(&end[0]);
-            assert!(plain.chars().count() <= 80, "{plain}");
+            assert!(
+                plain.chars().count() <= crate::console::frame::WIDTH,
+                "{plain}"
+            );
             assert!(plain.starts_with("└  Keeping "), "{plain}");
             assert!(!plain.contains('\u{202e}'), "{plain}");
         }

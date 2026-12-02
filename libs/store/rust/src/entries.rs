@@ -229,7 +229,6 @@ pub enum StoreError {
     },
     /// A folder that group or others can write: bilbo will not use it.
     Unsafe(PathBuf),
-    /// An id could not be made: the clock or `/dev/urandom` failed.
     Id(MintError),
     /// The state folder was first opened for another store root.
     OtherRoot {

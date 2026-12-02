@@ -46,7 +46,6 @@ pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) ->
     human_with(output, milliseconds, trouble, false, view)
 }
 
-/// `empty`: the store said, while this run held it, that it holds no entry.
 pub fn human_with(
     output: &Output,
     milliseconds: u128,

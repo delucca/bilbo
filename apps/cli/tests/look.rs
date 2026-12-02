@@ -1179,7 +1179,7 @@ fn check_rail(lines: &[&str], out: &mut Vec<String>) {
                 faults.push(format!("G5: the cyan run `{text}` is no command or key"));
             }
         }
-        if line.cells.len() > 80 {
+        if line.cells.len() > bilbo_cli::console::frame::WIDTH {
             faults.push(format!("G7: a rail line of {} columns", line.cells.len()));
         }
         if corner {

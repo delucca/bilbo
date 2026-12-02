@@ -7,7 +7,7 @@ pub const WIDTH: usize = 80;
 pub const BOX_TEXT: usize = 74;
 pub const ADD_ROW: usize = WIDTH - 6;
 pub const MASK_FIELD: usize = 76;
-const BODY: usize = WIDTH - 3;
+pub const BODY: usize = WIDTH - 3;
 
 fn glyph(view: &View, glyph: Glyph) -> &'static str {
     glyph.text(view.unicode)

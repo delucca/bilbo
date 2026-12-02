@@ -1301,7 +1301,6 @@ pub fn dry_outcome(dry: view::Dry, whole: bool) -> Outcome {
             }
         }
     };
-    // A provider's line and an instruction's path come from the config: escape them for an agent.
     Outcome::new(plain).with_human(human).on_every_terminal()
 }
 

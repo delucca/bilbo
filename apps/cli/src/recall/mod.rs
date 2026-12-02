@@ -17,7 +17,8 @@ use clap::builder::NonEmptyStringValueParser;
 use crate::console::args::{Misuse, usage, usage_misuse};
 use crate::console::env::Env;
 use crate::console::message::{
-    Message, Piece, not_a_tag, notice_message, sanitize, then_command, unnamed_value, unsearched,
+    Message, NOTHING_KEPT, Piece, not_a_tag, notice_message, sanitize, then_command, unnamed_value,
+    unsearched,
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::reading::Reading;
@@ -308,8 +309,6 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
     outcome_holding(finished, cache, asked, Holding::Unknown)
 }
 
-/// `holding` is what the store said of itself while it was held, asked only when the search was
-/// withheld for want of a lock: only "holds none" changes a word.
 pub fn outcome_holding(
     finished: Finished,
     cache: &Cache,
@@ -397,7 +396,7 @@ pub fn outcome_holding(
         diagnostics.push(Message::made_of(
             Mark::Nothing,
             &[
-                Piece::Words("nothing is kept yet; "),
+                Piece::Words(&format!("{NOTHING_KEPT}; ")),
                 Piece::Command("bilbo remember"),
                 Piece::Words(" keeps a file or a note, and "),
                 Piece::Command("bilbo refresh"),

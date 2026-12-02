@@ -185,7 +185,7 @@ mod tests {
         );
         assert_eq!(
             first(none(0, 0), Closing::default(), Holding::Nothing),
-            format!("{quiet}: nothing is kept yet")
+            format!("{quiet}: {}", crate::console::message::NOTHING_KEPT)
         );
         let kept_one = Closing {
             kept: 1,

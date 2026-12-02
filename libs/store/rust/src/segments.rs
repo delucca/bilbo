@@ -737,13 +737,10 @@ fn holding_in(layout: &Layout, hook: &mut Option<Hook>) -> Holding {
     judge(&looks)
 }
 
-/// What a store holds, as far as its segment files say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holding {
-    /// Every segment file is exactly one header long, or there is none.
     Nothing,
     Entry,
-    /// A file or a place could not be read as a segment, so nothing is said.
     Unknown,
 }
 
@@ -1307,10 +1304,6 @@ impl Store {
         Ok(Closed::Released)
     }
 
-    /// Whether the store holds an entry, from the length and the header of each segment file
-    /// alone. Opens nothing for writing, takes no lock and makes nothing. `open.seg` is looked
-    /// at first and the root listed after: a writer's seal renames into the root and only then
-    /// cuts `open.seg`, so a reader that holds no lock cannot miss an entry between the two.
     pub fn holding(&mut self) -> Holding {
         holding_in(&self.layout, &mut self.options.hook)
     }
@@ -1880,7 +1873,7 @@ mod tests {
     fn seen(bytes: &[u8], length: u64) -> Look {
         Look::Seen {
             length,
-            head: bytes[..bytes.len().min(12)].to_vec(),
+            head: bytes[..bytes.len().min(frame::SEGMENT_HEADER)].to_vec(),
         }
     }
 
@@ -1890,12 +1883,21 @@ mod tests {
         let old = frame::header_of(frame::OLDEST);
         assert_eq!(judge(&[]), Holding::Nothing);
         assert_eq!(judge(&[Look::Missing, Look::Missing]), Holding::Nothing);
-        assert_eq!(judge(&[seen(&header, 12)]), Holding::Nothing);
         assert_eq!(
-            judge(&[seen(&header, 12), seen(&old, 12)]),
+            judge(&[seen(&header, frame::SEGMENT_HEADER as u64)]),
             Holding::Nothing
         );
-        assert_eq!(judge(&[seen(&header, 13)]), Holding::Entry);
+        assert_eq!(
+            judge(&[
+                seen(&header, frame::SEGMENT_HEADER as u64),
+                seen(&old, frame::SEGMENT_HEADER as u64)
+            ]),
+            Holding::Nothing
+        );
+        assert_eq!(
+            judge(&[seen(&header, frame::SEGMENT_HEADER as u64 + 1)]),
+            Holding::Entry
+        );
         assert_eq!(judge(&[seen(&old, 90)]), Holding::Entry);
         assert_eq!(judge(&[seen(&header[..5], 5)]), Holding::Unknown);
         assert_eq!(judge(&[seen(b"", 0)]), Holding::Unknown);
@@ -1903,7 +1905,10 @@ mod tests {
         assert_eq!(judge(&[seen(&frame::header_of(9), 40)]), Holding::Unknown);
         assert_eq!(judge(&[Look::Unreadable, Look::Missing]), Holding::Unknown);
         assert_eq!(
-            judge(&[Look::Unreadable, seen(&header, 13)]),
+            judge(&[
+                Look::Unreadable,
+                seen(&header, frame::SEGMENT_HEADER as u64 + 1)
+            ]),
             Holding::Entry,
             "a file with a byte past its header decides"
         );
