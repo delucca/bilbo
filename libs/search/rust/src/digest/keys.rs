@@ -1,6 +1,8 @@
 use bilbo_settings::error::Error;
 use bilbo_settings::file::File;
-use bilbo_settings::key::{About, Default, Key, Resolved, Shown, Source};
+use bilbo_settings::key::{About, Default, Key, Resolved, Shown, Source, show_list};
+
+use crate::recall::scope;
 
 pub const CANDIDATES: Key<usize> = Key {
     about: About {
@@ -38,18 +40,44 @@ pub const QUERY: Key<usize> = Key {
     show: ToString::to_string,
 };
 
-pub const ABOUT: [&About; 2] = [&CANDIDATES.about, &QUERY.about];
+pub const NOT_IN: Key<Vec<String>> = Key {
+    about: About {
+        name: "digest.not_in",
+        variable: None,
+        default: Default::Toml("[]"),
+        allowed: "a list of texts, each with a letter or a digit, and after tag: a tag's name",
+        doc: "The entries bilbo digest puts in no list, each value as recall --in takes it, with what belongs to them. bilbo recall still finds them.",
+    },
+    parse: |value| {
+        let items = value.items().ok_or_else(|| value.refuse())?;
+        items
+            .iter()
+            .map(|entry| {
+                entry
+                    .text()
+                    .filter(|text| scope::value(text).is_ok())
+                    .map(str::to_owned)
+                    .ok_or_else(|| entry.refuse())
+            })
+            .collect()
+    },
+    show: |entries| show_list(entries),
+};
+
+pub const ABOUT: [&About; 3] = [&CANDIDATES.about, &QUERY.about, &NOT_IN.about];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
     pub candidates: Resolved<usize>,
     pub query: Resolved<usize>,
+    pub not_in: Resolved<Vec<String>>,
 }
 
 pub fn section(source: &Source<'_>) -> Result<Section, Error> {
     Ok(Section {
         candidates: CANDIDATES.resolve(source)?,
         query: QUERY.resolve(source)?,
+        not_in: NOT_IN.resolve(source)?,
     })
 }
 
@@ -63,8 +91,12 @@ pub fn defaults() -> Section {
 }
 
 impl Section {
-    pub fn shown(&self) -> [Shown; 2] {
-        [CANDIDATES.shown(&self.candidates), QUERY.shown(&self.query)]
+    pub fn shown(&self) -> [Shown; 3] {
+        [
+            CANDIDATES.shown(&self.candidates),
+            QUERY.shown(&self.query),
+            NOT_IN.shown(&self.not_in),
+        ]
     }
 }
 
@@ -94,7 +126,11 @@ mod tests {
 
     #[test]
     fn the_keys_show_as_toml_that_reads_back() {
-        let section = resolve(&[], "digest.candidates = 7\ndigest.query = 99").expect("valid");
+        let section = resolve(
+            &[],
+            "digest.candidates = 7\ndigest.query = 99\ndigest.not_in = [\"tag:library\", \"a \\\"b\"]",
+        )
+        .expect("valid");
         let mut written = String::new();
         for shown in section.shown() {
             written.push_str(&format!("{} = {}\n", shown.name, shown.value));
@@ -102,6 +138,7 @@ mod tests {
         let again = resolve(&[], &written).expect("reads back");
         assert_eq!(again.candidates.value, 7);
         assert_eq!(again.query.value, 99);
+        assert_eq!(again.not_in.value, ["tag:library", "a \"b"]);
     }
 
     #[test]
@@ -109,6 +146,7 @@ mod tests {
         let by_default = defaults();
         assert_eq!(by_default.candidates.value, 1000);
         assert_eq!(by_default.query.value, 2000);
+        assert!(by_default.not_in.value.is_empty());
         let shown: Vec<String> = by_default
             .shown()
             .iter()
@@ -118,13 +156,18 @@ mod tests {
             shown,
             [
                 "digest.candidates = 1000 (default)",
-                "digest.query = 2000 (default)"
+                "digest.query = 2000 (default)",
+                "digest.not_in = [] (default)"
             ]
         );
         let variables: Vec<_> = ABOUT.iter().map(|about| about.variable).collect();
         assert_eq!(
             variables,
-            [Some("BILBO_DIGEST_CANDIDATES"), Some("BILBO_DIGEST_QUERY")]
+            [
+                Some("BILBO_DIGEST_CANDIDATES"),
+                Some("BILBO_DIGEST_QUERY"),
+                None
+            ]
         );
 
         let low = resolve(&[], "digest.candidates = 1\ndigest.query = 1").expect("valid");
@@ -183,6 +226,34 @@ mod tests {
                     .starts_with(&format!("{name} must be a whole number")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn what_the_digest_leaves_out_is_named_as_recall_in_takes_it() {
+        let given = [
+            "tag:library",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DB",
+            "garden notes",
+            "7",
+        ];
+        let section = resolve(&[], &format!("digest.not_in = {given:?}")).expect("valid");
+        assert_eq!(section.not_in.value, given);
+        for (text, bad) in [
+            ("[\"\"]", "\"\""),
+            ("[\"--\"]", "\"--\""),
+            ("[7]", "7"),
+            ("[\"ok\", \"--\"]", "\"--\""),
+            ("[\"tag:Rust\"]", "\"tag:Rust\""),
+            ("[\"tag:\"]", "\"tag:\""),
+            ("\"alone\"", "\"alone\""),
+        ] {
+            let message = resolve(&[], &format!("digest.not_in = {text}")).expect_err("refused");
+            assert!(
+                message.starts_with("/c/config.toml:1: digest.not_in"),
+                "{message}"
+            );
+            assert!(message.ends_with(&format!(", got {bad}")), "{message}");
         }
     }
 }

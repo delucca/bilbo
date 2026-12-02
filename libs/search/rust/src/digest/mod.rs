@@ -21,7 +21,7 @@ use crate::index::{instant, millis};
 use crate::lookup::{Found, Lookup};
 use crate::position::Manifest;
 use crate::rank::{Candidate, Query, Ranker};
-use crate::recall::{self, Error, Stand};
+use crate::recall::{self, Error, Stand, scope};
 use alone::Alone;
 use held::Held;
 use sessions::{Claimed, Sessions};
@@ -180,6 +180,7 @@ pub struct Chosen {
     pub old: u64,
     pub part: u64,
     pub shown: u64,
+    pub left_out: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -204,6 +205,7 @@ struct Counts {
     old: u64,
     part: u64,
     shown: u64,
+    left_out: u64,
 }
 
 struct Taken {
@@ -275,19 +277,27 @@ pub fn list(
             .map(AsRef::as_ref);
         ranked_lists.push((list, reader, candidates.unwrap_or_default()));
     }
-    let own = if ranked_lists
+    let (own, left_out) = if ranked_lists
         .iter()
         .all(|(_, _, candidates)| candidates.is_empty())
     {
-        HashSet::new()
+        (HashSet::new(), HashSet::new())
     } else {
-        own_entries(request, entries)?
+        (
+            own_entries(request, entries)?,
+            left_out_entries(request, entries)?,
+        )
     };
     let now = millis(request.at);
     let mut taken = Vec::new();
     let mut shown: HashSet<Id> = HashSet::new();
     for (list, reader, candidates) in ranked_lists {
-        let chosen = choose((list, reader), candidates, entries, (&own, &shown), now);
+        let hidden = Hidden {
+            own: &own,
+            left_out: &left_out,
+            shown: &shown,
+        };
+        let chosen = choose((list, reader), candidates, entries, &hidden, now);
         shown.extend(chosen.picks.iter().map(|pick| pick.found.entry));
         taken.push((list, reader, chosen));
     }
@@ -310,6 +320,7 @@ pub fn list(
             old: taken.counts.old,
             part: taken.counts.part,
             shown: taken.counts.shown,
+            left_out: taken.counts.left_out,
         };
         if let Some(reader) = reader {
             for pick in taken.picks {
@@ -333,9 +344,16 @@ pub fn list(
 enum Cause {
     Gone,
     Own,
+    LeftOut,
     Belongs,
     Old,
     Shown,
+}
+
+struct Hidden<'a> {
+    own: &'a HashSet<Id>,
+    left_out: &'a HashSet<Id>,
+    shown: &'a HashSet<Id>,
 }
 
 enum Judged {
@@ -360,11 +378,16 @@ fn own_entries(request: &Request<'_>, entries: &dyn Entries) -> Result<HashSet<I
     Ok(own)
 }
 
+fn left_out_entries(request: &Request<'_>, entries: &dyn Entries) -> Result<HashSet<Id>, Error> {
+    let named = scope::resolve(&request.digest.not_in.value, entries, request.labels)?;
+    Ok(named.entries.into_iter().collect())
+}
+
 fn judge(
     entries: &dyn Entries,
     list: &List<'_>,
     found: &Found,
-    (own, shown): (&HashSet<Id>, &HashSet<Id>),
+    hidden: &Hidden<'_>,
     began_before: Option<i64>,
 ) -> Result<Judged, Cause> {
     let entry = found.entry;
@@ -375,8 +398,11 @@ fn judge(
         Some((newest, count)) if count > 0 => (newest, count),
         _ => return Err(Cause::Gone),
     };
-    if own.contains(&entry) {
+    if hidden.own.contains(&entry) {
         return Err(Cause::Own);
+    }
+    if hidden.left_out.contains(&entry) {
+        return Err(Cause::LeftOut);
     }
     if !list.lists_belonging && meta.labels.id.is_some() {
         return Err(Cause::Belongs);
@@ -384,7 +410,11 @@ fn judge(
     if began_before.is_some_and(|limit| found.extent.date < limit) {
         return Err(Cause::Old);
     }
-    if meta.labels.id.is_some_and(|above| shown.contains(&above)) {
+    if meta
+        .labels
+        .id
+        .is_some_and(|above| hidden.shown.contains(&above))
+    {
         return Err(Cause::Shown);
     }
     Ok(Judged::Open {
@@ -409,7 +439,7 @@ fn choose(
     (list, reader): (&List<'_>, Option<&dyn Reader>),
     candidates: Vec<Candidate>,
     entries: &dyn Entries,
-    hidden: (&HashSet<Id>, &HashSet<Id>),
+    hidden: &Hidden<'_>,
     now: i64,
 ) -> Taken {
     let grows = reader.is_some_and(Reader::appends_only);
@@ -438,6 +468,7 @@ fn choose(
                     match cause {
                         Cause::Gone => counts.gone += 1,
                         Cause::Own => counts.own += 1,
+                        Cause::LeftOut => counts.left_out += 1,
                         Cause::Belongs => counts.belongs += 1,
                         Cause::Old => counts.old += 1,
                         Cause::Shown => counts.shown += 1,

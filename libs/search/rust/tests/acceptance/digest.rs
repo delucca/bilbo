@@ -2263,6 +2263,147 @@ fn what_is_passed_over_takes_no_place_and_is_counted_only_on_the_way() {
     assert_eq!(chosen.belongs, 2, "the fifth entry was never met");
 }
 
+fn leaving_out(values: &[&str]) -> keys::Section {
+    let mut digest = keys::defaults();
+    digest.not_in.value = values.iter().map(|value| (*value).to_owned()).collect();
+    digest
+}
+
+fn a_shelf_among_notes() -> (Log, Docs) {
+    let mut log = Log::new();
+    for n in 1..=5 {
+        log.put(n, "lines", &["garden hose reel"]);
+    }
+    log.put(6, "memo", &["garden hose reel"]);
+    log.put(7, "memo", &["garden hose reel"]);
+    log.label(1, "file:/p/shelf/hoses.md");
+    log.tag(1, "library");
+    log.tag(6, "library");
+    log.tag(7, "library-cards");
+    log.belong(2, 1);
+    let index = index_with(&log, &speakers());
+    (log, index)
+}
+
+fn listed_leaving_out(
+    watched: &Watched<'_>,
+    index: &Docs,
+    (thread, text): (&str, &str),
+    wanted: &[List<'static>],
+    values: &[&str],
+) -> Result<Vec<Chosen>, Error> {
+    let setup = Ask {
+        readers: speakers(),
+        thread,
+        labels: watched,
+        ..Ask::plain()
+    };
+    ask_read(&setup, watched, index, wanted, text, &leaving_out(values)).map(|listed| listed.lists)
+}
+
+#[test]
+fn what_digest_not_in_names_is_in_no_list_and_takes_no_place() {
+    let (log, index) = a_shelf_among_notes();
+    let by = |most: usize, values: &[&str]| {
+        listed_leaving_out(
+            &Watched::over(&log),
+            &index,
+            ("a-thread", "garden hose"),
+            &[list_of("lines", most, 0.0), list_of("memo", most, 0.0)],
+            values,
+        )
+        .expect("a listing")
+    };
+    let all = by(6, &[]);
+    assert_eq!(ids(&all[0]), (1..=5).map(id).collect::<Vec<_>>());
+    assert_eq!(ids(&all[1]), [id(6), id(7)]);
+    assert_eq!((all[0].left_out, all[1].left_out), (0, 0));
+
+    let without = by(2, &["tag:library"]);
+    assert_eq!(ids(&without[0]), [id(3), id(4)], "the list goes on");
+    assert_eq!(without[0].left_out, 2, "with what belongs to it");
+    assert_eq!(ids(&without[1]), [id(7)], "a tag is compared whole");
+    assert_eq!(without[1].left_out, 1);
+    assert_eq!(
+        without[0].rows[0].score.to_bits(),
+        all[0].rows[2].score.to_bits(),
+        "what is left out still counts in the scores"
+    );
+
+    let whole = id(4).to_string();
+    let short = id(4).short().to_string();
+    for (values, wanted) in [
+        (&["shelf"][..], vec![id(3), id(4), id(5)]),
+        (&[whole.as_str()], vec![id(1), id(2), id(3), id(5)]),
+        (&[short.as_str()], vec![id(1), id(2), id(3), id(5)]),
+        (&["tag:library", whole.as_str()], vec![id(3), id(5)]),
+        (&["tag:lib", "greenhouse"], (1..=5).map(id).collect()),
+    ] {
+        assert_eq!(ids(&by(6, values)[0]), wanted, "{values:?}");
+    }
+}
+
+#[test]
+fn an_entry_digest_not_in_names_is_counted_after_its_own_session_and_before_the_lists_rules() {
+    const UUID: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
+    let mut log = Log::new();
+    for n in 1..=4 {
+        log.put(n, "lines", &["garden hose reel"]);
+    }
+    log.label(1, &format!("file:/p/proj/{UUID}.jsonl"));
+    log.tag(1, "library");
+    log.tag(2, "library");
+    log.belong(3, 2);
+    let index = index_with(&log, &speakers());
+    let chosen = listed_leaving_out(
+        &Watched::over(&log),
+        &index,
+        (UUID, "garden hose"),
+        &[every_rule()],
+        &["tag:library"],
+    )
+    .expect("a listing")
+    .remove(0);
+    assert_eq!(
+        (chosen.own, chosen.left_out, chosen.belongs),
+        (1, 2, 0),
+        "{chosen:?}"
+    );
+}
+
+#[test]
+fn digest_not_in_is_looked_up_once_and_only_for_a_candidate() {
+    let (log, index) = a_shelf_among_notes();
+    let both = [list_of("lines", 6, 0.0), list_of("memo", 6, 0.0)];
+    for (text, values, wanted) in [
+        ("garden hose", &["tag:library"][..], 1),
+        ("garden hose", &[], 0),
+        ("xylophone", &["tag:library"], 0),
+    ] {
+        let watched = Watched::over(&log);
+        listed_leaving_out(&watched, &index, ("a-thread", text), &both, values).expect("a listing");
+        let events = watched.events.borrow();
+        for call in ["tagged", "belonging_to"] {
+            assert_eq!(
+                events.iter().filter(|event| **event == call).count(),
+                wanted,
+                "{text} {values:?} {call}"
+            );
+        }
+    }
+    let mut watched = Watched::over(&log);
+    watched.belonging_fail = true;
+    let failed = listed_leaving_out(
+        &watched,
+        &index,
+        ("a-thread", "garden hose"),
+        &both,
+        &["tag:library"],
+    );
+    assert!(matches!(failed, Err(Error::Store(_))), "{failed:?}");
+    assert!(watched.reads.borrow().is_empty());
+}
+
 fn kept_label(entry: Id) -> CaptureLabel {
     CaptureLabel::new(format!("note:{entry}")).expect("a label")
 }

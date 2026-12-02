@@ -126,6 +126,7 @@ fn five(chosen: &Chosen) -> String {
         ("part", chosen.part),
         ("old", chosen.old),
         ("shown", chosen.shown),
+        ("not-in", chosen.left_out),
     ]
     .into_iter()
     .filter(|(_, count)| *count > 0)
@@ -210,6 +211,7 @@ mod tests {
             old: 0,
             part: 0,
             shown: 0,
+            left_out: 0,
         }
     }
 
@@ -262,6 +264,7 @@ mod tests {
         sessions.shown = 4;
         sessions.own = 5;
         sessions.gone = 6;
+        sessions.left_out = 7;
         let notes = empty("note", 8.0);
         let listed = Listed {
             stand: Stand::Behind(2),
@@ -282,7 +285,10 @@ mod tests {
         assert_eq!(second[..2], ["session", "12"]);
         assert_eq!(second[2], format!("{}#r3-7=19.5+,{}#r18=13", id(3), id(4)));
         assert_eq!(second[3], format!("{}#r9-12=7.5", id(5)));
-        assert_eq!(second[4], "gone=6,own=5,belongs=3,part=2,old=1,shown=4");
+        assert_eq!(
+            second[4],
+            "gone=6,own=5,belongs=3,part=2,old=1,shown=4,not-in=7"
+        );
         assert_eq!(third, ["note", "8", "-", "-", "-"]);
 
         for (end, word) in [

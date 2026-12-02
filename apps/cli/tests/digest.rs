@@ -313,7 +313,9 @@ fn only_bilbos_words(line: &[String]) {
         if five[4] != "-" {
             for cause in five[4].split(',') {
                 let (name, count) = cause.split_once('=').expect("a cause");
-                assert!(["gone", "own", "belongs", "part", "old", "shown"].contains(&name));
+                assert!(
+                    ["gone", "own", "not-in", "belongs", "part", "old", "shown"].contains(&name)
+                );
                 assert!(digits(count), "{cause}");
             }
         }
@@ -1458,6 +1460,56 @@ fn a_subagents_file_and_an_old_session_are_no_rows() {
             .any(|row| row.starts_with(&main[16..])),
         "{:?}",
         found_with[1].1
+    );
+}
+
+#[test]
+fn a_tagged_shelf_named_in_digest_not_in_is_in_no_list_and_recall_still_finds_it() {
+    let sandbox = full("digest_not_in");
+    let before = sandbox.first(PROMPT);
+    sandbox.write(
+        "shelf/carrots.md",
+        b"---\nid: 01JC5Q3V7XKM4P8R2T6W9YB0DJ\n---\n# Thinning carrots\n\nThin the carrot rows once the seedlings stand, then count the seedlings.\n",
+    );
+    let kept = sandbox.keep(&["remember", &sandbox.path("shelf"), "--tag", "library"]);
+    assert_eq!(kept.code, 0, "{:?}", kept.stderr);
+    let files = |run: &sandbox::Run| -> Vec<String> {
+        assert_eq!((run.code, run.stderr.clone()), (0, Vec::<String>::new()));
+        file_rows(&run.stdout)
+            .into_iter()
+            .map(|row| row[2].clone())
+            .collect()
+    };
+    let shelf = "Thinning carrots".to_owned();
+    assert!(files(&sandbox.first(PROMPT)).contains(&shelf));
+
+    sandbox.write("config/config.toml", b"digest.not_in = [\"tag:library\"]\n");
+    let without = sandbox.first(PROMPT);
+    let (mut listed, mut wanted) = (files(&without), files(&before));
+    listed.sort();
+    wanted.sort();
+    assert_eq!(listed, wanted);
+    let log = sandbox.log();
+    let line = log.last().expect("a line");
+    only_bilbos_words(line);
+    assert_eq!(
+        (line[6].as_str(), line[10].as_str()),
+        ("markdown", "not-in=1")
+    );
+
+    let found = sandbox.keep(&["recall", "--kind", "markdown", "--", "thinning carrots"]);
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+    assert!(
+        found.stdout.contains("# Thinning carrots"),
+        "{}",
+        found.stdout
+    );
+
+    let untagged = sandbox.keep(&["tag", "01JC5Q3V7XKM4P8R2T6W9YB0DJ", "--remove", "library"]);
+    assert_eq!(untagged.code, 0, "{:?}", untagged.stderr);
+    assert!(
+        files(&sandbox.first(PROMPT)).contains(&shelf),
+        "a tag taken off counts at once"
     );
 }
 
