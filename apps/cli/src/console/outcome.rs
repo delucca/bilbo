@@ -24,6 +24,7 @@ pub struct Outcome {
     every_terminal: bool,
     diagnostics: Vec<Message>,
     plain_diagnostics: Vec<Message>,
+    person_diagnostics: Vec<Message>,
     exit: Exit,
 }
 
@@ -35,6 +36,7 @@ impl Outcome {
             every_terminal: false,
             diagnostics: Vec::new(),
             plain_diagnostics: Vec::new(),
+            person_diagnostics: Vec::new(),
             exit: Exit::Success,
         }
     }
@@ -64,6 +66,13 @@ impl Outcome {
         self
     }
 
+    /// Lines only a person's terminal gets, before the others.
+    #[must_use]
+    pub fn with_person_diagnostics(mut self, diagnostics: Vec<Message>) -> Self {
+        self.person_diagnostics = diagnostics;
+        self
+    }
+
     #[must_use]
     pub fn with_exit(mut self, exit: Exit) -> Self {
         self.exit = exit;
@@ -78,8 +87,14 @@ impl Outcome {
     }
 
     pub fn stderr_lines(&self, view: &View) -> Vec<String> {
-        self.diagnostics
+        let person: &[Message] = if view.human {
+            &self.person_diagnostics
+        } else {
+            &[]
+        };
+        person
             .iter()
+            .chain(&self.diagnostics)
             .flat_map(|message| message.lines(view))
             .collect()
     }

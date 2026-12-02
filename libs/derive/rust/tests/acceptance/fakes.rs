@@ -74,6 +74,8 @@ pub struct Shelf {
     pub touched: Rc<Cell<usize>>,
     pub captures: Vec<(String, String, Option<Id>, Vec<u8>)>,
     pub refuse_capture: bool,
+    pub fail_capture_after: Option<usize>,
+    pub append_only_the_last: Option<usize>,
     pub unreadable: Vec<Id>,
     pub set_metas: Vec<Id>,
     pub asked: RefCell<Vec<String>>,
@@ -307,7 +309,11 @@ fn with_line(record: &[u8]) -> Vec<u8> {
 
 impl Entries for Shelf {
     fn capture(&mut self, input: &Capture<'_>) -> Result<Captured, CaptureError> {
-        if self.refuse_capture {
+        if self.refuse_capture
+            || self
+                .fail_capture_after
+                .is_some_and(|made| self.captures.len() >= made)
+        {
             return Err(CaptureError::TooLarge);
         }
         self.touch();
@@ -337,6 +343,13 @@ impl Entries for Shelf {
                 generations: vec![records.clone()],
                 tags: Tags::default(),
             });
+            if let Some(last) = self
+                .append_only_the_last
+                .filter(|last| *last < records.len())
+            {
+                let first = records.len() - last + 1;
+                return Ok(Captured::New(kept(made, 1, first, last)));
+            }
             return Ok(Captured::New(kept(made, 1, 1, records.len())));
         };
         let item = &mut self.items[position];
@@ -352,6 +365,14 @@ impl Entries for Shelf {
             let count = added.len();
             newest.extend(added);
             let generation = item.generations.len();
+            if let Some(last) = self.append_only_the_last.filter(|last| *last < count) {
+                return Ok(Captured::Appended(kept(
+                    made,
+                    generation,
+                    first + count - last,
+                    last,
+                )));
+            }
             return Ok(Captured::Appended(kept(made, generation, first, count)));
         }
         if newest.is_empty() {

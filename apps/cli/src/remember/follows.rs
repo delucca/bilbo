@@ -101,6 +101,7 @@ pub fn run(
             by_hand: false,
             trouble: true,
         };
+        let outcome = outcome.with_person_diagnostics(refusals(&outputs));
         return Ok(outcome.with_human(move |out| view::human_totals(&totals, &run, out)));
     }
     let kept = view::Totals::of(&outputs).kept();
@@ -194,6 +195,7 @@ pub fn close(
                         said.push((closing.messages.len(), lines));
                         closing.messages.push(again_line(&totals));
                         progress.kept += totals.kept();
+                        closing.kept += totals.kept();
                         if !progress.fatal {
                             let mut updated =
                                 update(&store, index, 0, progress.kept, indexing, notice);

@@ -95,6 +95,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
    | A hit on the subject whose file stands in `<folder>` | A note is on the subject. | That is the note: `<id>` is that entry's id and `<path>` its file. |
    | A hit on the subject whose entry `bilbo read` did not show | Not known whether a note of this folder is on the subject. | Report the read's line and stop. Write no new note. |
    | Exit 1 with `bilbo: no store at <root>` | bilbo has kept nothing yet. That says nothing of the folder, whose files can be older than the store. | Look at the folder (below). |
+   | Exit 1 with the last line `bilbo: nothing is kept yet; …` | bilbo keeps nothing, so no search can find a note. | Look at the folder (below). |
    | A line `bilbo: --in '<folder>' names no entry` | bilbo has indexed no file of the folder. | Look at the folder (below). |
    | A line that starts `bilbo: the index is behind the store` or `bilbo: the index cannot be compared with the store's catalog` | What was kept lately is not searched yet: a note may be missing from the answer. | Look at the folder (below). |
    | Exit 1 with a last line that is neither `bilbo: nothing matched` nor `bilbo: nothing on page …` | No search ran. | Report the line, then look at the folder (below). |

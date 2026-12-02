@@ -6,14 +6,14 @@ use bilbo_entries::forget::{self, Error as ForgetError, Labelled, Request};
 use bilbo_entries::read;
 use bilbo_entries::read::refs::{Locator, Ref};
 use bilbo_entries::reader::Reader;
-use bilbo_store::segments::{Options, Store};
+use bilbo_store::segments::{Holding, Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
 use crate::console::args::{Misuse, usage_misuse, usage_said};
 use crate::console::closing::Closing;
 use crate::console::env::Env;
-use crate::console::message::{Message, ambiguous, notice_message, sanitize};
+use crate::console::message::{Message, NOTHING_KEPT, ambiguous, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -66,13 +66,16 @@ fn request(args: &Args, listed: usize) -> Result<Request, Misuse> {
     Ok(Request { targets, listed })
 }
 
-fn refused(root: &Command, error: &ForgetError) -> Failure {
+fn refused(root: &Command, error: &ForgetError, holding: Holding) -> Failure {
     match error {
         ForgetError::Ref(error @ read::Error::Ambiguous { .. }) => ambiguous(error, Mark::Error)
             .map_or_else(
                 || Failure::Refused(sanitize(&error.to_string())),
                 |said| usage_said(root, &said, Some("forget")),
             ),
+        ForgetError::Ref(error @ read::Error::NoEntry(_)) if holding == Holding::Nothing => {
+            Failure::Refused(sanitize(&format!("{error}: {NOTHING_KEPT}")))
+        }
         ForgetError::Store { error, .. } => Failure::from(error),
         ForgetError::Ref(_) | ForgetError::NoLabel(_) | ForgetError::NotEmptied { .. } => {
             Failure::Refused(sanitize(&error.to_string()))
@@ -85,7 +88,7 @@ pub fn writer_options(settings: &Settings) -> Options {
 }
 
 pub fn ended(root: &Command, error: ForgetError) -> Result<Outcome, Failure> {
-    let failure = refused(root, &error);
+    let failure = refused(root, &error, Holding::Unknown);
     match error {
         ForgetError::NotEmptied { named, .. } | ForgetError::Store { named, .. }
             if !named.is_empty() =>
@@ -115,7 +118,15 @@ pub fn run(
     let notice = &mut env.notice;
     let probe =
         Store::open_read_only(&layout, waiting, &mut |said| notice(&notice_message(&said)))?;
-    forget::resolve(&request, &probe).map_err(|error| refused(root, &ForgetError::from(error)))?;
+    if let Err(error) = forget::resolve(&request, &probe) {
+        let error = ForgetError::from(error);
+        let holding = if matches!(error, ForgetError::Ref(read::Error::NoEntry(_))) {
+            probe.holding()
+        } else {
+            Holding::Unknown
+        };
+        return Err(refused(root, &error, holding));
+    }
     drop(probe);
     Store::check(&layout)?;
     let notice = &mut env.notice;

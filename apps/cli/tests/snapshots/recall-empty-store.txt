@@ -1,0 +1,1 @@
+bilbo: nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow

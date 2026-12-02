@@ -14,4 +14,6 @@ pub struct Closing {
     /// A rerun refused a file or could not run a follow, or the index was not brought up to
     /// date: the run exits 1, and `--follow` saves.
     pub refused: bool,
+    /// The entries the passes run again at the close kept.
+    pub kept: u64,
 }

@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::FileExt;
 use std::path::{Component, Path, PathBuf};
@@ -709,6 +709,68 @@ fn list_sealed(root: &Path) -> Result<Vec<(String, u64)>, StoreError> {
     Ok(sealed)
 }
 
+/// What a store holds, as far as its segment files say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holding {
+    /// Every segment file is exactly one header long, or there is none.
+    Nothing,
+    Entry,
+    /// A file or a place could not be read as a segment, so nothing is said.
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Look {
+    Missing,
+    Unreadable,
+    Seen { length: u64, head: Vec<u8> },
+}
+
+fn look_at(path: &Path) -> Look {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Look::Missing,
+        Err(_) => return Look::Unreadable,
+    };
+    if !meta.file_type().is_file() {
+        return Look::Unreadable;
+    }
+    let mut head = Vec::new();
+    let read = File::open(path).and_then(|file| {
+        file.take(frame::SEGMENT_HEADER as u64)
+            .read_to_end(&mut head)
+    });
+    match read {
+        Ok(_) => Look::Seen {
+            length: meta.len(),
+            head,
+        },
+        Err(_) => Look::Unreadable,
+    }
+}
+
+fn judge(looks: &[Look]) -> Holding {
+    let mut unknown = false;
+    for look in looks {
+        match look {
+            Look::Missing => {}
+            Look::Unreadable => unknown = true,
+            Look::Seen { length, head } => match frame::check_segment_header(head) {
+                Ok(frame::HeaderState::Whole(_)) if *length > frame::SEGMENT_HEADER as u64 => {
+                    return Holding::Entry;
+                }
+                Ok(frame::HeaderState::Whole(_)) => {}
+                _ => unknown = true,
+            },
+        }
+    }
+    if unknown {
+        Holding::Unknown
+    } else {
+        Holding::Nothing
+    }
+}
+
 fn marker_name(text: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(text).ok()?.strip_suffix('\n')?;
     Id::parse(text).map(|_| text.to_string())
@@ -1218,6 +1280,33 @@ impl Store {
     }
 
     /// The cache folder as this store validated it: what is rebuilt from the store lives there.
+    /// Whether the store holds an entry, from the length and the header of each segment file
+    /// alone. Opens nothing for writing, takes no lock and makes nothing.
+    pub fn holding(&self) -> Holding {
+        let mut looks = Vec::new();
+        match fs::read_dir(&self.layout.root) {
+            Ok(list) => {
+                for item in list {
+                    let Ok(item) = item else {
+                        looks.push(Look::Unreadable);
+                        continue;
+                    };
+                    let name = item.file_name();
+                    let is_segment = name
+                        .to_str()
+                        .and_then(|name| name.strip_suffix(".seg"))
+                        .is_some_and(|stem| Id::parse(stem).is_some());
+                    if is_segment {
+                        looks.push(look_at(&item.path()));
+                    }
+                }
+            }
+            Err(_) => looks.push(Look::Unreadable),
+        }
+        looks.push(look_at(&open_seg(&self.layout)));
+        judge(&looks)
+    }
+
     pub fn cache(&self) -> &Path {
         &self.layout.cache
     }
@@ -1778,6 +1867,38 @@ impl Relabel for Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seen(bytes: &[u8], length: u64) -> Look {
+        Look::Seen {
+            length,
+            head: bytes[..bytes.len().min(12)].to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_store_holds_nothing_only_when_every_file_is_one_header_and_no_place_is_unread() {
+        let header = frame::header_of(frame::FORMAT);
+        let old = frame::header_of(frame::OLDEST);
+        assert_eq!(judge(&[]), Holding::Nothing);
+        assert_eq!(judge(&[Look::Missing, Look::Missing]), Holding::Nothing);
+        assert_eq!(judge(&[seen(&header, 12)]), Holding::Nothing);
+        assert_eq!(
+            judge(&[seen(&header, 12), seen(&old, 12)]),
+            Holding::Nothing
+        );
+        assert_eq!(judge(&[seen(&header, 13)]), Holding::Entry);
+        assert_eq!(judge(&[seen(&old, 90)]), Holding::Entry);
+        assert_eq!(judge(&[seen(&header[..5], 5)]), Holding::Unknown);
+        assert_eq!(judge(&[seen(b"", 0)]), Holding::Unknown);
+        assert_eq!(judge(&[seen(b"NOTASEGMENT!", 40)]), Holding::Unknown);
+        assert_eq!(judge(&[seen(&frame::header_of(9), 40)]), Holding::Unknown);
+        assert_eq!(judge(&[Look::Unreadable, Look::Missing]), Holding::Unknown);
+        assert_eq!(
+            judge(&[Look::Unreadable, seen(&header, 13)]),
+            Holding::Entry,
+            "a file with a byte past its header decides"
+        );
+    }
 
     #[test]
     fn records_the_frames_do_not_cover_name_the_catalog_in_use() {

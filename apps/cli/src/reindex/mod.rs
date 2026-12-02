@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use bilbo_search::reindex;
 use bilbo_search::work::{Error, Output};
-use bilbo_store::segments::{Notice, Options, Rebuild, Store};
+use bilbo_store::segments::{Holding, Notice, Options, Rebuild, Store};
 
 use crate::console::closing::{Closer, Closing};
 use crate::console::env::Env;
@@ -62,6 +62,7 @@ pub fn run(
             notice(&notice_message(&heard));
         }
     })?;
+    let holding = store.holding();
     let mut index = (indexing.index)(store.cache());
     let ran = reindex::run(
         &indexing.request,
@@ -83,20 +84,26 @@ pub fn run(
     };
     let closed = closing(store, index.as_mut(), &mut *env.notice);
     drop(index);
-    Ok(outcome(output, closed, started.elapsed().as_millis()))
+    Ok(outcome(
+        output,
+        closed,
+        started.elapsed().as_millis(),
+        holding,
+    ))
 }
 
-fn outcome(output: Output, closing: Closing, milliseconds: u128) -> Outcome {
+pub fn outcome(output: Output, closing: Closing, milliseconds: u128, holding: Holding) -> Outcome {
     let exit = if output.failed.is_empty() && !closing.failed && !closing.refused {
         Exit::Success
     } else {
         Exit::Refused
     };
     let trouble = closing.failed || closing.refused;
+    let empty = holding == Holding::Nothing && output.entries == 0 && closing.kept == 0;
     let mut diagnostics = view::left_out(&output);
     diagnostics.extend(closing.messages);
     Outcome::new(view::plain(&output, milliseconds))
-        .with_human(move |view| view::human(&output, milliseconds, trouble, view))
+        .with_human(move |view| view::human_with(&output, milliseconds, trouble, empty, view))
         .with_diagnostics(diagnostics)
         .with_exit(exit)
 }
@@ -105,6 +112,7 @@ fn outcome(output: Output, closing: Closing, milliseconds: u128) -> Outcome {
 mod tests {
     use bilbo_search::work::Output;
     use bilbo_store::id::Id;
+    use bilbo_store::segments::Holding;
 
     use super::outcome;
     use crate::console::closing::Closing;
@@ -124,10 +132,89 @@ mod tests {
 
     #[test]
     fn a_run_with_no_failed_entry_exits_0_and_says_nothing_on_stderr() {
-        let outcome = outcome(output(), Closing::default(), 7);
+        let outcome = outcome(output(), Closing::default(), 7, Holding::Unknown);
         assert_eq!(outcome.exit_code(), 0);
         assert_eq!(outcome.stderr_lines(&View::PLAIN), Vec::<String>::new());
         assert_eq!(outcome.stdout(&View::PLAIN), STDOUT);
+    }
+
+    #[test]
+    fn nothing_indexed_is_not_an_empty_store() {
+        let none = |entries, unread: u64| {
+            let mut found = Output {
+                entries,
+                ..Output::default()
+            };
+            if unread > 0 {
+                found.unread.insert("pdf".to_owned(), unread);
+            }
+            found
+        };
+        let first = |output: Output, closing: Closing, holding: Holding| {
+            outcome(output, closing, 0, holding)
+                .stdout(&View::HUMAN)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let quiet = "\x1b[2m○\x1b[22m  nothing to index";
+        assert_eq!(first(none(0, 2), Closing::default(), Holding::Entry), quiet);
+        assert_eq!(first(none(0, 0), Closing::default(), Holding::Entry), quiet);
+        assert_eq!(
+            first(none(0, 0), Closing::default(), Holding::Unknown),
+            quiet
+        );
+        assert_eq!(
+            first(none(0, 0), Closing::default(), Holding::Nothing),
+            format!("{quiet}: nothing is kept yet")
+        );
+        let kept_one = Closing {
+            kept: 1,
+            ..Closing::default()
+        };
+        assert_eq!(first(none(0, 0), kept_one, Holding::Nothing), quiet);
+        let partway = Closing {
+            failed: true,
+            ..Closing::default()
+        };
+        assert_eq!(
+            first(none(0, 0), partway, Holding::Nothing),
+            "\x1b[33m▲\x1b[39m  nothing to index"
+        );
+        assert_eq!(
+            first(
+                none(2, 0),
+                Closing {
+                    refused: true,
+                    ..Closing::default()
+                },
+                Holding::Nothing
+            ),
+            "\x1b[33m▲\x1b[39m  indexed 2 entries"
+        );
+        assert_eq!(
+            outcome(none(0, 0), Closing::default(), 0, Holding::Nothing).stdout(&View::PLAIN),
+            "entries 0, chunks 0, unread 0, failed 0\nindex bytes 0, milliseconds 0\n"
+        );
+    }
+
+    #[test]
+    fn a_refused_close_after_two_entries_is_trouble_through_the_verbs_outcome() {
+        let mut two = output();
+        two.entries = 2;
+        let refused = Closing {
+            refused: true,
+            ..Closing::default()
+        };
+        let said = outcome(two, refused, 0, Holding::Unknown);
+        assert_eq!(said.exit_code(), 1);
+        assert!(
+            said.stdout(&View::HUMAN)
+                .starts_with("\x1b[33m▲\x1b[39m  indexed 2 entries\n"),
+            "{}",
+            said.stdout(&View::HUMAN)
+        );
     }
 
     #[test]
@@ -136,7 +223,7 @@ mod tests {
         let mut output = output();
         output.unread.insert("pdf".to_owned(), 2);
         output.failed.push((id, "cannot split".to_owned()));
-        let outcome = outcome(output, Closing::default(), 7);
+        let outcome = outcome(output, Closing::default(), 7, Holding::Unknown);
         assert_eq!(outcome.exit_code(), 1);
         assert_eq!(
             outcome.stderr_lines(&View::PLAIN),
@@ -157,7 +244,10 @@ mod tests {
             refused: true,
             ..Closing::default()
         };
-        assert_eq!(outcome(output(), closing, 7).exit_code(), 1);
+        assert_eq!(
+            outcome(output(), closing, 7, Holding::Unknown).exit_code(),
+            1
+        );
     }
 
     #[test]
@@ -166,14 +256,17 @@ mod tests {
             failed: true,
             ..Closing::default()
         };
-        assert_eq!(outcome(output(), closing, 7).exit_code(), 1);
+        assert_eq!(
+            outcome(output(), closing, 7, Holding::Unknown).exit_code(),
+            1
+        );
     }
 
     #[test]
     fn an_unread_kind_alone_exits_0() {
         let mut output = output();
         output.unread.insert("pdf".to_owned(), 1);
-        let outcome = outcome(output, Closing::default(), 7);
+        let outcome = outcome(output, Closing::default(), 7, Holding::Unknown);
         assert_eq!(outcome.exit_code(), 0);
         assert_eq!(
             outcome.stderr_lines(&View::PLAIN),

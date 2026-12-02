@@ -9,6 +9,9 @@ use crate::console::view::View;
 
 pub const PREFIX: &str = "bilbo: ";
 
+/// Ends a sentence that found nothing, when the store holds no entry.
+pub const NOTHING_KEPT: &str = "nothing is kept yet";
+
 const INDENT: &str = "   ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -7,7 +7,7 @@ use bilbo_entries::read;
 use bilbo_entries::read::refs::{Locator, Ref};
 use bilbo_entries::tag::{self, ChangeError, Request};
 use bilbo_store::labels::{Labels, Tag};
-use bilbo_store::segments::{Options, Store};
+use bilbo_store::segments::{Holding, Options, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
@@ -15,7 +15,9 @@ use crate::console::args::{Misuse, usage_misuse, usage_said};
 use crate::console::closing::Closer;
 use crate::console::env::Env;
 use crate::console::indexing::Indexing;
-use crate::console::message::{Message, ambiguous, new_tags, not_a_tag, notice_message, sanitize};
+use crate::console::message::{
+    Message, NOTHING_KEPT, ambiguous, new_tags, not_a_tag, notice_message, sanitize,
+};
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -73,10 +75,29 @@ enum Form {
     Change(Request),
 }
 
+pub fn no_entry(tag: &Tag, holding: Holding) -> String {
+    if holding == Holding::Nothing {
+        format!("{tag} names no entry: {NOTHING_KEPT}")
+    } else {
+        format!("{tag} names no entry")
+    }
+}
+
 pub fn tags_outcome(found: Vec<bilbo_store::labels::Tagged>) -> Outcome {
+    tags_outcome_holding(found, Holding::Unknown)
+}
+
+pub fn tags_outcome_holding(found: Vec<bilbo_store::labels::Tagged>, holding: Holding) -> Outcome {
     let outcome = Outcome::new(view::tags(&found, &View::PLAIN));
     let outcome = if found.is_empty() {
-        outcome.with_diagnostics(vec![Message::nothing("no entry carries a tag")])
+        let ending = if holding == Holding::Nothing {
+            format!(": {NOTHING_KEPT}")
+        } else {
+            String::new()
+        };
+        outcome.with_diagnostics(vec![Message::nothing(&format!(
+            "no entry carries a tag{ending}"
+        ))])
     } else {
         outcome
     };
@@ -98,14 +119,19 @@ pub fn run(
         Form::Tags => {
             let store = open_read_only(env, settings, settings.store.options())?;
             let found = store.tags().map_err(|error| Failure::from(&error))?;
-            Ok(tags_outcome(found))
+            let holding = if found.is_empty() {
+                store.holding()
+            } else {
+                Holding::Unknown
+            };
+            Ok(tags_outcome_holding(found, holding))
         }
         Form::Entries(tag) => {
             let store = open_read_only(env, settings, settings.store.options())?;
             let found =
                 tag::carriers(&tag, &store, &store).map_err(|error| Failure::from(&error))?;
             if found.is_empty() {
-                return Err(Failure::Refused(format!("{tag} names no entry")));
+                return Err(Failure::Refused(no_entry(&tag, store.holding())));
             }
             Ok(Outcome::new(view::entries(&found, &View::PLAIN))
                 .with_human(move |view| view::entries(&found, view))

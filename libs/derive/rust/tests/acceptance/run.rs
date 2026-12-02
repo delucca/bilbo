@@ -1747,6 +1747,35 @@ fn a_group_of_two_notes_counts_two_and_a_block_already_applied_counts_none() {
 }
 
 #[test]
+fn a_store_that_appends_only_the_last_records_of_a_group_counts_those_alone() {
+    let mut world = World::new();
+    world.entry("plain", &["alpha", "beta", "gamma"]);
+    let mut script = Script::new().then(answer("r1-2\nThe user asked.\n\nr3\nDone."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    world.shelf.append_only_the_last = Some(2);
+    let replayed = world.replay();
+    assert_eq!((replayed.captured, replayed.notes), (1, 1));
+}
+
+#[test]
+fn a_second_capture_that_fails_after_a_first_that_wrote_hands_back_the_first_ones_notes() {
+    let mut world = World::new();
+    world.entry("plain", &["alpha", "beta", "gamma"]);
+    world.entry("plain", &["delta", "epsilon", "zeta"]);
+    let mut script = Script::new()
+        .then(answer("r1-2\nThe user asked.\n\nr3\nDone."))
+        .then(answer("r3\nThe user asked about a topic."));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    world.shelf.fail_capture_after = Some(1);
+    let Err(interrupted) = world.try_replay() else {
+        panic!("the second capture fails");
+    };
+    assert_eq!((interrupted.written, interrupted.notes), (1, 2));
+}
+
+#[test]
 fn a_replay_that_stops_after_two_notes_hands_back_both() {
     let mut world = World::new();
     world.entry("plain", &["alpha", "beta", "gamma"]);

@@ -631,3 +631,30 @@ fn the_listings_escape_for_the_terminal_they_are_shown_on() {
     assert!(shown.contains("\\u{202e}"), "{shown:?}");
     assert!(outcome.stdout(&View::PLAIN).contains('\u{202e}'));
 }
+
+#[test]
+fn both_forms_of_tag_on_an_empty_store() {
+    let sandbox = Sandbox::new("tag_empty_store");
+    let opened = sandbox.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    let none = sandbox.run(&["tag"]);
+    assert_eq!(none.code, 0, "{:?}", none.stderr);
+    assert_eq!(none.stdout, "");
+    assert_eq!(
+        none.stderr,
+        ["bilbo: no entry carries a tag: nothing is kept yet"]
+    );
+    let missing = sandbox.run(&["tag", "tag:shed"]);
+    assert_eq!(missing.code, 1);
+    assert_eq!(missing.stdout, "");
+    assert_eq!(
+        missing.stderr,
+        ["bilbo: tag:shed names no entry: nothing is kept yet"]
+    );
+}
+
+#[test]
+fn tag_on_a_store_with_entries_and_no_tag_says_only_that() {
+    let sandbox = Sandbox::with_notes("tag_entries_no_tag", &[("a.md", ID_A)]);
+    none_carried(&sandbox.tagged());
+}

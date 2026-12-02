@@ -1098,6 +1098,86 @@ fn a_store_with_no_lock_file_is_not_searched_and_no_lock_is_made() {
     assert!(sandbox.tree(true) == before, "recall changed a file");
 }
 
+const KEPT_YET: &str = "bilbo: nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow";
+const PROTECTION: &str = "bilbo: no bilbo has written this store from this state folder, so nothing protects its search index while it is read; bilbo refresh sets it up";
+
+fn written_into_by_nobody(test: &str) -> Sandbox {
+    let sandbox = Sandbox::new(test);
+    let opened = sandbox.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    fs::remove_file(state_folder(&sandbox).join("store.lock")).expect("remove the lock file");
+    sandbox
+}
+
+#[test]
+fn a_root_no_bilbo_has_written_into_says_nothing_is_kept_yet_and_a_byte_after_the_header_does_not()
+{
+    let sandbox = written_into_by_nobody("recall_kept_yet");
+    let before = sandbox.tree(true);
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert_eq!(run.stderr, [KEPT_YET]);
+    assert!(sandbox.tree(true) == before, "recall changed a file");
+
+    let open = state_folder(&sandbox).join("open.seg");
+    let mut bytes = fs::read(&open).expect("open.seg");
+    bytes.push(0);
+    fs::write(&open, bytes).expect("a byte after the header");
+    let held = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((held.code, held.stdout.as_str()), (1, ""));
+    assert_eq!(held.stderr, [PROTECTION]);
+}
+
+#[test]
+fn a_store_that_cannot_tell_keeps_the_protection_sentence() {
+    let sandbox = written_into_by_nobody("recall_cannot_tell");
+    fs::write(state_folder(&sandbox).join("open.seg"), b"BILBO").expect("a cut header");
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert_eq!(run.stderr, [PROTECTION]);
+}
+
+#[test]
+fn a_log_that_fails_is_not_said_where_nothing_is_kept_and_is_said_before_the_standing_where_something_is()
+ {
+    let sabotage = |sandbox: &Sandbox| {
+        fs::remove_file(sandbox.log()).ok();
+        symlink(sandbox.dir.join("absent.log"), sandbox.log()).expect("a dangling link");
+    };
+    let sandbox = written_into_by_nobody("recall_kept_yet_log");
+    sabotage(&sandbox);
+    let empty = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((empty.code, empty.stderr), (1, vec![KEPT_YET.to_owned()]));
+
+    let sandbox = Sandbox::filled("recall_held_log");
+    fs::remove_file(state_folder(&sandbox).join("store.lock")).expect("remove the lock file");
+    sabotage(&sandbox);
+    let held = sandbox.run(&["recall", "carrots"]);
+    assert_eq!(held.code, 1);
+    assert_eq!(held.stderr.len(), 2, "{:?}", held.stderr);
+    assert!(held.stderr[0].starts_with(NOT_LOGGED), "{:?}", held.stderr);
+    assert_eq!(held.stderr[1], PROTECTION);
+}
+
+#[test]
+fn nothing_matched_gains_no_word_on_an_empty_index() {
+    let sandbox = Sandbox::new("recall_nothing_matched_empty");
+    let run = sandbox.run(&["refresh"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(sandbox.run(&["reindex"]).code, 0);
+    let run = sandbox.run(&["recall", "carrots"]);
+    assert_eq!((run.code, run.stdout.as_str()), (1, ""));
+    assert_eq!(
+        run.stderr.last().map(String::as_str),
+        Some("bilbo: nothing matched")
+    );
+    assert!(
+        run.stderr.iter().all(|line| !line.contains("kept yet")),
+        "{:?}",
+        run.stderr
+    );
+}
+
 #[test]
 fn a_cache_of_another_store_is_not_searched_and_is_left_as_it_was() {
     let sandbox = Sandbox::filled("recall_other_store");
@@ -1505,6 +1585,25 @@ fn a_state_folder_behind_a_users_link_is_still_logged() {
 #[test]
 fn a_store_with_no_state_folder_is_not_logged_and_says_so() {
     let sandbox = Sandbox::filled("recall_log_no_state");
+    let hour_ago = SystemTime::now() - Duration::from_secs(3660);
+    let millis = hour_ago
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis();
+    fs::write(
+        state_folder(&sandbox).join("open.since"),
+        format!("{millis}\n"),
+    )
+    .expect("backdate");
+    let sealed = sandbox.run(&["refresh"]);
+    assert_eq!(sealed.code, 0, "{:?}", sealed.stderr);
+    assert!(
+        fs::read_dir(sandbox.dir.join("store"))
+            .expect("the root")
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".seg")),
+        "the entries are in a sealed segment"
+    );
     fs::remove_dir_all(state_folder(&sandbox)).expect("remove the state folder");
     let run = sandbox.run(&["recall", "carrots"]);
     assert_eq!(run.code, 1, "{:?}", run.stderr);

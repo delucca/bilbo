@@ -9,13 +9,13 @@ use bilbo_settings::key::{Flag, Origin, Source};
 use bilbo_store::entries::{Entries, RecordRange};
 use bilbo_store::id::Id;
 use bilbo_store::labels::CaptureLabel;
-use bilbo_store::segments::{Notice, Store};
+use bilbo_store::segments::{Holding, Notice, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
 use crate::console::args::{usage, usage_said};
 use crate::console::env::Env;
-use crate::console::message::{Message, ambiguous, sanitize};
+use crate::console::message::{Message, NOTHING_KEPT, ambiguous, sanitize};
 use crate::console::outcome::{Failure, Outcome};
 use crate::console::settings::Settings;
 use crate::console::theme::Mark;
@@ -130,6 +130,11 @@ pub fn run(
         }
     })?;
     let fetched = read::fetch(&request, &store);
+    let holding = if matches!(fetched, Err(read::Error::NoEntry(_))) {
+        store.holding()
+    } else {
+        Holding::Unknown
+    };
     let last = fetched
         .as_ref()
         .ok()
@@ -145,7 +150,7 @@ pub fn run(
     let given = matches!(budget.origin, Origin::Flag(_)).then_some(budget.value);
     let output = fetched
         .and_then(|fetched| rendered(&fetched, &request, readers, given, summary.as_deref()))
-        .map_err(|error| failure(root, &error))?;
+        .map_err(|error| failure(root, &error, holding))?;
     Ok(Outcome::new(view::plain(&output, given))
         .with_human(move |out| view::shown(&output, given, out))
         .on_every_terminal())
@@ -166,13 +171,16 @@ pub fn rendered(
     read::render(fetched, request, readers, &shown)
 }
 
-fn failure(root: &Command, error: &read::Error) -> Failure {
+fn failure(root: &Command, error: &read::Error, holding: Holding) -> Failure {
     match error {
         read::Error::Store(error) => Failure::from(error),
         read::Error::Ambiguous { .. } => ambiguous(error, Mark::Error).map_or_else(
             || Failure::Refused(sanitize(&error.to_string())),
             |said| usage_said(root, &said, Some("read")),
         ),
+        read::Error::NoEntry(_) if holding == Holding::Nothing => {
+            Failure::Refused(sanitize(&format!("{error}: {NOTHING_KEPT}")))
+        }
         read::Error::NoEntry(_)
         | read::Error::NoGeneration { .. }
         | read::Error::OutOfRange { .. }

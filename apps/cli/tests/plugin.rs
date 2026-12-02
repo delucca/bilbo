@@ -526,6 +526,7 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
     for text in [
         "nothing matched",
         "nothing on page <n>: the list ended on page <m>",
+        "nothing is kept yet; …",
         "no store at <root>",
         "another bilbo is writing the store",
         "the query was not logged: …",
@@ -540,6 +541,11 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
         assert!(recall.contains(&format!("`{text}`")), "recall: {text}");
     }
     let note = read("plugins/bilbo/skills/note/SKILL.md");
+    assert!(
+        note.contains("`bilbo: nothing is kept yet; …`")
+            && note.contains("`bilbo: no store at <root>`"),
+        "note: the two lines of a store that keeps nothing"
+    );
     assert_eq!(
         commands(&note),
         [

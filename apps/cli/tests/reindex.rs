@@ -163,6 +163,7 @@ fn base() -> PathBuf {
 struct Run {
     code: u8,
     stdout: String,
+    person: String,
     stderr: Vec<String>,
 }
 
@@ -431,6 +432,7 @@ impl Sandbox {
         Run {
             code: outcome.exit_code(),
             stdout: outcome.stdout(&View::PLAIN),
+            person: outcome.stdout(&View::HUMAN),
             stderr,
         }
     }
@@ -526,15 +528,17 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str], notices: Option<Sender<
         &bilbo_cli::provider_keys(),
     )
     .map_err(Failure::from);
-    let (code, stdout, lines) =
+    let (code, stdout, person, lines) =
         match bilbo_cli::run_tuned(&bilbo_cli::bilbo(), &argv, &mut env, settings, &tune) {
             Ok(outcome) => (
                 outcome.exit_code(),
                 outcome.stdout(&View::PLAIN),
+                outcome.stdout(&View::HUMAN),
                 outcome.stderr_lines(&View::PLAIN),
             ),
             Err(failure) => (
                 failure.exit_code(),
+                String::new(),
                 String::new(),
                 failure.stderr_lines(&View::PLAIN),
             ),
@@ -544,6 +548,7 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str], notices: Option<Sender<
     Run {
         code,
         stdout,
+        person,
         stderr,
     }
 }
@@ -825,6 +830,114 @@ fn a_reindex_waits_for_a_writer_of_the_store_and_says_so() {
     let finished = runner.join().expect("the run finishes");
     assert_eq!(finished.code, 0, "{:?}", finished.stderr);
     assert_eq!(numbers(&finished.stdout)[0], 6);
+}
+
+const NOTHING_KEPT_YET: &str = "\x1b[2m○\x1b[22m  nothing to index: nothing is kept yet\n";
+const NOTHING_TO_INDEX: &str = "\x1b[2m○\x1b[22m  nothing to index\n";
+
+fn first_line(text: &str) -> String {
+    format!("{}\n", text.lines().next().unwrap_or_default())
+}
+
+#[test]
+fn a_store_nothing_was_written_into_says_nothing_is_kept_yet_every_time_and_a_pipe_hears_none_of_it()
+ {
+    let sandbox = Sandbox::new("empty_says_kept_yet");
+    for _ in 0..2 {
+        let run = sandbox.run(&["reindex"]);
+        assert_eq!(run.code, 0, "{:?}", run.stderr);
+        assert_eq!(first_line(&run.person), NOTHING_KEPT_YET);
+        assert_eq!(numbers(&run.stdout)[..4], [0, 0, 0, 0]);
+        assert_eq!(run.stderr, Vec::<String>::new());
+    }
+    let refreshed = sandbox.run(&["refresh"]);
+    assert_eq!(refreshed.code, 0, "{:?}", refreshed.stderr);
+    let after = sandbox.run(&["reindex"]);
+    assert_eq!(
+        first_line(&after.person),
+        NOTHING_KEPT_YET,
+        "a refresh that kept nothing hides nothing"
+    );
+}
+
+#[test]
+fn a_close_that_kept_an_entry_for_another_bilbo_says_no_ending() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new("empty_then_kept_at_close");
+    fs::write(
+        sandbox.dir.join("config/config.toml"),
+        format!(
+            "[[follow]]\npath = {:?}\nkind = \"markdown\"\n",
+            sandbox.path("notes")
+        ),
+    )
+    .expect("a config that follows the notes");
+    sandbox.write("notes/new.md", b"# Fresh\n\na note about giraffes\n");
+    let state = sandbox.dir.join("state/bilbo");
+    fs::create_dir_all(&state).expect("the state folder");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).expect("a mode");
+    fs::write(state.join("store.again"), b"1").expect("ask for one more run");
+    let run = sandbox.run(&["reindex"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert!(
+        run.stderr
+            .iter()
+            .any(|line| line.starts_with("bilbo: ran the follows again for another bilbo: new 1, ")),
+        "{:?}",
+        run.stderr
+    );
+    assert_eq!(first_line(&run.person), NOTHING_TO_INDEX);
+}
+
+#[test]
+fn a_store_that_holds_an_entry_the_index_leaves_out_does_not_say_nothing_is_kept_yet() {
+    let sandbox = Sandbox::new("left_out_is_kept");
+    capture_of_kind(
+        &sandbox.layout(),
+        "summary:01M6ZGE4KTBYYH07AS2KVMSCAF",
+        "summary",
+        b"{\"summary\":{}}\n",
+    );
+    let run = sandbox.run(&["reindex"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(first_line(&run.person), NOTHING_TO_INDEX);
+}
+
+#[test]
+fn a_reindex_that_waited_for_a_writer_sees_the_entry_the_writer_kept_first() {
+    let sandbox = Sandbox::new("waits_sees_the_entry");
+    let layout = sandbox.layout();
+    let label =
+        CaptureLabel::new("summary:01M6ZGE4KTBYYH07AS2KVMSCAF".to_owned()).expect("a label");
+    let mut writer = Store::open(
+        &layout,
+        bilbo_store::segments::Options::default(),
+        &mut |_| {},
+    )
+    .expect("the writer");
+    let (sender, receiver) = mpsc::channel();
+    let vars = sandbox.vars();
+    let runner = thread::spawn(move || bilbo(vars, &["reindex"], Some(sender)));
+    assert_eq!(
+        receiver.recv_timeout(WAIT).expect("a waiting notice"),
+        "bilbo: waiting for another bilbo to finish writing the store"
+    );
+    writer
+        .capture(&Capture {
+            label: &label,
+            kind: "summary",
+            id: None,
+            id_label: None,
+            stamp: None,
+            bytes: b"{\"summary\":{}}\n",
+            ends: &[15],
+            tags: &Tags::default(),
+        })
+        .expect("capture");
+    writer.close().expect("close");
+    let finished = runner.join().expect("the run finishes");
+    assert_eq!(finished.code, 0, "{:?}", finished.stderr);
+    assert_eq!(first_line(&finished.person), NOTHING_TO_INDEX);
 }
 
 struct Watched {

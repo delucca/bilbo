@@ -2025,6 +2025,43 @@ fn a_follow_withdraws_the_entry_of_a_gone_file_when_its_kind_says_so() {
 }
 
 #[test]
+fn a_second_call_with_the_same_vector_withdraws_only_what_its_own_follow_should() {
+    let files = Memory::new()
+        .file("/t/a.fake", "x|")
+        .file("/u/a.fake", "x|");
+    let mut entries = entry(
+        entry(
+            entry(FakeEntries::new().resolving(), "file:/t/a.fake", 5),
+            "file:/u/a.fake",
+            6,
+        ),
+        "file:/u/gone.fake",
+        7,
+    );
+    let registry = kinds(FakeKind::promising());
+    let follow = |path: &str| {
+        [Follow {
+            path: PathBuf::from(path),
+            kind: None,
+        }]
+    };
+    let mut outputs = Vec::new();
+    let first = follows::plan(&follow("/t"), &registry, &files);
+    follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
+    assert!(emptied(&entries).is_empty());
+    let before = outputs[0].items.len();
+    let second = follows::plan(&follow("/u"), &registry, &files);
+    follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
+    assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
+    assert_eq!(outputs.len(), 2);
+    assert_eq!(outputs[0].items.len(), before);
+    assert_eq!(
+        outputs[1].items.last().expect("an item").path,
+        Path::new("/u/gone.fake")
+    );
+}
+
+#[test]
 fn a_kind_that_does_not_say_so_keeps_every_entry_and_the_store_is_not_asked() {
     let files = Memory::new().file("/t/a.fake", "x|");
     let mut entries = entry(FakeEntries::new(), "file:/t/gone.fake", 6);

@@ -69,6 +69,7 @@ pub fn keep_into(
     entries: &mut dyn Entries,
     outputs: &mut Vec<Output>,
 ) -> Result<(), Error> {
+    let start = outputs.len();
     let mut plans = Vec::new();
     for planned in planned {
         if let Planned::Ready(_, plan) = planned {
@@ -79,12 +80,12 @@ pub fn keep_into(
             plans.push(plan);
         }
     }
-    let protected: BTreeSet<Id> = outputs
+    let protected: BTreeSet<Id> = outputs[start..]
         .iter()
         .flat_map(|output| &output.items)
         .filter_map(|item| item.carried)
         .collect();
-    for (plan, output) in plans.into_iter().zip(outputs.iter_mut()) {
+    for (plan, output) in plans.into_iter().zip(outputs[start..].iter_mut()) {
         withdraw_gone(plan, output, &protected, files, entries)?;
     }
     Ok(())

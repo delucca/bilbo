@@ -581,9 +581,7 @@ fn go(
         return Err(Failure::Config(text.clone()));
     }
     let totals = report.counts;
-    let elapsed = started.elapsed();
-    let seconds = elapsed.as_secs();
-    let millis = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+    let (seconds, millis) = spans(started.elapsed());
     said.plain = view::plain(&totals, seconds);
     said.ran = Some((totals, millis));
     let mut tail: Vec<Message> = report
@@ -732,15 +730,43 @@ fn replay(
             return Err(refused(&interrupted));
         }
     };
-    said.committed.replayed(&replayed);
-    said.lines
-        .extend(replayed.notices.iter().map(|text| Message::warning(text)));
-    said.lines
-        .extend(replayed_lines(replayed.tagged, replayed.summarised));
+    note_replay(said, &replayed);
     let closing = (hand.finish)(store, replayed.written(), &mut *env.notice);
     *failed |= closing.failed || closing.refused;
     said.lines.extend(closing.messages);
     Ok(())
+}
+
+/// The pipe's whole seconds and the person's milliseconds, from one reading.
+fn spans(elapsed: Duration) -> (u64, u64) {
+    (
+        elapsed.as_secs(),
+        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+    )
+}
+
+fn note_replay(said: &mut Said, replayed: &bilbo_derive::run::Replayed) {
+    said.committed.replayed(replayed);
+    said.lines
+        .extend(replayed.notices.iter().map(|text| Message::warning(text)));
+    said.lines
+        .extend(replayed_lines(replayed.tagged, replayed.summarised));
+}
+
+/// What a run says when its calls were made and its replay then said `replayed`.
+pub fn replayed_outcome(
+    replayed: &bilbo_derive::run::Replayed,
+    totals: Counts,
+    millis: u64,
+) -> Outcome {
+    let mut said = Said::default();
+    note_replay(&mut said, replayed);
+    ended_outcome(
+        &mut said,
+        (totals, millis / 1000, millis),
+        Exit::Success,
+        false,
+    )
 }
 
 fn replayed_lines(tagged: u64, summarised: u64) -> Vec<Message> {
@@ -1505,6 +1531,55 @@ mod tests {
     use crate::console::view::View;
 
     #[test]
+    fn a_span_is_shown_from_its_milliseconds_and_the_pipe_keeps_whole_seconds() {
+        use std::time::Duration;
+        let counts = bilbo_derive::run::Counts {
+            entries: 1,
+            calls: 1,
+            tokens_in: 1,
+            tokens_out: 0,
+            ..Default::default()
+        };
+        for (elapsed, shown, seconds) in [
+            (
+                Duration::from_millis(800),
+                "1 token in, 0 tokens out in 0.8s",
+                0,
+            ),
+            (
+                Duration::from_millis(48_200),
+                "1 token in, 0 tokens out in 48s",
+                48,
+            ),
+        ] {
+            let (whole, millis) = super::spans(elapsed);
+            let mut said = Said::default();
+            let outcome = super::ended_outcome(
+                &mut said,
+                (counts, whole, millis),
+                crate::console::outcome::Exit::Success,
+                false,
+            );
+            assert!(outcome.stdout(&View::HUMAN).contains(shown), "{shown}");
+            assert!(
+                outcome
+                    .stdout(&View::PLAIN)
+                    .ends_with(&format!("seconds {seconds}\n")),
+                "{seconds}"
+            );
+        }
+        let (whole, millis) = super::spans(Duration::from_millis(800));
+        let mut said = Said::default();
+        let none = super::ended_outcome(
+            &mut said,
+            (bilbo_derive::run::Counts::default(), whole, millis),
+            crate::console::outcome::Exit::Success,
+            false,
+        );
+        assert_eq!(none.stdout(&View::HUMAN).lines().count(), 1);
+    }
+
+    #[test]
     fn a_scope_that_cannot_be_trusted_ends_the_dry_run_after_kinds_in_every_view() {
         let dry = super::view::Dry {
             off: vec!["derive.enabled is false".to_owned()],
@@ -1893,26 +1968,6 @@ mod tests {
         let failed = run(&totals(1, 1, 0), 125_000, &none, true);
         assert!(failed.starts_with("\x1b[33m▲\x1b[39m  wrote no notes\n"));
         assert!(failed.contains("in 2m 5s"), "{failed:?}");
-    }
-
-    #[test]
-    fn a_span_is_shown_from_its_milliseconds_and_the_pipe_keeps_whole_seconds() {
-        use super::view::{Ran, human, plain};
-        let counts = totals(1, 1, 1);
-        let none = committed(0, 0, 0);
-        for (millis, seconds, shown) in [(800u64, 0u64, "in 0.8s"), (48_200, 48, "in 48s")] {
-            let text = human(
-                &Ran {
-                    totals: &counts,
-                    millis,
-                    committed: &none,
-                    trouble: false,
-                },
-                &View::HUMAN,
-            );
-            assert!(text.contains(shown), "{text:?}");
-            assert!(plain(&counts, seconds).contains(&format!("seconds {seconds}")));
-        }
     }
 
     #[test]

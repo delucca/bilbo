@@ -692,6 +692,7 @@ mod tests {
                     messages: vec![Message::info("the close's line")],
                     failed: true,
                     refused: false,
+                    ..Closing::default()
                 },
                 None,
                 "12, the store failed at the close",
@@ -701,6 +702,7 @@ mod tests {
                     messages: vec![Message::info("the close's line")],
                     failed: false,
                     refused: true,
+                    ..Closing::default()
                 },
                 None,
                 "12, the close refused",
@@ -710,6 +712,7 @@ mod tests {
                     messages: vec![Message::info("the close's line")],
                     failed: true,
                     refused: false,
+                    ..Closing::default()
                 },
                 Some(warning),
                 "12, both",

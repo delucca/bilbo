@@ -2313,3 +2313,26 @@ fn a_summarys_row_counts_in_the_pages_budget() {
     assert!(outline_lines(&after.stdout) < outline_lines(&before.stdout));
     assert!(more(&after.stdout) < first_more);
 }
+
+#[test]
+fn a_ref_that_names_nothing_says_nothing_is_kept_yet_only_where_the_store_holds_none() {
+    let scratch = Scratch::new("read_empty_store");
+    let opened = scratch.bilbo.run(&["refresh"]);
+    assert_eq!(opened.code, 0, "{:?}", opened.stderr);
+    let unknown = "01JC5Q3V7XKM4P8R2T6W9YB0ZZ";
+    let none = scratch.bilbo.run(&["read", unknown]);
+    assert_eq!((none.code, none.stdout.as_str()), (1, ""));
+    assert_eq!(
+        none.stderr,
+        [format!("bilbo: no entry {unknown}: nothing is kept yet")]
+    );
+    let session = scratch.bilbo.run(&["read", "0e1d2c3b-0000"]);
+    assert_eq!(
+        session.stderr,
+        ["bilbo: no entry for the session 0e1d2c3b-0000: nothing is kept yet"]
+    );
+
+    let held = Scratch::remembered("read_not_empty_store");
+    let none = held.bilbo.run(&["read", unknown]);
+    assert_eq!(none.stderr, [format!("bilbo: no entry {unknown}")]);
+}

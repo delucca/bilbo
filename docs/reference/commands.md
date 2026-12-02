@@ -364,6 +364,8 @@ Each query that reaches the store is logged in `queries.log` in the state folder
 
 ### Searching while bilbo writes
 
+When the search is withheld because no bilbo has written the store from this state folder, and the store itself holds no entry, `recall` says only `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` and exits 1, in place of the protection sentence and of the log's warning. A store that holds an entry, or that cannot tell, gets the protection sentence as before.
+
 `recall` takes the store's lock in shared mode, as `read` does, and holds it until the last hit is read back. While a `bilbo remember` holds the store it waits up to `store.wait` (10 seconds by default), says so on stderr once, and then gives up with exit 1. It never takes the writer, and it creates and repairs nothing: no index, catalog or folder. It reads the index only when the cache folder is the store's own, private, and the state folder has a `store.lock`; otherwise it says so and exits 1.
 
 ### What stderr holds
@@ -512,6 +514,8 @@ Prints an entry bilbo keeps: its metadata and its outline, or its records a page
 - `r<a>-<b>` is the records from `a` to `b`, counted from 1; `r<a>` is one record. A record outside the entry is refused, exit 1, with the number of records the entry has.
 - `g<n>` is a generation: an entry whose file was rewritten keeps the old records as an older generation. With no `g`, the newest. A page of an older generation shows it in every locator (`#g1:r5`); a page of the newest shows the short form (`#r5`). The `more:` and `cut:` commands of the last line always name the generation that was read, so a file rewritten between two pages cannot make the next page read other records.
 
+A ref that names no entry is refused, exit 1: `no entry <id>`, `no entry's id ends with <short id>` or `no entry for the session <prefix>`. When the store holds no entry at all (no segment file holds a byte past its header), the line ends `: nothing is kept yet`.
+
 ### The outline
 
 With no record range, `read` prints what it knows of the entry, then one line per prompt of a session or per heading section of a Markdown file, each after the locator that reads it:
@@ -624,7 +628,7 @@ tag:garden	213 entries	markdown 4, session 209
 tag:rust	117 entries	markdown 117
 ```
 
-With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0.
+With no tag in the store it prints nothing, says `no entry carries a tag` on stderr and exits 0. When the store itself says it holds no entry (no segment file holds a byte past its header), the line ends `: nothing is kept yet`, and so does `tag:<name> names no entry`; a store that holds entries says neither.
 
 ### The entries of a tag
 
@@ -657,6 +661,8 @@ bilbo forget <ref>...
 ```
 
 Takes entries out of `recall`. A `<ref>` is what `read` takes for one entry, with no `#` part: of the ref a `recall` hit prints, give what comes before the `#`. Every ref is resolved before anything is written.
+
+A ref that names no entry ends `: nothing is kept yet` when the store holds no entry, as for `read`; the exit code is 1 either way.
 
 Nothing is taken out of the store. An entry the run forgot keeps its id, its tags and every generation it had, and its newest generation holds no record: `recall` gives no hit of it, and `bilbo read <id>#g<n>` still prints any earlier generation it had, for a kind `read` reads. A run that finishes its writes then brings the search index up to date, as `remember` does, and says so when it cannot. A bilbo from before `forget` does not know a forgotten entry and may undo a forget.
 
@@ -707,6 +713,10 @@ Makes the catalog and the search index again from the store. Both live in the ca
 An entry whose kind no reader reads is left out and counted as unread. Older generations of an entry are not indexed; `bilbo read` still prints them.
 
 `reindex` replaces only its own files: `catalog.sqlite` with its journals, and the files of an index it made. The `index/` folder holds a file `bilbo-index` that marks it as bilbo's. An `index/` folder that holds anything and lacks that file, that holds a stranger beside it, or that is a link is refused, exit 1, and nothing in it is touched: move it away or set `paths.cache` to another folder. The old index stays in place until the new one is whole, so while `reindex` runs the folder holds both.
+
+### An empty store
+
+When the store, asked while the run holds it, holds no entry (no segment file holds a byte past its header, and the run's own open made none), the line a person reads says `nothing to index: nothing is kept yet`, as long as the run indexed no entry, the follows run again at its close kept none, and the close was neither refused nor failed. The two lines a pipe gets do not change. A store whose entries are of a kind the index leaves out is not empty and says `nothing to index`.
 
 ### What it keeps
 

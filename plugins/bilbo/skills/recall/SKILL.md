@@ -38,6 +38,7 @@ Every line bilbo writes on standard error starts with `bilbo: `, which the table
    | 0 | any | Read the hits (step 3). |
    | 1 | `nothing matched` | Read the lines above it (below). Reword only when none of them says why (step 6). |
    | 1 | `nothing on page <n>: the list ended on page <m>` | The list has ended. Answer from what you have. |
+   | 1 | `nothing is kept yet; …` | bilbo keeps nothing yet. Say so and pass the line on: its two commands are the user's to run. Do not reword. |
    | 1 | `no store at <root>` | No store is at this run's root. Say so, with the path, and stop: another root is the user's to choose. Never set `BILBO_HOME` yourself. |
    | 1 | `another bilbo is writing the store` | Run the same command once more. If it says so again, report the line and stop. |
    | 1 | a line that names `bilbo refresh` or `bilbo reindex` | The search index is missing or unusable. Report the line and stop: those commands write the store and are the user's to run. |

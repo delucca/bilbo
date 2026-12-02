@@ -1,6 +1,6 @@
 use bilbo_search::work::Output;
 
-use crate::console::message::{Message, sanitize};
+use crate::console::message::{Message, NOTHING_KEPT, sanitize};
 use crate::console::summary::Summary;
 use crate::console::text::{count, size, span};
 use crate::console::theme::Mark;
@@ -41,6 +41,17 @@ pub fn left_out(output: &Output) -> Vec<Message> {
 }
 
 pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) -> String {
+    human_with(output, milliseconds, trouble, false, view)
+}
+
+/// `empty`: the store said, while this run held it, that it holds no entry.
+pub fn human_with(
+    output: &Output,
+    milliseconds: u128,
+    trouble: bool,
+    empty: bool,
+    view: &View,
+) -> String {
     let mark = if trouble || !output.failed.is_empty() {
         Mark::Warning
     } else if output.entries > 0 {
@@ -50,6 +61,8 @@ pub fn human(output: &Output, milliseconds: u128, trouble: bool, view: &View) ->
     };
     let clause = if output.entries > 0 {
         format!("indexed {}", count(output.entries, "entry", "entries"))
+    } else if empty && !trouble && output.failed.is_empty() {
+        format!("nothing to index: {NOTHING_KEPT}")
     } else {
         "nothing to index".to_owned()
     };

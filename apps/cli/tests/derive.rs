@@ -6512,6 +6512,70 @@ fn a_replay_that_fails_after_a_capture_still_brings_the_index_up_to_the_store() 
     assert!(held.starts_with("passed\t"), "{held}");
 }
 
+#[test]
+fn a_replay_that_wrote_a_note_and_then_fails_says_what_it_wrote_to_a_person_only() {
+    use bilbo_cli::console::view::View;
+    let sandbox = Sandbox::filled("derive-replay-wrote-then-failed", false);
+    let first = sandbox.session(FIRST);
+    let file = sandbox.of_kind("markdown", false)[0];
+    let provider = Provider::start(Vec::new());
+    assert_eq!(sandbox.run(&["reindex"]).code, 0);
+    sandbox.configure(&only(first, &provider.url()));
+    spooled(&sandbox, &kept_block(&sandbox, first));
+    let head = head_of(&sandbox, file);
+    let pass = bilbo_derive::summary::block::write(&bilbo_derive::summary::block::Block {
+        entry: file,
+        about: bilbo_derive::summary::asked::About {
+            generation: head.generation,
+            records: head.records,
+            content: head.mark.hash,
+            notes: None,
+        },
+        asking: 5,
+        form: bilbo_derive::summary::block::Form::Pass,
+        instruction: bilbo_derive::summary::instruction::id(),
+        provider: "anthropic".to_owned(),
+        model: String::new(),
+        answered: None,
+        made: 1_700_000_100,
+        sent: 0,
+        tokens_in: None,
+        tokens_out: None,
+        text: String::new(),
+    });
+    let kept = sandbox
+        .derive_dir()
+        .join("spool/00000000000000000001.summary");
+    fs::write(&kept, pass).expect("a block");
+    fs::set_permissions(&kept, fs::Permissions::from_mode(0o600)).expect("a mode");
+    fs::create_dir(sandbox.derive_dir().join("summaries.tmp")).expect("a folder");
+    let outcome = outcome_of(sandbox.vars(), &["derive"], Box::new(|_| {}))
+        .expect("a run that stopped keeps its summary");
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(outcome.stdout(&View::PLAIN), "");
+    assert_eq!(
+        outcome.stdout(&View::HUMAN),
+        "\x1b[33m▲\x1b[39m  wrote 1 note\n"
+    );
+    let person = outcome.stderr_lines(&View::HUMAN);
+    let failure = person
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        failure.contains("\x1b[31m■\x1b[39m cannot remove ") && failure.contains("summaries.tmp"),
+        "{failure}"
+    );
+    let piped = outcome.stderr_lines(&View::PLAIN);
+    assert!(
+        piped
+            .last()
+            .is_some_and(|line| line.starts_with("bilbo: cannot remove ")),
+        "{piped:?}"
+    );
+}
+
 fn forget_entry(
     sandbox: &Sandbox,
     id: Id,

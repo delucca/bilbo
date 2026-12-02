@@ -10,14 +10,14 @@ use bilbo_search::recall::select::{Limits, Skipped};
 use bilbo_search::recall::{self, Access, Finished, Request, Scoped, Stand};
 use bilbo_settings::file::File;
 use bilbo_settings::key::{Flag, Source};
-use bilbo_store::segments::{Cache, Notice, Store};
+use bilbo_store::segments::{Cache, Holding, Notice, Store};
 use clap::Command;
 use clap::builder::NonEmptyStringValueParser;
 
 use crate::console::args::{Misuse, usage, usage_misuse};
 use crate::console::env::Env;
 use crate::console::message::{
-    Message, not_a_tag, notice_message, sanitize, then_command, unnamed_value, unsearched,
+    Message, Piece, not_a_tag, notice_message, sanitize, then_command, unnamed_value, unsearched,
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::reading::Reading;
@@ -209,6 +209,11 @@ pub fn run(
         &view::hit,
         &mut log::File::at(store.state()),
     );
+    let holding = if matches!(cache, Cache::Unlocked) {
+        store.holding()
+    } else {
+        Holding::Unknown
+    };
     drop(store);
     let asked = view::Asked {
         page,
@@ -217,7 +222,7 @@ pub fn run(
         budget: args.budget.clone(),
         query: args.query.clone(),
     };
-    outcome(finished, &cache, &asked)
+    outcome_holding(finished, &cache, &asked, holding)
 }
 
 fn page_number(text: &str) -> Result<u64, String> {
@@ -298,6 +303,17 @@ fn kept(scope: &Scoped) -> Message {
 }
 
 pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result<Outcome, Failure> {
+    outcome_holding(finished, cache, asked, Holding::Unknown)
+}
+
+/// `holding` is what the store said of itself while it was held, asked only when the search was
+/// withheld for want of a lock: only "holds none" changes a word.
+pub fn outcome_holding(
+    finished: Finished,
+    cache: &Cache,
+    asked: &view::Asked,
+    holding: Holding,
+) -> Result<Outcome, Failure> {
     let Finished { result, unlogged } = finished;
     let unlogged =
         unlogged.map(|error| say(Mark::Warning, format!("the query was not logged: {error}")));
@@ -372,7 +388,23 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
         ));
     }
     diagnostics.extend(passed_over(output.skipped));
-    diagnostics.extend(unlogged);
+    let empty = output.stand == Stand::Withheld
+        && matches!(cache, Cache::Unlocked)
+        && holding == Holding::Nothing;
+    if empty {
+        diagnostics.push(Message::made_of(
+            Mark::Nothing,
+            &[
+                Piece::Words("nothing is kept yet; "),
+                Piece::Command("bilbo remember"),
+                Piece::Words(" keeps a file or a note, and "),
+                Piece::Command("bilbo refresh"),
+                Piece::Words(" keeps every follow"),
+            ],
+        ));
+    } else {
+        diagnostics.extend(unlogged);
+    }
     if ran && output.hits.is_empty() && output.apart.is_empty() {
         diagnostics.push(say(
             Mark::Nothing,
@@ -385,7 +417,9 @@ pub fn outcome(finished: Finished, cache: &Cache, asked: &view::Asked) -> Result
             },
         ));
     }
-    diagnostics.extend(unsearched(output.stand, cache));
+    if !empty {
+        diagnostics.extend(unsearched(output.stand, cache));
+    }
     let exit = if !ran {
         Exit::Refused
     } else if output.hits.is_empty() && output.apart.is_empty() {

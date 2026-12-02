@@ -2,7 +2,6 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use bilbo_cli::console::env::Env;
-use bilbo_cli::console::message::Message;
 use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings::{self, Settings};
 use bilbo_cli::console::view::View;
@@ -2256,6 +2255,57 @@ fn recall_says_the_index_is_behind_in_both_views() {
 }
 
 #[test]
+fn recall_says_nothing_is_kept_yet_in_both_views() {
+    use bilbo_store::segments::{Cache, Holding};
+    let mut output = recalled();
+    output.hits = Vec::new();
+    output.apart = Vec::new();
+    output.stand = bilbo_search::recall::Stand::Withheld;
+    let outcome = bilbo_cli::recall::outcome_holding(
+        bilbo_search::recall::Finished {
+            result: Ok(output),
+            unlogged: Some("this store has no state folder that bilbo checked".to_owned()),
+        },
+        &Cache::Unlocked,
+        &Asked::default(),
+        Holding::Nothing,
+    )
+    .expect("an outcome");
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        both(&outcome.stderr_lines(&View::PLAIN)),
+        include_str!("snapshots/recall-empty-store.txt")
+    );
+    assert_eq!(
+        both(&outcome.stderr_lines(&View::HUMAN)),
+        include_str!("snapshots/recall-empty-store.human.ansi")
+    );
+}
+
+#[test]
+fn reindex_says_nothing_is_kept_yet_to_a_person_only() {
+    use bilbo_cli::console::closing::Closing;
+    use bilbo_store::segments::Holding;
+    let outcome = bilbo_cli::reindex::outcome(
+        bilbo_search::work::Output {
+            index_bytes: 4710,
+            ..Default::default()
+        },
+        Closing::default(),
+        794,
+        Holding::Nothing,
+    );
+    assert_eq!(
+        outcome.stdout(&View::HUMAN),
+        include_str!("snapshots/reindex-empty.human.ansi")
+    );
+    assert_eq!(
+        outcome.stdout(&View::PLAIN),
+        include_str!("snapshots/reindex-empty.txt")
+    );
+}
+
+#[test]
 fn recall_says_no_search_ran_in_both_views() {
     let stand = bilbo_search::recall::Stand::NoIndex;
     assert_eq!(
@@ -2343,18 +2393,43 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/refresh-done.human.ansi")
     );
     let nothing = summary_output(Vec::new(), 0, (0, 0, 0));
-    let skipped = Message::nothing("skipped /notes/gone: no such file or folder");
-    let quiet = bilbo_cli::remember::follows::outcome(&[], vec![skipped.clone()], false);
+    let settings = defaults();
+    let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
+    let both = |outcome: &bilbo_cli::console::outcome::Outcome| {
+        let mut text = outcome.stdout(&View::HUMAN);
+        for line in outcome.stderr_lines(&View::HUMAN) {
+            text.push_str(&line);
+            text.push('\n');
+        }
+        text
+    };
+    let follow = |path: &str, kind: Option<&str>| bilbo_entries::follows::Follow {
+        path: PathBuf::from(path),
+        kind: kind.map(str::to_owned),
+    };
+    let gone = bilbo_cli::remember::follows::Pass::plan(
+        &[
+            follow("/bilbo-no-such-folder/notes", None),
+            follow("/bilbo-no-such-folder/vault", None),
+        ],
+        &kinds,
+    );
+    let quiet = bilbo_cli::remember::follows::outcome(&[], gone.messages.clone(), gone.failed);
     assert_eq!(
-        quiet.stdout(&View::HUMAN),
+        both(&quiet),
         include_str!("snapshots/refresh-nothing.human.ansi")
     );
     assert_eq!(quiet.exit_code(), 0);
-    let unplanned =
-        Message::warning("follow /notes/odd: unknown kind 'pdf'; kinds: markdown, session");
-    let troubled = bilbo_cli::remember::follows::outcome(&[], vec![skipped, unplanned], true);
+    let odd = bilbo_cli::remember::follows::Pass::plan(
+        &[
+            follow("/bilbo-no-such-folder/notes", None),
+            follow("/", Some("pdf")),
+        ],
+        &kinds,
+    );
+    let troubled = bilbo_cli::remember::follows::outcome(&[], odd.messages.clone(), odd.failed);
     assert_eq!(
-        troubled.stdout(&View::HUMAN),
+        both(&troubled),
         include_str!("snapshots/refresh-trouble.human.ansi")
     );
     assert_eq!(troubled.exit_code(), 1);
@@ -2451,15 +2526,19 @@ fn the_summaries_of_derive_on_a_terminal() {
         ran(&counts(1, 1, 2, 0, 0), 5_000, &wrote, true),
         include_str!("snapshots/derive-ended-early.human.ansi")
     );
+    let dropped = bilbo_derive::run::Replayed {
+        notices: vec![
+            "dropped a run kept for 01JC5Q3V7XKM4P8R2T6W9YB0DE: the store holds other notes for it now"
+                .to_owned(),
+        ],
+        ..Default::default()
+    };
+    let outcome = bilbo_cli::derive::replayed_outcome(&dropped, counts(1, 1, 3, 0, 0), 2_000);
     assert_eq!(
         format!(
             "{}{}\n",
-            ran(&counts(1, 1, 3, 3, 0), 2_000, &none, true),
-            Message::warning(
-                "dropped a run kept for 01JC5Q3V7XKM4P8R2T6W9YB0DE: the store holds other notes for it now"
-            )
-            .human_lines(&View::HUMAN)
-            .join("\n")
+            outcome.stdout(&View::HUMAN),
+            outcome.stderr_lines(&View::HUMAN).join("\n")
         ),
         include_str!("snapshots/derive-dropped.human.ansi")
     );

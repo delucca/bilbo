@@ -388,6 +388,7 @@ fn stopped(output: Output, failure: &Failure) -> Outcome {
     if totals.kept() + totals.updated == 0 {
         return outcome;
     }
+    let outcome = outcome.with_person_diagnostics(refusals(std::slice::from_ref(&output)));
     let run = view::Run {
         by_hand: true,
         trouble: true,
@@ -489,6 +490,7 @@ mod tests {
             messages: vec![Message::error("the close failed")],
             failed: true,
             refused: false,
+            ..Closing::default()
         });
         assert_eq!(
             failed,
@@ -497,6 +499,15 @@ mod tests {
                 "bilbo: the close failed",
             ]
         );
+    }
+
+    fn kept_one() -> Output {
+        let mut out = refused_after_the_way_back();
+        out.items[0].outcome =
+            Outcome::New(Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id"));
+        out.items[0].forgotten = None;
+        out.claimed = 2;
+        out
     }
 
     fn unchanged_item() -> Output {
@@ -515,6 +526,7 @@ mod tests {
             )],
             failed: false,
             refused: false,
+            ..Closing::default()
         };
         let said = outcome(unchanged_item(), Vec::new(), synced, false);
         assert_eq!(said.exit_code(), 0);
@@ -535,6 +547,7 @@ mod tests {
             )],
             failed: false,
             refused: false,
+            ..Closing::default()
         };
         let both = outcome(refused, Vec::new(), synced, false);
         assert_eq!(both.exit_code(), 1);
@@ -567,6 +580,21 @@ mod tests {
             said.stderr_lines(&View::PLAIN),
             ["bilbo: the store stopped"]
         );
+        let mut refused = refused_after_the_way_back();
+        refused.items[0].path = PathBuf::from("/home/me/notes/b.md");
+        refused.items[0].forgotten = None;
+        let mut mixed = kept_one();
+        mixed.items.append(&mut refused.items);
+        let said = stopped(mixed, &Failure::Refused("the store stopped".to_owned()));
+        assert_eq!(
+            said.stderr_lines(&View::PLAIN),
+            ["bilbo: the store stopped"],
+            "a pipe gets the failure alone"
+        );
+        let shown = said.stderr_lines(&View::HUMAN);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert!(shown[0].contains("b.md"), "{shown:?}");
+        assert!(shown[1].contains("the store stopped"), "{shown:?}");
         let none = stopped(
             unchanged_item(),
             &Failure::Refused("the store stopped".to_owned()),

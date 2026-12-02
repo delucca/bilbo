@@ -1399,7 +1399,7 @@ fn a_close_that_fails_says_the_counts_and_keeps_the_other_lines_back() {
             bilbo_cli::console::closing::Closing {
                 messages: vec![Message::error("the close failed")],
                 failed: true,
-                refused: false,
+                ..Default::default()
             }
         },
         &bilbo_cli::labelled,
@@ -1460,5 +1460,19 @@ fn the_kept_again_line_is_held_back_when_the_store_fails_at_the_close() {
             .any(|line| line.starts_with("bilbo: cannot ")),
         "{:?}",
         run.stderr
+    );
+}
+
+#[test]
+fn a_ref_that_names_nothing_in_a_store_that_holds_none_says_nothing_is_kept_yet() {
+    let sandbox = Sandbox::new("forget_empty_store");
+    sandbox.refresh();
+    let missing = Id::from_bytes([9; 16]).to_string();
+    let none = sandbox.run(&["forget", &missing]);
+    assert_eq!(none.code, 1, "{:?}", none.stderr);
+    assert_eq!(none.stdout, "");
+    assert_eq!(
+        none.stderr,
+        [format!("bilbo: no entry {missing}: nothing is kept yet")]
     );
 }
