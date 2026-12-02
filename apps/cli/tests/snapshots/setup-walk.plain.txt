@@ -17,7 +17,8 @@
 │
 ●  An AI model can read your finished sessions and write notes about them for
 │  later sessions. If you say yes, bilbo sends the text of all your finished
-│  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.
+│  Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account
+│  you pick next.
 │
 ◇  Should a model write notes about your sessions?
 │  Yes
@@ -30,16 +31,15 @@
 ◇  Setup will ────────────────────────────────────────────────────────────────╮
 │                                                                             │
 │  Add bilbo to Claude Code and Antigravity                                   │
-│  Keep a copy of your Claude Code sessions on this machine                   │
-│  Leave Antigravity's sessions alone: bilbo can't read them yet              │
+│  Keep a copy of your Claude Code and Antigravity sessions on this machine   │
 │  Search your notes in ~/vault and ~/Field Notes, and never change them      │
 │  Save the notes your agents write in ~/.local/share/bilbo/notes             │
-│  Send text from your finished Claude Code sessions to Anthropic for AI      │
-│    notes                                                                    │
+│  Send text from your finished Claude Code and Antigravity sessions to       │
+│    Anthropic for AI notes                                                   │
 │  Use claude-sonnet-5-5 with your Claude Code login                          │
 │  Check every 10 minutes for new sessions and changes in your notes folders  │
-│  Check every 30 minutes for finished Claude Code sessions that still need   │
-│    notes                                                                    │
+│  Check every 30 minutes for finished Claude Code and Antigravity sessions   │
+│    that still need notes                                                    │
 │                                                                             │
 ├─────────────────────────────────────────────────────────────────────────────╯
 │

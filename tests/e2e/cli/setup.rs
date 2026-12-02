@@ -1896,7 +1896,8 @@ const WALK_SCREEN: [&str; 48] = [
     "│",
     "●  An AI model can read your finished sessions and write notes about them for",
     "│  later sessions. If you say yes, bilbo sends the text of all your finished",
-    "│  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.",
+    "│  Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account",
+    "│  you pick next.",
     "│",
     "◇  Should a model write notes about your sessions?",
     "│  Yes",
@@ -1909,16 +1910,15 @@ const WALK_SCREEN: [&str; 48] = [
     "◇  Setup will ────────────────────────────────────────────────────────────────╮",
     "│                                                                             │",
     "│  Add bilbo to Claude Code and Antigravity                                   │",
-    "│  Keep a copy of your Claude Code sessions on this machine                   │",
-    "│  Leave Antigravity's sessions alone: bilbo can't read them yet              │",
+    "│  Keep a copy of your Claude Code and Antigravity sessions on this machine   │",
     "│  Search your notes in ~/vault and ~/Field Notes, and never change them      │",
     "│  Save the notes your agents write in ~/.local/share/bilbo/notes             │",
-    "│  Send text from your finished Claude Code sessions to Anthropic for AI      │",
-    "│    notes                                                                    │",
+    "│  Send text from your finished Claude Code and Antigravity sessions to       │",
+    "│    Anthropic for AI notes                                                   │",
     "│  Use claude-sonnet-5-5 with your Claude Code login                          │",
     "│  Check every 10 minutes for new sessions and changes in your notes folders  │",
-    "│  Check every 30 minutes for finished Claude Code sessions that still need   │",
-    "│    notes                                                                    │",
+    "│  Check every 30 minutes for finished Claude Code and Antigravity sessions   │",
+    "│    that still need notes                                                    │",
     "│                                                                             │",
     "├─────────────────────────────────────────────────────────────────────────────╯",
     "│",
@@ -2023,7 +2023,7 @@ fn a_person_walks_the_screens_and_setup_does_as_answered() {
     assert_eq!(
         fs::read_to_string(world.config_file()).expect("the config"),
         format!(
-            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = false\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"{home}/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = \"{tools}/claude\"\n\n[[follow]]\npath = \"{home}/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"{home}/vault\"\nkind = \"markdown\"\n\n[[follow]]\npath = \"{home}/Field Notes\"\nkind = \"markdown\"\n\n[[follow]]\npath = \"{home}/.local/share/bilbo/notes\"\nkind = \"markdown\"\n"
+            "[setup.claude]\nenabled = true\n\n[setup.codex]\nenabled = false\n\n[setup.agy]\nenabled = true\n\n[setup]\nnotes = \"{home}/.local/share/bilbo/notes\"\n\n[derive]\nenabled = true\nall = [\"session\"]\n\n[llm]\nprovider = \"anthropic\"\n\n[llm.anthropic]\nvia = \"tool\"\n\n[llm.anthropic.tool]\nprogram = \"{tools}/claude\"\n\n[[follow]]\npath = \"{home}/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"{home}/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n[[follow]]\npath = \"{home}/vault\"\nkind = \"markdown\"\n\n[[follow]]\npath = \"{home}/Field Notes\"\nkind = \"markdown\"\n\n[[follow]]\npath = \"{home}/.local/share/bilbo/notes\"\nkind = \"markdown\"\n"
         )
     );
     assert_eq!(world.programs.log("codex"), Vec::<String>::new());
@@ -2615,6 +2615,49 @@ fn walked_first(name: &str) -> World {
 }
 
 #[test]
+fn a_walk_with_the_three_tools_keeps_antigravitys_sessions_too() {
+    let world = World::new("setup-pty-three-tools");
+    world.furnish();
+    let fixture = world.flag();
+    let plan = [
+        (&[TOOLS][..], keys(&[ENTER])),
+        (&[NOTES][..], keys(&[b"n"])),
+        (&[MODEL][..], keys(&[b"n"])),
+        (&[APPLY][..], keys(&[ENTER])),
+    ];
+    let talk = world.talk_in(&["setup", "--plugin", &fixture], &[], keyed(&plan), PERSON);
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let rows = shown(&talk);
+    for wanted in [
+        "│  Keep a copy of your Claude Code, Codex and Antigravity sessions on this  │",
+        "│    machine                                                                │",
+    ] {
+        assert!(rows.iter().any(|row| row == wanted), "{rows:#?}");
+    }
+    assert!(rows.iter().all(|row| !row.contains("Leave Antigravity")));
+    let home = world.home().display().to_string();
+    let config = fs::read_to_string(world.config_file()).expect("the config");
+    let followed: Vec<&str> = config
+        .lines()
+        .filter_map(|line| line.strip_prefix("path = "))
+        .collect();
+    assert_eq!(
+        followed[..3],
+        [
+            format!("\"{home}/.claude/projects\""),
+            format!("\"{home}/.codex/sessions\""),
+            format!("\"{home}/.gemini/antigravity-cli/brain\""),
+        ]
+    );
+    assert_eq!(config.matches("kind = \"session\"").count(), 3, "{config}");
+}
+
+#[test]
 fn a_second_run_shows_the_box_and_keeps_every_step() {
     let world = walked_first("setup-pty-second");
     let held = fs::read_to_string(world.config_file()).expect("config");
@@ -2963,6 +3006,8 @@ fn ask_starts_from_what_is_set_and_writes_the_one_answer_that_changed() {
             &[FOLDERS, "◼ ~/vault", "◼ ~/Field Notes", "◻ ~/Notes"][..],
             keys(&[ENTER]),
         ),
+        (&[MODEL, "◉ Yes / ○ No"][..], keys(&[ENTER])),
+        (&[ACCOUNT, "◉ Your Claude Code login"][..], keys(&[ENTER])),
         (&[APPLY][..], keys(&[ENTER])),
     ];
     let talk = world.talk_in(
@@ -3292,7 +3337,7 @@ fn a_block_taller_than_the_window_is_a_window_of_its_rows() {
             .expect("a row of the walk")
     };
     let apply = from("◇  Apply these changes?");
-    let mut want = vec!["│  10 lines above · make the window taller to see them".to_owned()];
+    let mut want = vec!["│  9 lines above · make the window taller to see them".to_owned()];
     want.extend(
         WALK_SCREEN[apply - 8..apply]
             .iter()

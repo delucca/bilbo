@@ -268,7 +268,7 @@ mod tests {
         let saved = save_with(&loaded, &added, &var, &mut |_| {}).expect("saves");
         assert!(matches!(saved, Saved::Added { .. }));
         let text = fs::read_to_string(&config).expect("the file");
-        let defaults = "[[follow]]\npath = \"/h/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.codex/sessions\"\nkind = \"session\"\n\n";
+        let defaults = "[[follow]]\npath = \"/h/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n";
         assert_eq!(text, format!("{old}\n{defaults}{}", table(&added)));
     }
 

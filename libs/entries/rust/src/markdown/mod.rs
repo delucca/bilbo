@@ -116,7 +116,12 @@ impl Kind for Markdown {
         Ok(ends)
     }
 
-    fn propose(&self, _path: &Path, bytes: &[u8], _kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+    fn propose(
+        &self,
+        _claim: &Claim,
+        bytes: &[u8],
+        _kept: &dyn Fn(&Path) -> Option<Id>,
+    ) -> Proposal {
         Proposal {
             id: std::str::from_utf8(bytes).ok().and_then(frontmatter::id),
             id_label: None,
@@ -407,7 +412,7 @@ mod tests {
     }
 
     fn propose(bytes: &[u8]) -> Proposal {
-        Markdown::default().propose(Path::new("/n/a.md"), bytes, &|_| {
+        Markdown::default().propose(&Claim::file(PathBuf::from("/n/a.md")), bytes, &|_| {
             Some(Id::from_bytes([7; 16]))
         })
     }

@@ -7634,3 +7634,54 @@ fn a_state_folder_that_is_taken_is_refused_and_keeps_what_it_holds() {
     assert_eq!(fs::read(&sentinel).expect("the sentinel stays"), b"kept");
     let _ = fs::remove_dir_all(&taken);
 }
+
+#[test]
+fn an_agy_session_is_due_as_a_claude_code_session_is() {
+    const P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+    const C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+    let brain = "sessions/agy/brain";
+    let sandbox = Sandbox::filled_with(
+        "derive-agy",
+        false,
+        &[
+            (
+                &format!("{brain}/{P}/.system_generated/logs/transcript_full.jsonl"),
+                include_bytes!(
+                    "../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl"
+                )
+                .to_vec(),
+            ),
+            (
+                &format!("{brain}/{C}/.system_generated/logs/transcript_full.jsonl"),
+                include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl")
+                    .to_vec(),
+            ),
+            (
+                &format!("{brain}/{P}/.system_generated/subagents/{C}.json"),
+                include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json")
+                    .to_vec(),
+            ),
+        ],
+    );
+    let provider = Provider::start(Vec::new());
+    sandbox.configure(&config(&provider.url(), ""));
+    let first = sandbox.session("8f2b6d4e");
+    let parent = sandbox.session(P);
+    let child = sandbox.of_kind("session", true)[0];
+    let run = sandbox.run(&["derive", "--dry-run", &first.to_string(), P, C]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let entries: Vec<&str> = run
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("entry\t"))
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            format!("entry\t{first}\tdue\t-\t0"),
+            format!("entry\t{parent}\tdue\t-\t0"),
+            format!("entry\t{child}\tleft out: belongs to another entry\t-\t0"),
+        ]
+    );
+    assert!(requests(&provider).is_empty());
+}

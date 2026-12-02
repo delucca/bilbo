@@ -14,9 +14,6 @@ use bilbo_store::entries::{
 use bilbo_store::id::{Id, Short};
 use bilbo_store::labels::{CaptureLabel, Labels, StoredLabels, Tag, Tagged, Tags};
 
-/// Claims `*.fake` and `*.fake.z` as one entry; the `.z` file holds a `z` byte, then the bytes;
-/// records end at `|`; `!` refuses; `id=` sets the id; `<name>.sub.fake` takes
-/// `<name>.fake` as its id label.
 pub struct FakeKind {
     pub refused: Vec<(PathBuf, String)>,
     pub overrun: bool,
@@ -68,9 +65,15 @@ impl FakeKind {
             return;
         };
         if claims.entries.iter().all(|claim| claim.label() != label) {
-            claims
-                .entries
-                .push(Claim::file(label.clone()).or(packed(&label)));
+            let claim = Claim::file(label.clone()).or(packed(&label));
+            let parent = label
+                .to_str()
+                .and_then(|path| path.strip_suffix(".sub.fake"))
+                .map(|stem| PathBuf::from(format!("{stem}.fake")));
+            claims.entries.push(match parent {
+                Some(parent) => claim.belonging_to(parent),
+                None => claim,
+            });
         }
     }
 }
@@ -138,16 +141,13 @@ impl Kind for FakeKind {
         self.promises
     }
 
-    fn propose(&self, label: &Path, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+    fn propose(&self, claim: &Claim, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
         let text = String::from_utf8_lossy(bytes);
         let id = text
             .split_once("id=")
             .and_then(|(_, rest)| rest.get(..26))
             .and_then(Id::parse);
-        let id_label = label
-            .to_str()
-            .and_then(|path| path.strip_suffix(".sub.fake"))
-            .and_then(|stem| kept(Path::new(&format!("{stem}.fake"))));
+        let id_label = claim.belongs_to().and_then(kept);
         Proposal { id, id_label }
     }
 }

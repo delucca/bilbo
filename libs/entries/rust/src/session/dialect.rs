@@ -1,13 +1,12 @@
 use crate::session::json::{self, Value};
-use crate::session::{claude, codex};
+use crate::session::{agy, claude, codex};
 
-/// Sniffed on each read and never stored, so it cannot go stale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dialect {
     ClaudeCode,
-    /// Claude-shaped entries that carry `role` and no `type`.
     Cursor,
     Codex,
+    Agy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +30,9 @@ pub fn sniff<'r>(records: impl IntoIterator<Item = &'r [u8]>, wide: usize) -> Op
 
 fn line(record: &[u8], wide: usize) -> Option<Evidence> {
     let value = json::parse(record, wide).filter(Value::is_dict)?;
-    codex::dialect(&value).or_else(|| claude::dialect(&value))
+    codex::dialect(&value)
+        .or_else(|| agy::dialect(&value))
+        .or_else(|| claude::dialect(&value))
 }
 
 #[cfg(test)]
@@ -45,6 +46,8 @@ mod tests {
         "../../fixtures/session/rollout-2026-11-06T09-10-00-019a4f2e-7c1d-7b3a-9e55-2d8c41f0a6b7.jsonl"
     );
     const CURSOR: &[u8] = include_bytes!("../../fixtures/session/cursor-session.jsonl");
+    const AGY: &[u8] = include_bytes!("../../fixtures/session/agy-conversation.jsonl");
+    const AGY_SUBAGENT: &[u8] = include_bytes!("../../fixtures/session/agy-subagent.jsonl");
     const NONE: &[u8] = include_bytes!("../../fixtures/session/not-a-session.jsonl");
 
     fn of(bytes: &[u8]) -> Option<Dialect> {
@@ -57,6 +60,36 @@ mod tests {
         assert_eq!(of(SUBAGENT), Some(Dialect::ClaudeCode));
         assert_eq!(of(CODEX), Some(Dialect::Codex));
         assert_eq!(of(CURSOR), Some(Dialect::Cursor));
+        assert_eq!(of(AGY), Some(Dialect::Agy));
+        assert_eq!(of(AGY_SUBAGENT), Some(Dialect::Agy));
+    }
+
+    #[test]
+    fn an_agy_line_is_asked_after_codexs_test_and_before_claude_codes() {
+        let agy = br#"{"type":"USER_INPUT","step_index":0,"content":"hello"}"#;
+        let with_payload =
+            br#"{"type":"USER_INPUT","step_index":0,"content":"hello","payload":{}}"#;
+        let no_step = br#"{"type":"USER_INPUT","content":"hello"}"#;
+        let silent = br#"{"type":"ERROR_MESSAGE","step_index":0}"#;
+        let claude_user = b"{\"type\":\"user\",\"message\":{\"content\":\"x\"}}\n";
+        assert_eq!(of(&[agy.as_slice(), b"\n"].concat()), Some(Dialect::Agy));
+        assert_eq!(
+            of(&[with_payload.as_slice(), b"\n"].concat()),
+            Some(Dialect::Codex)
+        );
+        assert_eq!(
+            of(&[no_step.as_slice(), b"\n"].concat()),
+            Some(Dialect::ClaudeCode)
+        );
+        assert_eq!(of(&[silent.as_slice(), b"\n"].concat()), Some(Dialect::Agy));
+        assert_eq!(
+            of(&[silent.as_slice(), b"\n", CODEX].concat()),
+            Some(Dialect::Codex)
+        );
+        assert_eq!(
+            of(&[claude_user.as_slice(), AGY].concat()),
+            Some(Dialect::ClaudeCode)
+        );
     }
 
     #[test]

@@ -3429,3 +3429,54 @@ fn every_other_standing_keeps_its_lines_with_a_log_that_fails() {
         "a search that failed: all of standard error in order, and nothing on standard output"
     );
 }
+
+#[test]
+fn in_reads_a_uuid_as_words_and_reaches_an_agy_conversation_by_its_capture_label() {
+    const P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+    const C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+    let sandbox = Sandbox::new("recall_in_agy");
+    let base = sandbox.dir.to_string_lossy().to_lowercase();
+    for word in ["brain", "garden", "3f9d2c1a"] {
+        assert!(
+            !base.contains(word),
+            "the scratch base holds {word}: {base}"
+        );
+    }
+    let generated = format!("sessions/agy/brain/{P}/.system_generated");
+    sandbox.write(
+        &format!("{generated}/logs/transcript_full.jsonl"),
+        include_bytes!("../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl"),
+    );
+    sandbox.write(
+        &format!("{generated}/subagents/{C}.json"),
+        include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json"),
+    );
+    sandbox.write(
+        &format!("sessions/agy/brain/{C}/.system_generated/logs/transcript_full.jsonl"),
+        include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl"),
+    );
+    sandbox.write(
+        "sessions/claude/p/3f9d2c1a-1111-4222-8333-444455556666.jsonl",
+        SESSIONS[1].1,
+    );
+    sandbox.remember(&["sessions"]);
+    for (value, kept) in [
+        ("3f9d2c1a", "bilbo: --in kept 3 entries"),
+        (P, "bilbo: --in kept 2 entries"),
+        ("brain", "bilbo: --in kept 2 entries"),
+        ("garden", "bilbo: --in kept 1 entry"),
+    ] {
+        let run = sandbox.run(&["recall", "--in", value, "bark", "mulch"]);
+        assert!(
+            run.stderr.iter().any(|line| line.starts_with(kept)),
+            "{value}: {:?}",
+            run.stderr
+        );
+        if value == "garden" {
+            for hit in hits(&run.stdout) {
+                let capture = capture_of(&sandbox, &hit);
+                assert!(!capture.contains(P) && !capture.contains(C), "{capture}");
+            }
+        }
+    }
+}

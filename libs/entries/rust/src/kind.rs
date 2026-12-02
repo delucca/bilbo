@@ -8,6 +8,7 @@ use crate::files::Files;
 pub struct Claim {
     label: PathBuf,
     files: Vec<PathBuf>,
+    belongs_to: Option<PathBuf>,
 }
 
 impl Claim {
@@ -16,6 +17,7 @@ impl Claim {
         Claim {
             files: vec![path.clone()],
             label: path,
+            belongs_to: None,
         }
     }
 
@@ -26,11 +28,21 @@ impl Claim {
     }
 
     #[must_use]
+    pub fn belonging_to(mut self, label: PathBuf) -> Claim {
+        self.belongs_to = Some(label);
+        self
+    }
+
+    #[must_use]
     pub fn label(&self) -> &Path {
         &self.label
     }
 
-    /// Never empty: the first that is a file is read.
+    #[must_use]
+    pub fn belongs_to(&self) -> Option<&Path> {
+        self.belongs_to.as_deref()
+    }
+
     #[must_use]
     pub fn files(&self) -> &[PathBuf] {
         &self.files
@@ -66,7 +78,6 @@ pub trait Kind {
     /// The entries under `target` this kind takes, in a stable order, one per label. `target` is
     /// canonical, or names a file that is gone in a canonical folder.
     fn claims(&self, files: &dyn Files, target: &Path) -> Claims;
-    /// What `file` holds once read: the entry's bytes.
     fn unpack(&self, _file: &Path, bytes: Vec<u8>) -> Result<Vec<u8>, Refusal> {
         Ok(bytes)
     }
@@ -74,7 +85,7 @@ pub trait Kind {
     /// keeps them.
     fn split(&self, bytes: &[u8]) -> Result<Vec<usize>, Refusal>;
     /// `kept` may know no entry: the id proposed never depends on it.
-    fn propose(&self, label: &Path, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal;
+    fn propose(&self, claim: &Claim, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal;
     fn withdraws_gone(&self) -> bool {
         false
     }
@@ -92,6 +103,17 @@ mod tests {
         let claim = Claim::file(PathBuf::from("/t/a.md"));
         assert_eq!(claim.label(), Path::new("/t/a.md"));
         assert_eq!(claim.files(), [PathBuf::from("/t/a.md")]);
+    }
+
+    #[test]
+    fn a_claim_says_which_label_its_entry_belongs_to() {
+        let plain = Claim::file(PathBuf::from("/t/a.md"));
+        assert_eq!(plain.belongs_to(), None);
+        assert_eq!(plain.clone().or(PathBuf::from("/t/a.z")).belongs_to(), None);
+        let given = plain.belonging_to(PathBuf::from("/t/main.jsonl"));
+        assert_eq!(given.belongs_to(), Some(Path::new("/t/main.jsonl")));
+        assert_eq!(given.label(), Path::new("/t/a.md"));
+        assert_eq!(given.files(), [PathBuf::from("/t/a.md")]);
     }
 
     #[test]

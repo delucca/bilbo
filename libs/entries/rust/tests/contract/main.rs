@@ -116,6 +116,14 @@ const FIXTURES: &[(&str, &[u8])] = &[
         ),
     ),
     (
+        "agy",
+        include_bytes!("../../fixtures/session/agy-conversation.jsonl"),
+    ),
+    (
+        "agy, subagent",
+        include_bytes!("../../fixtures/session/agy-subagent.jsonl"),
+    ),
+    (
         "codex, long",
         include_bytes!(
             "../../fixtures/session/rollout-2026-11-07T08-00-00-019a5b3c-2d4e-7f60-8a1b-3c5d7e9f0a2b.jsonl"

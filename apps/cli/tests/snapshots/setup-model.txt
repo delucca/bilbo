@@ -1,6 +1,7 @@
 i  An AI model can read your finished sessions and write notes about them for
 |  later sessions. If you say yes, bilbo sends the text of all your finished
-|  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.
+|  Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account
+|  you pick next.
 |
 ?  Should a model write notes about your sessions?
 |  ( ) Yes / (*) No

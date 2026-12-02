@@ -36,7 +36,8 @@ fn each_key_shows_the_source_that_won_a_variable_over_the_file_over_the_default(
              store.wait = \"10s\" (default)\n\
              store.poll = \"20ms\" (default)\n\
              follow = [{{ path = \"{home}/.claude/projects\", kind = \"session\" }}, \
-             {{ path = \"{home}/.codex/sessions\", kind = \"session\" }}] (default)\n\
+             {{ path = \"{home}/.codex/sessions\", kind = \"session\" }}, \
+             {{ path = \"{home}/.gemini/antigravity-cli/brain\", kind = \"session\" }}] (default)\n\
              remember.editor = \"\" (default)\n\
              read.budget = 7000 (default)\n\
              read.outline_width = 100 (default)\n\

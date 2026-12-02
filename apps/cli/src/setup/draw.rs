@@ -630,7 +630,9 @@ mod tests {
         let rows: Vec<String> = render(&s, &plain_view()).open;
         let at = rows
             .iter()
-            .position(|l| l.contains("Send text from your finished Claude Code and Codex"))
+            .position(|l| {
+                l.contains("Send text from your finished Claude Code, Codex and Antigravity")
+            })
             .expect("the long line");
         assert!(rows[at].ends_with('│'));
         assert!(rows[at + 1].starts_with("│    "));

@@ -496,10 +496,10 @@ fn to_model(mut s: State) -> State {
         return to_plan(s);
     }
     if !sessions.any() {
-        let text = if s.on().iter().any(|word| *word != "agy") {
-            texts::NO_SESSIONS_KEPT
-        } else {
+        let text = if s.on().is_empty() {
             texts::NO_SESSIONS
+        } else {
+            texts::NO_SESSIONS_KEPT
         };
         add(&mut s, info(&[text.to_owned()]));
         return to_plan(s);
@@ -1769,8 +1769,8 @@ mod tests {
                 "
 ●  An AI model can read your finished sessions and write notes about them for
 │  later sessions. If you say yes, bilbo sends the text of all your finished
-│  Claude Code and Codex sessions to Anthropic or OpenAI, with the account you
-│  pick next.
+│  Claude Code, Codex and Antigravity sessions to Anthropic or OpenAI, with the
+│  account you pick next.
 │
 ◈  Should a model write notes about your sessions?
 │  ○ Yes / ◉ No
@@ -1832,19 +1832,30 @@ mod tests {
             kept(&["down", " ", "enter", "n"])[1..],
             [
                 "later sessions. If you say yes, bilbo sends the text of all your finished",
-                "Claude Code sessions to Anthropic or OpenAI, with the account you pick next."
+                "Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account",
+                "you pick next."
             ]
         );
         assert_eq!(
-            kept(&[" ", "enter", "n"])[2],
-            "Codex sessions to Anthropic or OpenAI, with the account you pick next."
+            kept(&[" ", "enter", "n"])[2..],
+            [
+                "Codex and Antigravity sessions to Anthropic or OpenAI, with the account you",
+                "pick next."
+            ]
+        );
+        assert_eq!(
+            kept(&["down", " ", "down", " ", "enter", "n"])[1..],
+            [
+                "later sessions. If you say yes, bilbo sends the text of all your finished",
+                "Claude Code sessions to Anthropic or OpenAI, with the account you pick next."
+            ]
         );
         let both = kept(&["enter", "n"]);
         assert_eq!(
             both[2..],
             [
-                "Claude Code and Codex sessions to Anthropic or OpenAI, with the account you",
-                "pick next."
+                "Claude Code, Codex and Antigravity sessions to Anthropic or OpenAI, with the",
+                "account you pick next."
             ]
         );
         assert!(both.iter().all(|l| l.chars().count() + 3 <= 80));
@@ -1861,13 +1872,13 @@ mod tests {
     #[test]
     fn no_session_kept_skips_the_model_part() {
         let m = world();
-        let s = m.go(&[" ", "down", " ", "enter", "n"]);
+        let s = m.go(&[" ", "down", " ", "down", " ", "enter", "n"]);
         assert_eq!(s.q, Q::Apply);
         assert!(history(&s).iter().all(|l| !l.contains("Should a model")));
         let frame = crate::setup::draw::render(&s, &crate::console::view::View::HUMAN);
         assert_eq!(
             frame.open[0],
-            "\u{1b}[34m●\u{1b}[39m  Neither Claude Code nor Codex is checked, so setup skips the AI notes part."
+            "\u{1b}[34m●\u{1b}[39m  No tool is checked, so setup skips the AI notes part."
         );
     }
 
@@ -2512,10 +2523,14 @@ mod rules {
 
         let mut quiet = m.now(false);
         quiet.model.variable = Some("BILBO_LLM_PROVIDER".to_owned());
-        let s = go(&m, quiet.clone(), &[" ", "down", " ", "enter", "n"]);
+        let s = go(
+            &m,
+            quiet.clone(),
+            &[" ", "down", " ", "down", " ", "enter", "n"],
+        );
         let said = whole(&s).join("\n");
         assert!(
-            said.contains("Neither Claude Code nor Codex is checked"),
+            said.contains("No tool is checked, so setup skips the AI notes part."),
             "{said}"
         );
         assert!(!said.contains("BILBO_LLM_PROVIDER"));
@@ -2885,7 +2900,7 @@ mod rules {
             "└  enter continue · leave it empty to keep the current key command"
         );
         assert!(done.contains(&"│  Kept the current key command".to_owned()));
-        assert!(lines.contains(&"Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes".to_owned()));
+        assert!(lines.contains(&"Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes".to_owned()));
         assert_eq!(hands, Some(plan::Hands::Keep));
         let (footer, done, after, lines, hands) = both("openai", &own_for_anthropic);
         assert_eq!(footer, "└  enter continue · leave it empty to add it later");
@@ -2968,7 +2983,7 @@ mod rules {
                 &"Check every minute for new sessions and changes in your notes folders".to_owned()
             ) || one.contains(&"Check for new sessions every minute".to_owned())
         );
-        assert!(one.contains(&"Check every minute for finished Claude Code and Codex sessions that still need notes".to_owned()));
+        assert!(one.contains(&"Check every minute for finished Claude Code, Codex and Antigravity sessions that still need notes".to_owned()));
         let long = line(&|n| n.refresh = 90, &["enter", "n", "n"]);
         assert!(long.contains(&"Check for new sessions every 90 minutes".to_owned()));
         let none = line(&|n| n.notes = None, &["enter", "n", "n"]);
@@ -3217,8 +3232,15 @@ mod rules {
     fn the_follow_list_is_said_from_the_inputs() {
         let m = world();
         let plain = go(&m, m.now(false), &["enter", "n", "n"]);
-        assert_eq!(plan::sessions(&plain).names, ["Claude Code", "Codex"]);
-        let off = go(&m, m.now(false), &[" ", "down", " ", "enter", "n"]);
+        assert_eq!(
+            plan::sessions(&plain).names,
+            ["Claude Code", "Codex", "Antigravity"]
+        );
+        let off = go(
+            &m,
+            m.now(false),
+            &[" ", "down", " ", "down", " ", "enter", "n"],
+        );
         assert!(!plan::sessions(&off).any());
         *m.suggestions.borrow_mut() = Some(Vec::new());
         let declared = |tables: Vec<Table>, ask: bool| {
@@ -3420,11 +3442,10 @@ mod rules {
             ]
         );
         assert_eq!(
-            plan::lines(&s)[..3],
+            plan::lines(&s)[..2],
             [
                 "Add bilbo to Claude Code and Antigravity".to_owned(),
                 "Keep a copy of your Codex sessions on this machine".to_owned(),
-                "Leave Antigravity's sessions alone: bilbo can't read them yet".to_owned()
             ]
         );
         let single = go(
@@ -3566,6 +3587,10 @@ mod rules {
                         Some("session".to_owned())
                     ),
                     (
+                        at("/Users/you/.gemini/antigravity-cli/brain"),
+                        Some("session".to_owned())
+                    ),
+                    (
                         at("/Users/you/.local/share/bilbo/notes"),
                         Some("markdown".to_owned())
                     )
@@ -3575,8 +3600,7 @@ mod rules {
                 plan::lines(&s),
                 [
                     "Add bilbo to Claude Code and Antigravity",
-                    "Keep a copy of your Claude Code sessions on this machine",
-                    "Leave Antigravity's sessions alone: bilbo can't read them yet",
+                    "Keep a copy of your Claude Code and Antigravity sessions on this machine",
                     "Save the notes your agents write in ~/.local/share/bilbo/notes",
                     "Send nothing to a model",
                     "Check for new sessions every 10 minutes",
@@ -3734,7 +3758,7 @@ mod rules {
             n.model.all = vec!["session".to_owned()];
             n.model.in_force = InForce::Api("anthropic");
         });
-        assert!(config.contains(&"Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes".to_owned()));
+        assert!(config.contains(&"Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes".to_owned()));
         assert!(config.contains(&"Use claude-sonnet-5-5 with your Anthropic API key".to_owned()));
         assert!(!config.contains(&nothing));
         assert!(
@@ -3754,12 +3778,12 @@ mod rules {
             },
             &[],
         );
-        assert!(person.contains(&"Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes".to_owned()));
+        assert!(person.contains(&"Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes".to_owned()));
         assert!(person.contains(&"Use claude-sonnet-5-5 with your Anthropic API key".to_owned()));
         assert!(!person.contains(&nothing));
 
         let send =
-            "Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes"
+            "Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes"
                 .to_owned();
         let usage = "Use claude-sonnet-5-5 with your Anthropic API key".to_owned();
         let nothing_line = vec![nothing.clone()];
@@ -3834,8 +3858,7 @@ mod rules {
                 .cloned()
                 .collect()
         };
-        let send =
-            "Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes";
+        let send = "Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes";
         let usage = "Use claude-sonnet-5-5 with your Anthropic API key";
         let strings =
             |items: &[&str]| -> Vec<String> { items.iter().map(|s| (*s).to_owned()).collect() };
@@ -3918,7 +3941,7 @@ mod rules {
 
         let provider = "Anthropic";
         let ses =
-            "Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes"
+            "Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes"
                 .to_owned();
         let usage2 = "Use claude-sonnet-5-5 with your Anthropic API key".to_owned();
         for scope in [true, false] {
@@ -3972,7 +3995,7 @@ mod rules {
                         let expected_timer = if nothing {
                             "Check for new sessions every 10 minutes".to_owned()
                         } else if scope {
-                            "Check every 30 minutes for finished Claude Code and Codex sessions that still need notes".to_owned()
+                            "Check every 30 minutes for finished Claude Code, Codex and Antigravity sessions that still need notes".to_owned()
                         } else {
                             "Check every 30 minutes for selected text that still needs AI notes"
                                 .to_owned()
@@ -4119,17 +4142,58 @@ mod rules {
     }
 
     #[test]
+    fn the_models_question_is_skipped_with_the_sentence_for_what_is_checked() {
+        let m = world();
+        let none = go(
+            &m,
+            m.now(false),
+            &[" ", "down", " ", "down", " ", "enter", "n"],
+        );
+        assert_eq!(none.q, Q::Apply);
+        assert!(
+            whole(&none)
+                .contains(&"●  No tool is checked, so setup skips the AI notes part.".to_owned())
+        );
+        assert!(
+            history(&none)
+                .iter()
+                .all(|row| !row.contains("Should a model"))
+        );
+        let mut ask = m.now(true);
+        ask.declares = true;
+        ask.tables = vec![table("/Users/you/Notes", Some("markdown"))];
+        for tool in &mut ask.tools {
+            tool.found = tool.word == "agy";
+        }
+        let left = go(&m, ask, &["enter", "enter", "enter"]);
+        assert_eq!(left.q, Q::Apply);
+        assert!(
+            whole(&left).contains(
+                &"●  bilbo isn't set to keep any sessions, so setup skips the AI notes part."
+                    .to_owned()
+            )
+        );
+        assert!(
+            history(&left)
+                .iter()
+                .all(|row| !row.contains("Should a model"))
+        );
+    }
+
+    #[test]
     fn what_is_said_of_sessions_follows_the_list() {
         let m = world();
         let say = |now: super::Now, keys: &[&str]| {
             let s = go(&m, now, keys);
             (s.clone(), whole(&s).join("\n"))
         };
-        let (_, first) = say(m.now(false), &[" ", "down", " ", "enter", "n"]);
-        assert!(first.contains(
-            "●  Neither Claude Code nor Codex is checked, so setup skips the AI notes part."
-        ));
-        let first_state = go(&m, m.now(false), &[" ", "down", " ", "enter", "n"]);
+        let (_, first) = say(m.now(false), &[" ", "down", " ", "down", " ", "enter", "n"]);
+        assert!(first.contains("●  No tool is checked, so setup skips the AI notes part."));
+        let first_state = go(
+            &m,
+            m.now(false),
+            &[" ", "down", " ", "down", " ", "enter", "n"],
+        );
         let mut second = m.now(false);
         second.declares = true;
         second.tables = plan::follows(&first_state).list;
@@ -4142,7 +4206,7 @@ mod rules {
         assert_eq!(again_state.q, Q::Apply);
         assert_eq!(
             whole(&again_state)[0],
-            "●  Neither Claude Code nor Codex is checked, so setup skips the AI notes part."
+            "●  No tool is checked, so setup skips the AI notes part."
         );
         assert!(again_state.model.is_none());
         let mut left = m.now(true);

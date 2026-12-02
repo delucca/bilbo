@@ -8,23 +8,23 @@
   "questions": 143,
   "partial": false,
   "headline": {
-    "query": 0.6026761453680486,
-    "prompt": 0.6232217698568908,
-    "gold": 1.0,
-    "random": 0.019314651543883933
+    "query": 0.6108904332221893,
+    "prompt": 0.6329608915833942,
+    "gold": 0.9995416430747661,
+    "random": 0.021797418222234202
   },
   "classes": {
     "overview": {
       "n": 27,
       "weight": 85,
-      "query": 0.41358024691358025,
-      "misled_query": 0.2857142857142857,
+      "query": 0.4012345679012346,
+      "misled_query": 0.42857142857142855,
       "stale_n_query": 7,
       "prompt": 0.454320987654321,
       "misled_prompt": 0.42857142857142855,
       "stale_n_prompt": 7,
       "gold": 1.0,
-      "random": 0.043827160493827164
+      "random": 0.05308641975308642
     },
     "status": {
       "n": 21,
@@ -32,7 +32,7 @@
       "query": 0.4444444444444445,
       "misled_query": 0.0,
       "stale_n_query": 2,
-      "prompt": 0.2777777777777778,
+      "prompt": 0.30158730158730157,
       "misled_prompt": 0.5,
       "stale_n_prompt": 2,
       "gold": 1.0,
@@ -41,7 +41,7 @@
     "decision": {
       "n": 16,
       "weight": 54,
-      "query": 0.8125,
+      "query": 0.84375,
       "misled_query": 0.0,
       "stale_n_query": 4,
       "prompt": 0.8958333333333334,
@@ -65,22 +65,22 @@
     "procedure": {
       "n": 26,
       "weight": 34,
-      "query": 0.6228632478632478,
+      "query": 0.6185897435897435,
       "misled_query": 0.0,
       "stale_n_query": 1,
       "prompt": 0.6506410256410257,
       "misled_prompt": 0.0,
       "stale_n_prompt": 1,
-      "gold": 1.0,
+      "gold": 0.9957264957264957,
       "random": 0.07051282051282051
     },
     "fact": {
       "n": 18,
       "weight": 38,
-      "query": 0.7222222222222222,
+      "query": 0.7777777777777778,
       "misled_query": 0.0,
       "stale_n_query": 2,
-      "prompt": 0.6666666666666666,
+      "prompt": 0.7222222222222222,
       "misled_prompt": 0.0,
       "stale_n_prompt": 2,
       "gold": 1.0,
@@ -1290,7 +1290,7 @@
       "misled": null
     },
     "monkd300-006": {
-      "score": 1.0,
+      "score": 0.8888888888888888,
       "present": [
         "f1",
         "f2",
@@ -1299,8 +1299,7 @@
         "f5",
         "f6",
         "f7",
-        "f8",
-        "f9"
+        "f8"
       ],
       "facts": 9,
       "misled": null
@@ -1607,8 +1606,9 @@
       "misled": null
     },
     "kimi-cli-007": {
-      "score": 0.25,
+      "score": 0.5,
       "present": [
+        "f1",
         "f3"
       ],
       "facts": 4,
@@ -2367,7 +2367,7 @@
   },
   "misled": {
     "query": {
-      "misled": 2,
+      "misled": 3,
       "of": 17
     },
     "prompt": {

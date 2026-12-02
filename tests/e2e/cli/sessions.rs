@@ -85,6 +85,13 @@ fn main_session(scratch: &Scratch) -> PathBuf {
     ))
 }
 
+fn skipped_agy(scratch: &Scratch) -> String {
+    format!(
+        "bilbo: skipped {}: no such file or folder\n",
+        scratch.path("home/.gemini/antigravity-cli/brain")
+    )
+}
+
 pub(crate) fn first(run: &Run) -> &str {
     run.stdout.lines().next().unwrap_or_default()
 }
@@ -136,14 +143,24 @@ fn a_grown_session_appends_only_its_new_lines() {
 }
 
 #[test]
-fn refresh_with_no_follow_declared_runs_the_two_default_follows() {
+fn refresh_with_no_follow_declared_runs_the_three_default_follows() {
     let scratch = harness("refresh_defaults");
+    write_brain(&scratch.dir);
     let run = scratch.run(&["refresh"]);
     assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+    assert_eq!(first(&run), counts(6, 0, 0, 0, 0));
+    let run = scratch.run(&["refresh"]);
+    assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+    assert_eq!(first(&run), counts(0, 0, 0, 6, 0));
+}
+
+#[test]
+fn a_home_with_no_agy_folder_skips_that_follow_and_says_so() {
+    let scratch = harness("refresh_no_agy");
+    let run = scratch.run(&["refresh"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(first(&run), counts(4, 0, 0, 0, 0));
-    let run = scratch.run(&["refresh"]);
-    assert_eq!((run.code, run.stderr.as_str()), (0, ""));
-    assert_eq!(first(&run), counts(0, 0, 0, 4, 0));
+    assert_eq!(run.stderr, skipped_agy(&scratch));
 }
 
 #[test]
@@ -205,6 +222,7 @@ fn follow_saves_the_target_in_the_config_file_after_the_defaults() {
             "# mine\n[store]\ncompression = 3\n\n\
              [[follow]]\npath = \"{home}/.claude/projects\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{home}/.codex/sessions\"\nkind = \"session\"\n\n\
+             [[follow]]\npath = \"{home}/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{notes}\"\nkind = \"markdown\"\n"
         )
     );
@@ -299,7 +317,7 @@ fn the_index_follows_a_refresh_over_a_session_that_grew() {
         .expect("grow");
     let bare = scratch.run(&["refresh"]);
     assert_eq!(bare.code, 0, "{}", bare.stderr);
-    assert_eq!(bare.stderr, "");
+    assert_eq!(bare.stderr, skipped_agy(&scratch));
     assert_eq!(first(&bare), counts(0, 1, 0, 3, 0));
     let grown = payload(&scratch);
     assert!(seq(&grown) > seq(&lines), "{grown:?}");
@@ -327,7 +345,10 @@ fn a_refresh_that_finds_the_store_held_exits_0_at_once_asks_for_one_more_run_and
     assert_eq!((run.code, run.stdout.as_str()), (0, ""));
     assert_eq!(
         run.stderr,
-        "bilbo: another bilbo is writing the store; requested another pass over the follows\n"
+        format!(
+            "{}bilbo: another bilbo is writing the store; requested another pass over the follows\n",
+            skipped_agy(&scratch)
+        )
     );
     assert_eq!(
         fs::metadata(state.join("store.again")).expect("flag").len(),
@@ -365,6 +386,7 @@ fn follow_creates_a_config_file_that_is_missing() {
         format!(
             "[[follow]]\npath = \"{home}/.claude/projects\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{home}/.codex/sessions\"\nkind = \"session\"\n\n\
+             [[follow]]\npath = \"{home}/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n\
              [[follow]]\npath = \"{notes}\"\nkind = \"markdown\"\n"
         )
     );
@@ -511,7 +533,10 @@ fn a_session_whose_file_is_gone_stays_in_recall() {
     .expect("the harness removes the rollout");
 
     let run = scratch.run(&["refresh"]);
-    assert_eq!((run.code, run.stderr.as_str()), (0, ""));
+    assert_eq!(
+        (run.code, run.stderr.as_str()),
+        (0, skipped_agy(&scratch).as_str())
+    );
     assert_eq!(first(&run), counts(0, 0, 0, 4, 0));
     assert_eq!(
         run.stdout.lines().nth(1),
@@ -580,5 +605,111 @@ fn a_packed_rollout_that_replaces_a_plain_one_stays_the_same_entry() {
         read.stdout.lines().any(|line| line == "generation: 1"),
         "{}",
         read.stdout
+    );
+}
+
+const AGY_P: &str = "3f9d2c1a-6b7e-4f50-8a21-9c4d5e6f7a8b";
+const AGY_C: &str = "1a7c0e5d-2b3f-4c68-9d70-1e2f3a4b5c6d";
+const AGY_CONVERSATION: &str =
+    include_str!("../../../libs/entries/rust/fixtures/session/agy-conversation.jsonl");
+const AGY_DIGEST: &str = "digest.markdown.floor = 0\ndigest.session.floor = 0\ndigest.note.floor = 0\ndigest.session.old_after = \"36500d\"\ndigest.session.subagents = false\ndigest.session.parts = false\ndigest.note.width = 300\ndigest.summary.enabled = true\ndigest.markdown.most = 6\ndigest.session.most = 6\ndigest.note.most = 6\n";
+
+fn write_brain(dir: &Path) {
+    let brain = dir.join("home/.gemini/antigravity-cli/brain");
+    for (path, bytes) in [
+        (
+            brain.join(format!(
+                "{AGY_P}/.system_generated/logs/transcript_full.jsonl"
+            )),
+            AGY_CONVERSATION.as_bytes(),
+        ),
+        (
+            brain.join(format!(
+                "{AGY_C}/.system_generated/logs/transcript_full.jsonl"
+            )),
+            include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.jsonl"),
+        ),
+        (
+            brain.join(format!("{AGY_P}/.system_generated/subagents/{AGY_C}.json")),
+            include_bytes!("../../../libs/entries/rust/fixtures/session/agy-subagent.json"),
+        ),
+    ] {
+        fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+        fs::write(path, bytes).expect("a fixture");
+    }
+}
+
+#[test]
+fn an_agy_brain_folder_is_kept_read_recalled_and_digested() {
+    let scratch = Scratch::new("agy_end_to_end");
+    write_brain(&scratch.dir);
+    scratch.config(&super::scratch::closed(&format!(
+        "{AGY_DIGEST}\n[[follow]]\npath = \"~/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n"
+    )));
+    let run = scratch.run(&["refresh"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(first(&run), counts(2, 0, 0, 0, 0));
+    let parent = scratch.run(&["read", AGY_P]);
+    assert_eq!(parent.code, 0, "{}", parent.stderr);
+    assert!(
+        parent.stdout.contains("\nkind: session\n"),
+        "{}",
+        parent.stdout
+    );
+    let child = scratch.run(&["read", AGY_C]);
+    assert_eq!(child.code, 0, "{}", child.stderr);
+    assert!(
+        child
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("label: bilbo:")),
+        "{}",
+        child.stdout
+    );
+    let found = scratch.run(&["recall", "bark mulch"]);
+    assert_eq!(found.code, 0, "{}", found.stderr);
+    let (reference, lines) = first(&found)
+        .strip_prefix("=== ")
+        .and_then(|header| header.split_once('\t'))
+        .expect("a hit's header with its tab");
+    let lines: usize = lines
+        .split(' ')
+        .next()
+        .and_then(|count| count.parse().ok())
+        .expect("a line count");
+    assert!(lines > 0, "{}", found.stdout);
+    let reference = reference.to_owned();
+    let read = scratch.run(&["read", &reference]);
+    assert_eq!(read.code, 0, "{}", read.stderr);
+    let prompt = br#"{"session_id":"11111111-2222-4333-8444-555555555555","prompt":"bark mulch bags shed north bed"}"#;
+    let listed = scratch.run_with_input(&["digest"], prompt);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(
+        first(&listed).starts_with("sessions: 1 may bear on this prompt"),
+        "{}",
+        listed.stdout
+    );
+    let step = format!("{}\n", AGY_CONVERSATION.lines().next().expect("a record"));
+    fs::write(scratch.dir.join("transcript.jsonl"), &step).expect("a transcript");
+    let input = serde_json::json!({
+        "conversationId": AGY_P,
+        "transcriptPath": scratch.path("transcript.jsonl"),
+        "invocationNum": 0,
+    })
+    .to_string();
+    let own = scratch.run_with_input(&["digest", "--agy"], input.as_bytes());
+    assert_eq!(
+        (own.code, own.stdout.as_str(), own.stderr.as_str()),
+        (0, "", "")
+    );
+    let scoped = scratch.run(&["recall", "--in", "brain", "bark mulch"]);
+    assert_eq!(scoped.code, 0, "{}", scoped.stderr);
+    assert!(
+        scoped
+            .stderr
+            .lines()
+            .any(|line| line.starts_with("bilbo: --in kept 2 entries")),
+        "{}",
+        scoped.stderr
     );
 }

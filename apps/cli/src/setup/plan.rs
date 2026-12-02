@@ -330,9 +330,6 @@ pub fn lines(s: &State) -> Vec<String> {
     } else {
         out.push(texts::NO_NEW_SESSIONS.to_owned());
     }
-    if on.contains(&"agy") {
-        out.push(texts::LEAVE_AGY.to_owned());
-    }
     if !folders.is_empty() {
         out.push(texts::search_notes(&folders));
     }
@@ -553,7 +550,8 @@ mod tests {
 │
 ●  An AI model can read your finished sessions and write notes about them for
 │  later sessions. If you say yes, bilbo sends the text of all your finished
-│  Claude Code sessions to Anthropic or OpenAI, with the account you pick next.
+│  Claude Code and Antigravity sessions to Anthropic or OpenAI, with the account
+│  you pick next.
 │
 ◇  Should a model write notes about your sessions?
 │  Yes
@@ -568,16 +566,15 @@ mod tests {
 ◇  Setup will ────────────────────────────────────────────────────────────────╮
 │                                                                             │
 │  Add bilbo to Claude Code and Antigravity                                   │
-│  Keep a copy of your Claude Code sessions on this machine                   │
-│  Leave Antigravity's sessions alone: bilbo can't read them yet              │
+│  Keep a copy of your Claude Code and Antigravity sessions on this machine   │
 │  Search your notes in ~/vault and ~/Field Notes, and never change them      │
 │  Save the notes your agents write in ~/.local/share/bilbo/notes             │
-│  Send text from your finished Claude Code sessions to Anthropic for AI      │
-│    notes                                                                    │
+│  Send text from your finished Claude Code and Antigravity sessions to       │
+│    Anthropic for AI notes                                                   │
 │  Use claude-sonnet-5-5 with your Claude Code login                          │
 │  Check every 10 minutes for new sessions and changes in your notes folders  │
-│  Check every 30 minutes for finished Claude Code sessions that still need   │
-│    notes                                                                    │
+│  Check every 30 minutes for finished Claude Code and Antigravity sessions   │
+│    that still need notes                                                    │
 │                                                                             │
 ├─────────────────────────────────────────────────────────────────────────────╯
 │
@@ -676,8 +673,7 @@ mod tests {
             strings(&[
                 "Add bilbo to Claude Code, Codex and Antigravity",
                 "Allow Codex to run the plugin's two commands automatically",
-                "Keep a copy of your Claude Code and Codex sessions on this machine",
-                "Leave Antigravity's sessions alone: bilbo can't read them yet",
+                "Keep a copy of your Claude Code, Codex and Antigravity sessions on this machine",
                 "Save the notes your agents write in ~/.local/share/bilbo/notes",
                 "Send nothing to a model",
                 "Check for new sessions every 10 minutes",
@@ -695,14 +691,14 @@ mod tests {
         );
         assert_eq!(
             plan(&[" ", "enter", "n", "n"])[2],
-            "Keep a copy of your Codex sessions on this machine"
+            "Keep a copy of your Codex and Antigravity sessions on this machine"
         );
         assert_eq!(
-            plan(&["enter", "y", "enter", "n", "n"])[4],
+            plan(&["enter", "y", "enter", "n", "n"])[3],
             "Search your notes in ~/vault and ~/Notes, and never change them"
         );
         assert_eq!(
-            plan(&["enter", "y", "down", " ", "enter", "n", "n"])[4],
+            plan(&["enter", "y", "down", " ", "enter", "n", "n"])[3],
             "Search your notes in ~/vault, and never change them"
         );
         let three = plan(&[
@@ -717,13 +713,80 @@ mod tests {
             "n",
         ]);
         assert_eq!(
-            three[4],
+            three[3],
             "Search your notes in 3 folders, and never change them"
         );
         assert_eq!(
             three[three.len() - 1],
             "Check every 10 minutes for new sessions and changes in your notes folders"
         );
+    }
+
+    #[test]
+    fn the_box_keeps_antigravitys_sessions_as_the_other_tools() {
+        assert!(
+            plan(&[" ", "down", " ", "enter", "n", "n"])
+                .contains(&"Keep a copy of your Antigravity sessions on this machine".to_owned())
+        );
+        assert!(
+            plan(&["enter", "n", "n"])
+                .iter()
+                .all(|line| !line.starts_with("Leave Antigravity"))
+        );
+    }
+
+    #[test]
+    fn a_declared_list_gains_antigravitys_table_only_when_its_box_is_written() {
+        use std::path::PathBuf;
+
+        use super::follows;
+        use crate::setup::machine::go;
+        use crate::setup::screen::{Decided, Table};
+
+        let m = Machine::new(Flags::default());
+        let table = |path: &str| Table {
+            path: PathBuf::from(path),
+            kind: Some("session".to_owned()),
+            folder: true,
+            guarded: false,
+        };
+        let two = vec![
+            table("/Users/you/.claude/projects"),
+            table("/Users/you/.codex/sessions"),
+        ];
+        let three = [
+            two.clone(),
+            vec![table("/Users/you/.gemini/antigravity-cli/brain")],
+        ]
+        .concat();
+        let decided = |ask: bool, agy_on: bool, agy_set: bool| {
+            let mut now = m.now(ask);
+            now.notes = None;
+            now.declares = true;
+            now.tables = two.clone();
+            for tool in &mut now.tools {
+                let agy = tool.word == "agy";
+                tool.enabled = !agy || agy_on;
+                tool.switch = if agy && !agy_set {
+                    Decided::Undecided
+                } else {
+                    Decided::Set
+                };
+            }
+            now
+        };
+        let kept = follows(&go(&m, decided(true, true, true), &["enter"]));
+        assert_eq!((kept.owed, kept.list), (false, two.clone()));
+        let added = follows(&go(
+            &m,
+            decided(true, false, true),
+            &["down", "down", " ", "enter"],
+        ));
+        assert_eq!((added.owed, added.list), (true, three.clone()));
+        let plain = follows(&go(&m, decided(false, true, true), &[]));
+        assert_eq!((plain.owed, plain.list), (false, two.clone()));
+        let first = follows(&go(&m, decided(false, true, false), &["enter"]));
+        assert_eq!((first.owed, first.list), (true, three));
     }
 
     #[test]
@@ -747,7 +810,7 @@ mod tests {
         let login = plan(&["enter", "n", "y", "enter"]);
         let at = login
             .iter()
-            .position(|l| l == "Send text from your finished Claude Code and Codex sessions to Anthropic for AI notes")
+            .position(|l| l == "Send text from your finished Claude Code, Codex and Antigravity sessions to Anthropic for AI notes")
             .expect("the sessions line");
         assert_eq!(
             login[at + 1],
@@ -756,15 +819,15 @@ mod tests {
         assert_eq!(
             login.last().map(String::as_str),
             Some(
-                "Check every 30 minutes for finished Claude Code and Codex sessions that still need notes"
+                "Check every 30 minutes for finished Claude Code, Codex and Antigravity sessions that still need notes"
             )
         );
         assert!(plan(&[" ", "enter", "n", "y", "enter"]).contains(
-            &"Send text from your finished Codex sessions to Anthropic for AI notes".to_owned()
+            &"Send text from your finished Codex and Antigravity sessions to Anthropic for AI notes".to_owned()
         ));
         assert!(
             plan(&["down", " ", "enter", "n", "y", "enter"]).contains(
-                &"Send text from your finished Claude Code sessions to Anthropic for AI notes"
+                &"Send text from your finished Claude Code and Antigravity sessions to Anthropic for AI notes"
                     .to_owned()
             )
         );
@@ -778,13 +841,13 @@ mod tests {
         let at = keyed
             .iter()
             .position(|l| {
-                l == "Send text from your finished Claude Code sessions to Anthropic for AI notes"
+                l == "Send text from your finished Claude Code and Antigravity sessions to Anthropic for AI notes"
             })
             .expect("the sessions line");
         assert_eq!(
             keyed[at..at + 3],
             [
-                "Send text from your finished Claude Code sessions to Anthropic for AI notes",
+                "Send text from your finished Claude Code and Antigravity sessions to Anthropic for AI notes",
                 "Use claude-sonnet-5-5 with your Anthropic API key",
                 "Save your Anthropic API key in your macOS keychain"
             ]
@@ -796,10 +859,10 @@ mod tests {
             || l.starts_with("Check every 30")));
         let openai = plan(&["enter", "n", "y", "up", "enter", "k", "enter"]);
         for line in [
-            "Send text from your finished Claude Code and Codex sessions to OpenAI for AI notes",
+            "Send text from your finished Claude Code, Codex and Antigravity sessions to OpenAI for AI notes",
             "Use gpt-6.1-sol with your OpenAI API key",
             "Save your OpenAI API key in your macOS keychain",
-            "Check every 30 minutes for finished Claude Code and Codex sessions that still need notes",
+            "Check every 30 minutes for finished Claude Code, Codex and Antigravity sessions that still need notes",
         ] {
             assert!(openai.contains(&line.to_owned()), "{line}");
         }

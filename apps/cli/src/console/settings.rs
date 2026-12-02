@@ -115,13 +115,12 @@ pub const EDITOR: Key<OsString> = Key {
     show: |text| quote(&text.to_string_lossy()),
 };
 
-/// The composition root's: its default names a kind, which only the registry may.
 pub const FOLLOW: Key<Vec<Follow>> = Key {
     about: About {
         name: "follow",
         variable: None,
         default: Default::Toml(
-            r#"[{ path = "~/.claude/projects", kind = "session" }, { path = "~/.codex/sessions", kind = "session" }]"#,
+            r#"[{ path = "~/.claude/projects", kind = "session" }, { path = "~/.codex/sessions", kind = "session" }, { path = "~/.gemini/antigravity-cli/brain", kind = "session" }]"#,
         ),
         allowed: "a list of [[follow]] tables, each with a path and an optional kind",
         doc: "What bilbo refresh keeps up with: each folder or file, and the kind that runs there, else the one detected.",
@@ -130,7 +129,7 @@ pub const FOLLOW: Key<Vec<Follow>> = Key {
     show: |list| show_follows(list),
 };
 
-pub const FOLLOW_TOOLS: [&str; 2] = ["claude", "codex"];
+pub const FOLLOW_TOOLS: [&str; 3] = ["claude", "codex", "agy"];
 
 pub const DIGEST_MARKDOWN_MOST: Key<usize> = Key {
     about: About {
@@ -1421,6 +1420,7 @@ mod tests {
             [
                 (PathBuf::from("/h/.claude/projects"), "claude"),
                 (PathBuf::from("/h/.codex/sessions"), "codex"),
+                (PathBuf::from("/h/.gemini/antigravity-cli/brain"), "agy"),
             ]
         );
     }
@@ -2476,7 +2476,7 @@ mod tests {
     }
 
     #[test]
-    fn the_follows_are_the_two_defaults_until_the_file_declares_one() {
+    fn the_follows_are_the_three_defaults_until_the_file_declares_one() {
         let env = [("HOME", "/h"), ("BILBO_CONFIG", "/c.toml")];
         let defaults = settings(&env, &[("/c.toml", "")]).expect("defaults");
         assert_eq!(
@@ -2484,6 +2484,7 @@ mod tests {
             [
                 follow("/h/.claude/projects", Some("session")),
                 follow("/h/.codex/sessions", Some("session")),
+                follow("/h/.gemini/antigravity-cli/brain", Some("session")),
             ]
         );
         assert_eq!(defaults.follow.origin, Origin::Default);
