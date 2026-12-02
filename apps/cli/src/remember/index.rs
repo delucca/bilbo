@@ -37,6 +37,7 @@ pub fn update(
         Ok(Plan::Work(work)) => work,
         Err(error) => return failed(&describe(&error)),
     };
+    indexing.progress.indexing();
     let mut updated = Updated::default();
     match work.rebuilds() {
         Some(Reason::Unmade) if work.entries() as u64 > kept => {

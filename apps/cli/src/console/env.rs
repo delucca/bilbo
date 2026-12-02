@@ -19,7 +19,7 @@ pub struct Env {
     pub stdin: Box<dyn Read>,
     pub who: Who,
     pub program: Option<PathBuf>,
-    pub terminal: Option<Box<dyn Terminal>>,
+    pub terminal: Option<Rc<dyn Terminal>>,
     /// Written to stderr at once, not after the run.
     pub notice: Box<dyn FnMut(&Message)>,
 }

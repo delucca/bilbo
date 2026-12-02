@@ -1240,6 +1240,81 @@ fn a_dry_run_whose_scope_cannot_be_trusted_ends_after_kinds_in_every_view() {
     assert!(requests(&provider).is_empty());
 }
 
+fn masked(text: &str, id: &str) -> String {
+    let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).count();
+    let tens = |text: &str| -> Option<usize> {
+        let mut at = digits(text);
+        if at == 0 {
+            return None;
+        }
+        if text[at..].starts_with('.') && digits(&text[at + 1..]) > 0 {
+            at += 1 + digits(&text[at + 1..]);
+        }
+        Some(at)
+    };
+    let two_parts = |text: &str, first: char, second: char| -> Option<usize> {
+        let whole = digits(text);
+        if whole == 0 || !text[whole..].starts_with(first) {
+            return None;
+        }
+        let rest = &text[whole + 1..];
+        let more = rest.strip_prefix(' ')?;
+        let minor = digits(more);
+        (minor > 0 && more[minor..].starts_with(second)).then(|| whole + 1 + 1 + minor + 1)
+    };
+    let span = |rest: &str| -> Option<usize> {
+        if let Some(length) = two_parts(rest, 'm', 's').or_else(|| two_parts(rest, 'h', 'm')) {
+            return Some(length);
+        }
+        let whole = tens(rest)?;
+        let unit = rest[whole..].chars().next()?;
+        matches!(unit, 's' | 'm' | 'h').then_some(whole + 1)
+    };
+    let mut out = text.replace(id, "01JC5Q3V7XKM4P8R2T6W9YB0DE");
+    if let Some(at) = out.find(" out in ") {
+        let from = at + " out in ".len();
+        if let Some(length) = span(&out[from..]) {
+            out.replace_range(from..from + length, "2.0s");
+        }
+    }
+    if let Some(line) = out.find("tokens in ")
+        && let Some(at) = out[line..].rfind("seconds ")
+    {
+        let from = line + at + "seconds ".len();
+        let length = digits(&out[from..]);
+        if length > 0 {
+            out.replace_range(from..from + length, "2");
+        }
+    }
+    out
+}
+
+#[test]
+fn the_span_substitution_replaces_a_duration_in_place_and_keeps_every_other_byte() {
+    for (before, after) in [
+        (
+            "100 tokens in, 20 tokens out in 0.1s\n",
+            "100 tokens in, 20 tokens out in 2.0s\n",
+        ),
+        ("x out in 2m 5s\n", "x out in 2.0s\n"),
+        ("x out in 1h 4m\n", "x out in 2.0s\n"),
+        ("x out in 48s\r\n", "x out in 2.0s\r\n"),
+        ("x out in 0.1s 2s\n", "x out in 2.0s 2s\n"),
+        ("x out in 0.1s", "x out in 2.0s"),
+        (
+            "tokens in 1, tokens out 2, seconds 48\r\n",
+            "tokens in 1, tokens out 2, seconds 2\r\n",
+        ),
+        (
+            "tokens in 1, tokens out 2, seconds 48 extra",
+            "tokens in 1, tokens out 2, seconds 2 extra",
+        ),
+        ("x out in 3 foo\n", "x out in 3 foo\n"),
+    ] {
+        assert_eq!(masked(before, "ID"), after, "{before:?}");
+    }
+}
+
 #[test]
 fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() {
     use bilbo_cli::console::view::View;
@@ -1267,61 +1342,14 @@ fn a_run_whose_answer_held_three_notes_has_them_dropped_at_replay_and_says_so() 
     release.release();
     let (human, plain, code) = running.join().expect("the run");
     let id = first.to_string();
-    let masked = |text: &str| -> String {
-        let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).count();
-        let unit = |text: &str| {
-            text.chars()
-                .next()
-                .is_some_and(|c| matches!(c, 's' | 'm' | 'h'))
-        };
-        let span = |rest: &str| -> Option<usize> {
-            let mut at = digits(rest);
-            if at == 0 {
-                return None;
-            }
-            if rest[at..].starts_with('.') && digits(&rest[at + 1..]) > 0 {
-                at += 1 + digits(&rest[at + 1..]);
-            }
-            if !unit(&rest[at..]) {
-                return None;
-            }
-            at += 1;
-            if rest[at..].starts_with(' ') && digits(&rest[at + 1..]) > 0 {
-                let more = at + 1 + digits(&rest[at + 1..]);
-                if unit(&rest[more..]) {
-                    at = more + 1;
-                }
-            }
-            Some(at)
-        };
-        let mut out = String::new();
-        for line in text.replace(&id, "01JC5Q3V7XKM4P8R2T6W9YB0DE").lines() {
-            let mut line = line.to_owned();
-            if let Some(at) = line.find(" out in ") {
-                let from = at + " out in ".len();
-                if let Some(length) = span(&line[from..]) {
-                    line.replace_range(from..from + length, "2.0s");
-                }
-            }
-            if line.starts_with("tokens in ")
-                && let Some(at) = line.rfind("seconds ")
-            {
-                let from = at + "seconds ".len();
-                let length = digits(&line[from..]);
-                if length > 0 {
-                    line.replace_range(from..from + length, "2");
-                }
-            }
-            out.push_str(&line);
-            out.push('\n');
-        }
-        out
-    };
     assert_eq!(
-        masked(&human),
+        masked(&human, &id),
         include_str!("snapshots/derive-dropped.human.ansi")
     );
-    assert_eq!(masked(&plain), include_str!("snapshots/derive-dropped.txt"));
+    assert_eq!(
+        masked(&plain, &id),
+        include_str!("snapshots/derive-dropped.txt")
+    );
     assert_eq!(code, 0);
     assert!(spool_names(&sandbox).is_empty());
 }
@@ -2151,6 +2179,111 @@ fn a_run_whose_tokenizer_is_gone_after_its_first_replay_wrote_says_what_it_wrote
     );
     let (_, generation, records) = sandbox.notes_of(first).expect("notes");
     assert_eq!((generation, records.len()), (Generation(1), 2));
+    assert!(requests(&provider).is_empty());
+}
+
+#[test]
+fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_for_a_person() {
+    use bilbo_cli::console::closing::Closing;
+    use bilbo_cli::console::message::Message;
+    use bilbo_cli::console::streams::{Emit, plan_outcome};
+    use bilbo_cli::console::view::View;
+    let _together = together();
+    let sandbox = Sandbox::filled("derive-pending-untrusted", false);
+    let provider = Provider::start(Vec::new());
+    let first = sandbox.session(FIRST);
+    sandbox.configure(&only(first, &provider.url()));
+    spooled(&sandbox, &kept_block(&sandbox, first));
+    let vars = sandbox.vars();
+    let settings = settings::load(
+        &|name| vars.get(name).cloned(),
+        &|path| fs::read(path),
+        &bilbo_cli::kind_keys(),
+        &bilbo_cli::provider_keys(),
+    )
+    .expect("settings");
+    let readers = bilbo_cli::readers(&settings).expect("the readers");
+    let rendering = bilbo_cli::rendering(&settings).expect("the rendering");
+    let disk = |cache: &Path| bilbo_cli::index(cache, &settings.search);
+    let indexing = bilbo_cli::indexing(
+        &settings,
+        &readers,
+        &rendering,
+        &runner::shared_tokenizer,
+        &disk,
+    );
+    let committed = |cache: &Path| bilbo_cli::lookup(cache, &settings.search);
+    let note = bilbo_cli::notes();
+    let hand = bilbo_cli::derive::Hand {
+        readers: &readers,
+        tokenizer: indexing.tokenizer,
+        lookup: &committed,
+        chunk: indexing.request.chunk,
+        render: &rendering,
+        format: bilbo_derive::view::Format {
+            kind: note.kind,
+            write: &note.line,
+            read: &note.paragraph,
+        },
+        writer: &|var, named| bilbo_cli::model(&settings, var, named),
+        progress: bilbo_cli::console::progress::Progress::quiet(),
+        finish: &|store, _, _| {
+            drop(store);
+            Closing {
+                messages: vec![
+                    Message::warning("refused /notes/big.md: it is too large").for_person(),
+                ],
+                ..Closing::default()
+            }
+        },
+    };
+    let mut env = Env {
+        terminal: None,
+        var: Rc::new(move |name| vars.get(name).cloned()),
+        stdin: Box::new(io::empty()),
+        who: Who::Nobody,
+        program: None,
+        notice: Box::new(|_| {}),
+    };
+    let args = bilbo_cli::derive::Args {
+        dry_run: false,
+        redo: false,
+        calls: None,
+        entries: Vec::new(),
+    };
+    let outcome = bilbo_cli::derive::run(&bilbo_cli::bilbo(), &args, &mut env, &settings, &hand)
+        .expect("an outcome");
+    assert_eq!(outcome.exit_code(), 1);
+    let stderr = |view: &View| -> Vec<String> {
+        plan_outcome(&outcome, view, view)
+            .writes
+            .into_iter()
+            .filter_map(|emit| match emit {
+                Emit::Stderr(line) => Some(line),
+                Emit::Stdout(_) => None,
+            })
+            .collect()
+    };
+    let person = stderr(&View::HUMAN);
+    assert_eq!(
+        person[0], "\x1b[33m▲\x1b[39m  refused /notes/big.md: it is too large",
+        "{person:?}"
+    );
+    assert!(
+        person[1].contains("the index is behind the store"),
+        "the untrusted scope after the refusal: {person:?}"
+    );
+    let piped = stderr(&View::PLAIN);
+    assert!(
+        piped.iter().all(|line| !line.contains("big.md")),
+        "{piped:?}"
+    );
+    assert!(
+        piped
+            .iter()
+            .any(|line| line.contains("the index is behind the store")),
+        "{piped:?}"
+    );
     assert!(requests(&provider).is_empty());
 }
 

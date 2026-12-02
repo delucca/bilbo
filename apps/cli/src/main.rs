@@ -71,7 +71,7 @@ fn main() -> ExitCode {
     ExitCode::from(streams::execute(&plan, &err, &mut perform))
 }
 
-fn persons_terminal(err: &view::View) -> Option<Box<dyn Terminal>> {
+fn persons_terminal(err: &view::View) -> Option<std::rc::Rc<dyn Terminal>> {
     let device = |fd: BorrowedFd<'_>| {
         if !rustix::termios::isatty(fd) {
             return None;
@@ -102,7 +102,7 @@ fn persons_terminal(err: &view::View) -> Option<Box<dyn Terminal>> {
         }),
         *err,
     );
-    Some(Box::new(tty))
+    Some(std::rc::Rc::new(tty))
 }
 
 fn perform(write: &Emit) -> Result<(), Failure> {

@@ -123,7 +123,12 @@ impl Terminal for Scripted {
         Ok(())
     }
 
-    fn spin(&self, _every: Duration, _text: &str) -> io::Result<Box<dyn Spinning>> {
+    fn spin(
+        &self,
+        _every: Duration,
+        _wait: Option<Duration>,
+        _text: &str,
+    ) -> io::Result<Box<dyn Spinning>> {
         Ok(Box::new(Turning))
     }
 

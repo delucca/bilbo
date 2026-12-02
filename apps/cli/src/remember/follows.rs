@@ -14,7 +14,9 @@ use crate::console::env::Env;
 use crate::console::indexing::Indexing;
 use crate::console::message::{Message, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
+use crate::console::progress::Progress as Showing;
 use crate::console::settings::Settings;
+use crate::console::text::count;
 
 /// Said instead of the store's Busy text, which says less.
 const BUSY: &str = "another bilbo is writing the store; requested another pass over the follows";
@@ -54,6 +56,16 @@ impl<'k> Pass<'k> {
         }
     }
 
+    pub fn claimed(&self) -> u64 {
+        self.planned
+            .iter()
+            .map(|planned| match planned {
+                Planned::Ready(_, plan) => plan.claims.len() as u64,
+                _ => 0,
+            })
+            .sum()
+    }
+
     pub fn keep(&self, entries: &mut dyn Entries) -> Result<Vec<Output>, remember::Error> {
         follows::keep(&self.planned, &Disk, entries)
     }
@@ -75,7 +87,19 @@ pub fn run(
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
+    run_with(env, settings, kinds, indexing, settings.store.options())
+}
+
+pub fn run_with(
+    env: &mut Env,
+    settings: &Settings,
+    kinds: &[Box<dyn Kind>],
+    indexing: &Indexing<'_>,
+    store: Options,
+) -> Result<Outcome, Failure> {
+    looking(&indexing.progress, &settings.follow.value);
     let pass = Pass::plan(&settings.follow.value, kinds);
+    keeping(&indexing.progress, &pass);
     let mut diagnostics = pass.messages.clone();
     let layout = settings.layout();
     if let Err(error) = Store::check(&layout) {
@@ -83,7 +107,7 @@ pub fn run(
     }
     let options = Options {
         held: Held::Flag,
-        ..settings.store.options()
+        ..store
     };
     let notice = &mut env.notice;
     let mut store = match Store::open(&layout, options, &mut |n| notice(&notice_message(&n))) {
@@ -143,6 +167,7 @@ pub fn finish(
     notice: &mut dyn FnMut(&Message),
     kept: u64,
 ) -> Closing {
+    let before = indexing.progress.saying();
     let mut index = (indexing.index)(store.cache());
     let updated = update(
         &store,
@@ -168,6 +193,7 @@ pub fn finish(
     let mut messages = updated.messages;
     messages.append(&mut closing.messages);
     closing.messages = messages;
+    indexing.progress.say_again(before);
     closing.refused |= updated.refused;
     closing
 }
@@ -182,6 +208,7 @@ pub fn close(
     notice: &mut dyn FnMut(&Message),
     mut progress: Progress,
 ) -> Closing {
+    let before = indexing.progress.saying();
     let mut closing = Closing::default();
     let mut said = Vec::new();
     loop {
@@ -189,7 +216,9 @@ pub fn close(
             Ok(Closed::Released) => break,
             Ok(Closed::Again(again)) => {
                 store = *again;
+                looking(&indexing.progress, follows);
                 let mut pass = Pass::plan(follows, kinds);
+                keeping(&indexing.progress, &pass);
                 closing.messages.append(&mut pass.messages);
                 closing.refused |= pass.failed;
                 let mut outputs = Vec::new();
@@ -230,7 +259,22 @@ pub fn close(
             closing.messages.splice(at..at, lines);
         }
     }
+    indexing.progress.say_again(before);
     closing
+}
+
+fn looking(progress: &Showing, follows: &[Follow]) {
+    progress.phase(&format!(
+        "looking for files in {}",
+        count(follows.len() as u64, "follow", "follows")
+    ));
+}
+
+fn keeping(progress: &Showing, pass: &Pass<'_>) {
+    progress.phase(&format!(
+        "keeping {}",
+        count(pass.claimed(), "file", "files")
+    ));
 }
 
 fn again_failed(error: &remember::Error, outputs: &[Output], closing: &mut Closing) {

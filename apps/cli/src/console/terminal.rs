@@ -75,7 +75,12 @@ pub trait Spinning {
 pub trait Terminal {
     fn open(&self, escape: Duration) -> io::Result<Box<dyn Session>>;
     fn print(&self, lines: &[String]) -> io::Result<()>;
-    fn spin(&self, every: Duration, text: &str) -> io::Result<Box<dyn Spinning>>;
+    fn spin(
+        &self,
+        every: Duration,
+        wait: Option<Duration>,
+        text: &str,
+    ) -> io::Result<Box<dyn Spinning>>;
     fn view(&self) -> View;
 }
 
@@ -206,8 +211,14 @@ impl Terminal for Tty {
         output.write_all(text.as_bytes())
     }
 
-    fn spin(&self, every: Duration, text: &str) -> io::Result<Box<dyn Spinning>> {
+    fn spin(
+        &self,
+        every: Duration,
+        wait: Option<Duration>,
+        text: &str,
+    ) -> io::Result<Box<dyn Spinning>> {
         let (_, mut output) = self.files()?;
+        let wait_end = Instant::now() + wait.unwrap_or(Duration::ZERO);
         let view = self.view;
         let (send, receive) = mpsc::channel::<Turn>();
         let (ready, started) = mpsc::channel::<Option<io::Error>>();
@@ -216,6 +227,7 @@ impl Terminal for Tty {
             .name("spinner".to_owned())
             .spawn(move || {
                 let mut failed: Option<io::Error> = None;
+                let mut drawn = false;
                 let (mut turn, mut text) = (0usize, first);
                 let mut draw = |text: &str, turn: &mut usize, failed: &mut Option<io::Error>| {
                     if failed.is_some() {
@@ -238,23 +250,31 @@ impl Terminal for Tty {
                     };
                     *failed = output.write_all(line.as_bytes()).err();
                 };
-                draw(&text, &mut turn, &mut failed);
+                let first = spinner_turn(Instant::now(), wait_end, every, &text);
+                if first.draw.is_some() {
+                    draw(&text, &mut turn, &mut failed);
+                    drawn = true;
+                }
+                let mut sleep = first.sleep;
                 let _ = ready.send(
                     failed
                         .as_ref()
                         .map(|error| io::Error::new(error.kind(), error.to_string())),
                 );
                 loop {
-                    match receive.recv_timeout(every) {
-                        Ok(Turn::Say(said)) => {
-                            text = said;
-                            draw(&text, &mut turn, &mut failed);
-                        }
-                        Err(RecvTimeoutError::Timeout) => draw(&text, &mut turn, &mut failed),
+                    match receive.recv_timeout(sleep) {
+                        Ok(Turn::Say(said)) => text = said,
+                        Err(RecvTimeoutError::Timeout) => {}
                         Ok(Turn::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     }
+                    let next = spinner_turn(Instant::now(), wait_end, every, &text);
+                    if next.draw.is_some() {
+                        draw(&text, &mut turn, &mut failed);
+                        drawn = true;
+                    }
+                    sleep = next.sleep;
                 }
-                (output, failed)
+                (output, failed, drawn)
             })?;
         match started.recv() {
             Ok(None) => {}
@@ -276,6 +296,32 @@ impl Terminal for Tty {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Beat<'a> {
+    pub draw: Option<&'a str>,
+    pub sleep: Duration,
+}
+
+/// What the spinner's thread does at an instant: nothing is drawn before the wait's end, and from
+/// then on the latest text is drawn at once and the mark turns at the pace.
+pub fn spinner_turn<'a>(
+    now: Instant,
+    wait_end: Instant,
+    pace: Duration,
+    latest: &'a str,
+) -> Beat<'a> {
+    if now < wait_end {
+        return Beat {
+            draw: None,
+            sleep: wait_end - now,
+        };
+    }
+    Beat {
+        draw: Some(latest).filter(|text| !text.is_empty()),
+        sleep: pace,
+    }
+}
+
 enum Turn {
     Say(String),
     Stop,
@@ -283,7 +329,7 @@ enum Turn {
 
 struct Spinner {
     send: mpsc::Sender<Turn>,
-    thread: Option<JoinHandle<(File, Option<io::Error>)>>,
+    thread: Option<JoinHandle<(File, Option<io::Error>, bool)>>,
 }
 
 impl Spinning for Spinner {
@@ -302,10 +348,14 @@ impl Spinner {
         let Some(thread) = self.thread.take() else {
             return Ok(());
         };
-        let (mut output, failed) = thread
+        let (mut output, failed, drawn) = thread
             .join()
             .map_err(|_| io::Error::other("the spinner stopped by itself"))?;
-        let erased = output.write_all(format!("{LINE_START}{ERASE_LINE}").as_bytes());
+        let erased = if drawn {
+            output.write_all(format!("{LINE_START}{ERASE_LINE}").as_bytes())
+        } else {
+            Ok(())
+        };
         match failed {
             Some(error) => Err(error),
             None => erased,
@@ -554,6 +604,44 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::is_persons;
+
+    #[test]
+    fn the_first_frame_is_the_latest_text_at_the_waits_end() {
+        use std::time::{Duration, Instant};
+
+        use super::{Beat, spinner_turn};
+        let start = Instant::now();
+        let after = |millis: u64| start + Duration::from_millis(millis);
+        let pace = Duration::from_millis(100);
+        let end = after(500);
+        assert_eq!(
+            spinner_turn(after(0), end, pace, "A"),
+            Beat {
+                draw: None,
+                sleep: Duration::from_millis(500)
+            }
+        );
+        for (at, left) in [(100, 400), (300, 200), (499, 1)] {
+            assert_eq!(
+                spinner_turn(after(at), end, pace, "B"),
+                Beat {
+                    draw: None,
+                    sleep: Duration::from_millis(left)
+                },
+                "{at}"
+            );
+        }
+        assert_eq!(
+            spinner_turn(after(500), end, pace, "B"),
+            Beat {
+                draw: Some("B"),
+                sleep: pace
+            }
+        );
+        assert_eq!(spinner_turn(after(530), end, pace, "C").draw, Some("C"));
+        assert_eq!(spinner_turn(after(600), end, pace, "C").sleep, pace);
+        assert_eq!(spinner_turn(after(600), end, pace, "").draw, None);
+    }
 
     #[test]
     fn only_one_terminal_that_can_draw_is_a_persons() {

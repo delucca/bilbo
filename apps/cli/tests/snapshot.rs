@@ -2632,6 +2632,7 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     let settings = defaults();
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
     let files = Watching::of(Memory::new().folder("/"));
+    let second = Watching::of(Memory::new().folder("/"));
     let follow = |path: &str, kind: Option<&str>| bilbo_entries::follows::Follow {
         path: PathBuf::from(path),
         kind: kind.map(str::to_owned),
@@ -2667,7 +2668,14 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
             follow("/", Some("pdf")),
         ],
         &kinds,
-        &files,
+        &second,
+    );
+    assert!(
+        second
+            .asked()
+            .contains(&PathBuf::from("/bilbo-no-such-folder/notes")),
+        "the second planning asked its own files for the missing path: {:?}",
+        second.asked()
     );
     let troubled = bilbo_cli::remember::follows::outcome(&[], odd.messages.clone(), odd.failed);
     assert_eq!(

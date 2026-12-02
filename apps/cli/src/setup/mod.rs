@@ -1416,12 +1416,12 @@ fn asking(
         let (_, notes) = extras(args, seen, &source)?;
         preflight(seen, env, hand, &decided(&notes), true).map(|_| ())
     };
-    let spin = first.settings.setup.spin.value;
+    let spin = first.settings.spin.value;
     let spinner = if typed {
         let text = texts::spin_key(&plan::place(&state));
         Some(
             terminal
-                .spin(spin, &text)
+                .spin(spin, None, &text)
                 .map_err(|e| terminal_failure(&e))?,
         )
     } else {
@@ -1510,7 +1510,7 @@ fn asking(
     };
     erased.map_err(|e| terminal_failure(&e))?;
     let spinner = terminal
-        .spin(spin, texts::SPIN_NOTES)
+        .spin(spin, None, texts::SPIN_NOTES)
         .map_err(|e| terminal_failure(&e))?;
     let made = Rc::new(Cell::new(false));
     let ran = {
@@ -1926,9 +1926,9 @@ mod tests {
             let loaded = settings::load(&*var, &simulated, &kinds, &providers).expect("settings");
             let mut env = Env {
                 var,
-                terminal: found
-                    .terminal
-                    .map(|terminal| Box::new(terminal.clone()) as Box<dyn Terminal>),
+                terminal: found.terminal.map(|terminal| {
+                    std::rc::Rc::new(terminal.clone()) as std::rc::Rc<dyn Terminal>
+                }),
                 notice: {
                     let said = Rc::clone(found.said);
                     Box::new(move |message| said.borrow_mut().extend(message.plain_lines()))
@@ -2136,7 +2136,7 @@ mod tests {
         let env = |who| Env {
             who,
             terminal: matches!(who, Who::Person)
-                .then(|| Box::new(Scripted::new(Vec::new())) as Box<dyn Terminal>),
+                .then(|| std::rc::Rc::new(Scripted::new(Vec::new())) as std::rc::Rc<dyn Terminal>),
             ..Env::quiet()
         };
         for (words, who, reason) in [

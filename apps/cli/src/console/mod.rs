@@ -9,6 +9,7 @@ pub mod keys;
 pub mod message;
 pub mod outcome;
 pub mod private;
+pub mod progress;
 pub mod reading;
 pub mod settings;
 pub mod streams;

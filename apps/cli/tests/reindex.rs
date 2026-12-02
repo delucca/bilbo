@@ -994,6 +994,16 @@ impl Index for Watched {
 }
 
 #[test]
+fn a_filtered_notice_stays_filtered_in_a_pipe() {
+    let sandbox = Sandbox::filled("filtered");
+    let run = sandbox.run(&["reindex"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    for line in &run.stderr {
+        assert!(!line.contains("rebuilt the catalog"), "{line}");
+    }
+}
+
+#[test]
 fn a_reindex_holds_the_store_from_the_catalog_to_the_commit_and_a_refresh_leaves_at_once() {
     let sandbox = Sandbox::filled("holds");
     fs::write(

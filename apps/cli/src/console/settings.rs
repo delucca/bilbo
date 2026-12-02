@@ -381,12 +381,14 @@ const LISTS: [&About; 11] = [
     &DIGEST_SUMMARY_ENABLED.about,
 ];
 
-const PATHS: [&About; 5] = [
+const PATHS: [&About; 7] = [
     &ROOT.about,
     &STATE.about,
     &CACHE.about,
     &TEMP.about,
     &TERMINAL_ESCAPE.about,
+    &TERMINAL_SPIN.about,
+    &TERMINAL_SPIN_AFTER.about,
 ];
 
 pub type KindKey = Key<usize>;
@@ -438,7 +440,6 @@ pub fn keys(kind: &[&'static KindKey], groups: &[&'static Group]) -> Vec<&'stati
             &SETUP_KEY_SERVICE.about,
             &SETUP_COMPLETE_MOST.about,
             &SETUP_COMPLETE_NAMES.about,
-            &SETUP_SPIN.about,
         ])
         .chain(bilbo_setup::keys::ABOUT)
         .chain(kind.iter().map(|key| &key.about))
@@ -737,15 +738,27 @@ pub const TERMINAL_ESCAPE: Key<Duration> = Key {
     show: |length| duration::show(*length),
 };
 
-pub const SETUP_SPIN: Key<Duration> = Key {
+pub const TERMINAL_SPIN: Key<Duration> = Key {
     about: About {
-        name: "setup.spin",
-        variable: Some("BILBO_SETUP_SPIN"),
+        name: "terminal.spin",
+        variable: Some("BILBO_TERMINAL_SPIN"),
         default: Default::Toml(r#""100ms""#),
         allowed: "between 10ms and 1s",
-        doc: "How often the mark turns beside the step bilbo setup is running.",
+        doc: "How often the mark turns beside what bilbo is doing.",
     },
     parse: |value| within(value, Duration::from_millis(10)..=Duration::from_secs(1)),
+    show: |length| duration::show(*length),
+};
+
+pub const TERMINAL_SPIN_AFTER: Key<Duration> = Key {
+    about: About {
+        name: "terminal.spin_after",
+        variable: Some("BILBO_TERMINAL_SPIN_AFTER"),
+        default: Default::Toml(r#""500ms""#),
+        allowed: "between 0ms and 1m",
+        doc: "How long a run works before it shows what it is doing. A shorter run shows nothing. bilbo setup shows its steps at once.",
+    },
+    parse: |value| within(value, Duration::ZERO..=Duration::from_secs(60)),
     show: |length| duration::show(*length),
 };
 
@@ -778,7 +791,6 @@ pub struct Setup {
     pub key_service: Resolved<String>,
     pub complete_most: Resolved<usize>,
     pub complete_names: Resolved<usize>,
-    pub spin: Resolved<Duration>,
 }
 
 pub fn folder_variables() -> Vec<&'static str> {
@@ -805,6 +817,8 @@ pub struct Settings {
     pub cache: Resolved<PathBuf>,
     pub temp: Resolved<PathBuf>,
     pub escape: Resolved<Duration>,
+    pub spin: Resolved<Duration>,
+    pub spin_after: Resolved<Duration>,
     pub store: keys::Section,
     pub follow: Resolved<Vec<Follow>>,
     pub remember_editor: Resolved<OsString>,
@@ -858,6 +872,8 @@ impl Settings {
             CACHE.shown(&self.cache),
             TEMP.shown(&self.temp),
             TERMINAL_ESCAPE.shown(&self.escape),
+            TERMINAL_SPIN.shown(&self.spin),
+            TERMINAL_SPIN_AFTER.shown(&self.spin_after),
         ];
         shown.extend(self.store.shown());
         shown.push(FOLLOW.shown(&self.follow));
@@ -905,7 +921,6 @@ impl Settings {
             SETUP_KEY_SERVICE.shown(&self.setup.key_service),
             SETUP_COMPLETE_MOST.shown(&self.setup.complete_most),
             SETUP_COMPLETE_NAMES.shown(&self.setup.complete_names),
-            SETUP_SPIN.shown(&self.setup.spin),
         ]);
         shown.extend(self.setup_timer.shown());
         shown.extend(self.kind.iter().map(|(key, resolved)| key.shown(resolved)));
@@ -977,6 +992,8 @@ pub fn load(
         cache: CACHE.resolve(&source)?,
         temp: TEMP.resolve(&source)?,
         escape: TERMINAL_ESCAPE.resolve(&source)?,
+        spin: TERMINAL_SPIN.resolve(&source)?,
+        spin_after: TERMINAL_SPIN_AFTER.resolve(&source)?,
         store: keys::section(&source)?,
         follow: FOLLOW.resolve(&source)?,
         remember_editor: EDITOR.resolve(&source)?,
@@ -1022,7 +1039,6 @@ pub fn load(
             key_service: SETUP_KEY_SERVICE.resolve(&source)?,
             complete_most: SETUP_COMPLETE_MOST.resolve(&source)?,
             complete_names: SETUP_COMPLETE_NAMES.resolve(&source)?,
-            spin: SETUP_SPIN.resolve(&source)?,
         },
         setup_timer: bilbo_setup::keys::section(&source)?,
         kind: kind
@@ -1190,6 +1206,8 @@ mod tests {
                 "paths.cache",
                 "paths.temp",
                 "terminal.escape",
+                "terminal.spin",
+                "terminal.spin_after",
                 "store.seal_at",
                 "store.seal_after",
                 "store.compression",
@@ -1319,7 +1337,6 @@ mod tests {
                 "setup.key.service",
                 "setup.complete.most",
                 "setup.complete.names",
-                "setup.spin",
                 "setup.timer.path",
                 "setup.refresh.every",
                 "setup.derive.every",
@@ -1495,7 +1512,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, terminal.escape, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.spin, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
+                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
                     .to_owned()
             )
         );
@@ -1991,7 +2008,6 @@ mod tests {
                 "BILBO_SETUP_PLUGIN",
                 "BILBO_SETUP_POLL",
                 "BILBO_SETUP_REFRESH_EVERY",
-                "BILBO_SETUP_SPIN",
                 "BILBO_SETUP_TIMER_LOGS",
                 "BILBO_SETUP_TIMER_PATH",
                 "BILBO_SETUP_WAIT",
@@ -2003,6 +2019,8 @@ mod tests {
                 "BILBO_STORE_WAIT",
                 "BILBO_TAG_CAP",
                 "BILBO_TERMINAL_ESCAPE",
+                "BILBO_TERMINAL_SPIN",
+                "BILBO_TERMINAL_SPIN_AFTER",
                 "EDITOR",
                 "HOME",
                 "TMPDIR",
@@ -2827,11 +2845,12 @@ mod tests {
     fn each_key_of_the_screens_takes_its_default_and_refuses_what_is_outside() {
         let all = editor_with(&[], None).expect("defaults");
         assert_eq!(all.escape.value, std::time::Duration::from_millis(50));
+        assert_eq!(all.spin.value, std::time::Duration::from_millis(100));
+        assert_eq!(all.spin_after.value, std::time::Duration::from_millis(500));
         let defaults = all.setup;
         assert_eq!(defaults.key_service.value, "bilbo");
         assert_eq!(defaults.complete_most.value, 5);
         assert_eq!(defaults.complete_names.value, 2000);
-        assert_eq!(defaults.spin.value, std::time::Duration::from_millis(100));
         let name = "a".repeat(64);
         let too_long = "a".repeat(65);
         for (key, variable, good, bad) in [
@@ -2880,10 +2899,16 @@ mod tests {
                 ],
             ),
             (
-                "setup.spin",
-                "BILBO_SETUP_SPIN",
+                "terminal.spin",
+                "BILBO_TERMINAL_SPIN",
                 vec!["\"10ms\"".to_owned(), "\"1s\"".to_owned()],
                 vec!["\"9ms\"".to_owned(), "\"2s\"".to_owned(), "5".to_owned()],
+            ),
+            (
+                "terminal.spin_after",
+                "BILBO_TERMINAL_SPIN_AFTER",
+                vec!["\"0ms\"".to_owned(), "\"1m\"".to_owned()],
+                vec!["\"61s\"".to_owned(), "5".to_owned()],
             ),
         ] {
             for value in &good {

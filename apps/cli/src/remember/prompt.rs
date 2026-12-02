@@ -780,7 +780,12 @@ mod tests {
                 .push(format!("print {}", plain.join("|")));
             Ok(())
         }
-        fn spin(&self, _every: Duration, _text: &str) -> io::Result<Box<dyn Spinning>> {
+        fn spin(
+            &self,
+            _every: Duration,
+            _wait: Option<Duration>,
+            _text: &str,
+        ) -> io::Result<Box<dyn Spinning>> {
             Ok(Box::new(Quiet))
         }
         fn view(&self) -> View {
@@ -847,7 +852,7 @@ mod tests {
             stdin: Box::new(io::Cursor::new(b"the note\n".to_vec())),
             who: Who::Person,
             program: None,
-            terminal: Some(Box::new(floor)),
+            terminal: Some(Rc::new(floor)),
             notice: Box::new(|_| {}),
         };
         let left = Arc::new(Mutex::new(Vec::new()));

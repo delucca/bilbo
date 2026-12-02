@@ -1722,3 +1722,72 @@ fn the_editor_answer_with_no_editor_is_the_editors_error() {
     );
     nothing_is_kept(&scratch);
 }
+
+fn remembered_note(scratch: &super::scratch::Scratch) {
+    scratch.write("a.md", "# Garden\n\nThe beet seeds are in the drawer.\n");
+    let kept = scratch.run(&["remember", &scratch.path("notes")]);
+    assert_eq!(kept.code, 0, "{}", kept.stderr);
+}
+
+#[test]
+fn a_long_run_spins_and_leaves_no_line() {
+    let scratch = super::scratch::Scratch::new("spin-reindex");
+    remembered_note(&scratch);
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .env("BILBO_TERMINAL_SPIN_AFTER", "0ms")
+        .arg("reindex");
+    let talk = converse_in(
+        command,
+        Vec::new(),
+        Duration::from_secs(60),
+        Options {
+            all_on_the_pty: true,
+            ..Options::default()
+        },
+    );
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let raw = String::from_utf8_lossy(&talk.raw).into_owned();
+    assert!(raw.contains("rebuilding the catalog"), "{raw:?}");
+    assert!(
+        raw.contains("\x1b[2K"),
+        "a frame is drawn over a line it erased: {raw:?}"
+    );
+    let rows = talk.screen().rows;
+    let shown: Vec<&String> = rows.iter().filter(|row| !row.trim().is_empty()).collect();
+    assert!(!shown.is_empty(), "the summary stands on the screen");
+    assert!(
+        shown
+            .iter()
+            .all(|row| !row.contains("rebuilding") && !row.contains("indexing")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_run_with_a_piped_standard_error_spins_nothing() {
+    let scratch = super::scratch::Scratch::new("spin-piped");
+    remembered_note(&scratch);
+    let run = scratch.run_with(&["reindex"], &[("BILBO_TERMINAL_SPIN_AFTER", "0ms")]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!run.stderr.contains('\x1b'), "{:?}", run.stderr);
+    assert!(!run.stdout.contains('\x1b'), "{:?}", run.stdout);
+    assert!(
+        !run.stderr.contains("rebuilding the catalog") && !run.stderr.contains("indexing"),
+        "{:?}",
+        run.stderr
+    );
+}

@@ -325,6 +325,9 @@ fn keep_files(
     kinds: &[Box<dyn Kind>],
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
+    indexing
+        .progress
+        .phase_at("looking for files under", &request.target);
     let mut plan = remember::plan(request, kinds, &Disk).map_err(|error| match error {
         remember::Error::UnknownKind { .. } | remember::Error::SeveralKinds { .. } => {
             usage(root, sanitize(&error.to_string()), Some("remember"))
@@ -332,6 +335,10 @@ fn keep_files(
         remember::Error::Target { .. } | remember::Error::Store(_) => refused(&error),
     })?;
     plan.labelled = Some(way.labelled);
+    indexing.progress.phase(&format!(
+        "keeping {}",
+        crate::console::text::count(plan.claims.len() as u64, "file", "files")
+    ));
 
     let layout = settings.layout();
     Store::check(&layout)?;

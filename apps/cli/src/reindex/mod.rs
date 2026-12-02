@@ -56,6 +56,7 @@ pub fn run(
         rebuild: Rebuild::Always,
         ..settings.store.options()
     };
+    indexing.progress.phase("rebuilding the catalog");
     let notice = &mut env.notice;
     let mut store = Store::open(&layout, options, &mut |heard| {
         if !matches!(heard, Notice::RebuiltCatalog { .. }) {
@@ -63,6 +64,7 @@ pub fn run(
         }
     })?;
     let holding = store.holding();
+    indexing.progress.indexing();
     let mut index = (indexing.index)(store.cache());
     let ran = reindex::run(
         &indexing.request,

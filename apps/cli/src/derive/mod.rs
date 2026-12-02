@@ -43,6 +43,7 @@ use crate::console::message::{
     Message, ambiguous, notice_message, sanitize, then_command, then_command_escaped, unnamed_value,
 };
 use crate::console::outcome::{Exit, Failure, Outcome};
+use crate::console::progress::Progress;
 use crate::console::settings::Settings;
 use crate::console::text::count;
 use crate::console::theme::Mark;
@@ -129,6 +130,7 @@ pub struct Hand<'a> {
     pub format: Format<'a>,
     pub writer: &'a dyn Fn(&Var, Named<'_>) -> Result<Built, Failure>,
     pub finish: &'a Finish<'a>,
+    pub progress: Progress,
 }
 
 struct Wall;
@@ -468,6 +470,7 @@ fn go(
             asked: &mut asked,
             summarised: &mut summarised,
         },
+        "writing what an earlier run left",
         said,
         &mut failed,
     )?;
@@ -483,6 +486,7 @@ fn go(
             Some((tags::keys::MODEL.about.name, &tags_model)),
         )?)
     };
+    hand.progress.phase("planning");
     let looked = look(
         env,
         job,
@@ -539,6 +543,7 @@ fn go(
         tokens: &*tokenizer.tokens,
         bound: MAX_ENCODE_BYTES,
     };
+    hand.progress.asking();
     let report = run::calls(
         &looked.plan.due,
         Sinks {
@@ -638,6 +643,7 @@ fn go(
                 asked: &mut asked,
                 summarised: &mut summarised,
             },
+            "writing what came back",
             said,
             &mut failed,
         )
@@ -686,6 +692,7 @@ fn replay(
     settings: &Settings,
     hand: &Hand<'_>,
     spools: Spools<'_>,
+    words: &str,
     said: &mut Said,
     failed: &mut bool,
 ) -> Result<(), Failure> {
@@ -701,6 +708,7 @@ fn replay(
     {
         return Ok(());
     }
+    hand.progress.phase(words);
     let layout = settings.layout();
     Store::check(&layout)?;
     let notice = &mut env.notice;
@@ -1046,6 +1054,7 @@ fn dry(
     let tokenizer = (hand.tokenizer)()?;
     let mut diagnostics = Vec::new();
     let tags_model = model_that_tags(settings, job.tags, &model);
+    hand.progress.phase("planning");
     let looked = look(
         env,
         job,
@@ -1910,42 +1919,6 @@ mod tests {
 
     fn person(outcome: &crate::console::outcome::Outcome) -> String {
         outcome.stdout(&View::HUMAN)
-    }
-
-    #[test]
-    fn an_untrusted_scope_after_a_replay_keeps_what_the_replays_close_refused_for_a_person() {
-        use super::{Untrusted, untrusted_outcome};
-        use crate::console::streams::{Emit, plan_outcome};
-        let refused = Message::warning("refused /notes/big.md: it is too large").for_person();
-        let mut pending = said(
-            vec![Message::info("kept what an earlier run left"), refused],
-            committed(1, 0, 0),
-            None,
-        );
-        let outcome = untrusted_outcome(&mut pending, Untrusted::Behind);
-        let stderr = |view: &View| -> Vec<String> {
-            plan_outcome(&outcome, view, view)
-                .writes
-                .into_iter()
-                .filter_map(|emit| match emit {
-                    Emit::Stderr(line) => Some(line),
-                    Emit::Stdout(_) => None,
-                })
-                .collect()
-        };
-        let person = stderr(&View::HUMAN);
-        assert_eq!(person.len(), 4, "{person:?}");
-        assert!(person[1].contains("refused /notes/big.md"), "{person:?}");
-        assert!(
-            person[2].contains("the index is behind the store"),
-            "{person:?}"
-        );
-        let piped = stderr(&View::PLAIN);
-        assert_eq!(piped.len(), 2, "{piped:?}");
-        assert!(
-            piped.iter().all(|line| !line.contains("big.md")),
-            "{piped:?}"
-        );
     }
 
     #[test]

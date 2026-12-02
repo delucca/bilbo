@@ -43,7 +43,7 @@ fn walk_on(vars: HashMap<String, OsString>, args: &[&str], terminal: Scripted) -
         args,
         Who::Person,
         Box::new(Forbidden),
-        Some(Box::new(terminal.clone())),
+        Some(std::rc::Rc::new(terminal.clone())),
     );
     (run, terminal)
 }
@@ -55,8 +55,10 @@ fn bilbo_as(
     stdin: Box<dyn io::Read>,
 ) -> (Run, Scripted) {
     let terminal = Scripted::new(Vec::new());
-    let given = matches!(who, Who::Person)
-        .then(|| Box::new(terminal.clone()) as Box<dyn bilbo_cli::console::terminal::Terminal>);
+    let given = matches!(who, Who::Person).then(|| {
+        std::rc::Rc::new(terminal.clone())
+            as std::rc::Rc<dyn bilbo_cli::console::terminal::Terminal>
+    });
     (exec(vars, args, who, stdin, given), terminal)
 }
 
@@ -77,6 +79,7 @@ impl Terminal for Unopened {
     fn spin(
         &self,
         _: std::time::Duration,
+        _: Option<std::time::Duration>,
         _: &str,
     ) -> io::Result<Box<dyn bilbo_cli::console::terminal::Spinning>> {
         panic!("a run that asks nothing turned a spinner")
@@ -92,7 +95,7 @@ fn exec(
     args: &[&str],
     who: Who,
     stdin: Box<dyn io::Read>,
-    terminal: Option<Box<dyn Terminal>>,
+    terminal: Option<std::rc::Rc<dyn Terminal>>,
 ) -> Run {
     let said = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&said);
@@ -2923,8 +2926,8 @@ fn ask_with_remove_or_with_nobody_is_a_usage_error_also_over_a_config_error() {
                 "--ask needs a person at a terminal; bilbo config set <key> <value> changes an answer anywhere",
             ),
         ] {
-            let given: Option<Box<dyn Terminal>> =
-                matches!(who, Who::Person).then(|| Box::new(Unopened) as Box<dyn Terminal>);
+            let given: Option<std::rc::Rc<dyn Terminal>> = matches!(who, Who::Person)
+                .then(|| std::rc::Rc::new(Unopened) as std::rc::Rc<dyn Terminal>);
             let run = exec(sandbox.vars(), words, who, Box::new(Forbidden), given);
             assert_eq!(run.code, 2, "{words:?}: {:?}", run.stderr);
             assert_eq!(run.stdout, "");

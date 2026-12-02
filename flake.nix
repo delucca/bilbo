@@ -104,7 +104,6 @@
         "BILBO_SETUP_PLUGIN"
         "BILBO_SETUP_POLL"
         "BILBO_SETUP_REFRESH_EVERY"
-        "BILBO_SETUP_SPIN"
         "BILBO_SETUP_TIMER_LOGS"
         "BILBO_SETUP_TIMER_PATH"
         "BILBO_SETUP_WAIT"
@@ -314,8 +313,8 @@
                 && !(lib.hasInfix "BILBO_SETUP_AGY_ENABLED=" (line named));
             }
             {
-              name = "eighteen BILBO_SETUP_ variables, each unset";
-              ok = lib.length setupVariables == 18 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
+              name = "seventeen BILBO_SETUP_ variables, each unset";
+              ok = lib.length setupVariables == 17 && lib.all (name: lib.hasInfix " -u ${name} " text) setupVariables;
             }
             {
               name = "each -u comes before the first assignment of any name";

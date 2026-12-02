@@ -209,7 +209,12 @@ impl Terminal for Scripted {
         Ok(())
     }
 
-    fn spin(&self, _every: Duration, text: &str) -> io::Result<Box<dyn Spinning>> {
+    fn spin(
+        &self,
+        _every: Duration,
+        _wait: Option<Duration>,
+        text: &str,
+    ) -> io::Result<Box<dyn Spinning>> {
         self.inside
             .lock()
             .expect("held")

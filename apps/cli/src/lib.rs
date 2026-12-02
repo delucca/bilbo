@@ -37,6 +37,7 @@ use crate::console::args::{Parsed, parse, typed, usage, verbs, with_verbs};
 use crate::console::env::{Env, Var};
 use crate::console::indexing::Indexing;
 use crate::console::outcome::{Exit, Failure, Outcome};
+use crate::console::progress::{CountedIndex, CountedModel, Progress, Wall};
 use crate::console::reading;
 use crate::console::settings::{Group, KindKey, Settings};
 use crate::help::overview;
@@ -509,7 +510,33 @@ pub fn indexing<'a>(
         tokenizer_id: bilbo_search::qwen::ID,
         tokenizer,
         index,
+        progress: Progress::quiet(),
     }
+}
+
+/// A run that shows what it is doing holds the notice sink for as long as it lives; only a
+/// person's terminal ever draws it.
+fn progressing(env: &mut Env, settings: &Settings, indexing: &mut Indexing<'_>) -> Progress {
+    let sink = std::mem::replace(&mut env.notice, Box::new(|_| {}));
+    let progress = Progress::new(
+        env.terminal.clone(),
+        sink,
+        settings.spin.value,
+        settings.spin_after.value,
+        Box::new(Wall),
+    );
+    let said = progress.clone();
+    env.notice = Box::new(move |message| said.said(message));
+    let inner = indexing.index;
+    let counted = progress.clone();
+    indexing.index = Box::leak(Box::new(move |cache: &std::path::Path| -> Box<dyn Index> {
+        Box::new(CountedIndex {
+            inner: inner(cache),
+            progress: counted.clone(),
+        })
+    }));
+    indexing.progress = progress.clone();
+    progress
 }
 
 pub fn bilbo() -> Command {
@@ -810,15 +837,20 @@ fn dispatch(
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
+                    let mut indexing =
                         tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
+                    let progress = args
+                        .target
+                        .as_ref()
+                        .filter(|target| target.as_os_str() != "-")
+                        .map(|_| progressing(env, &settings, &mut indexing));
                     let note = notes();
                     let written = remember::note::Written {
                         kind: note.kind,
                         record: note.record,
                         label: note.label,
                     };
-                    remember::run(
+                    let result = remember::run(
                         root,
                         args,
                         env,
@@ -829,18 +861,25 @@ fn dispatch(
                             written: &written,
                             labelled: &labelled,
                         },
-                    )
+                    );
+                    if let Some(progress) = progress {
+                        progress.finish();
+                    }
+                    result
                 }
                 Verb::Refresh(args) => {
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
+                    let mut indexing =
                         tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
-                    refresh::run(&args, env, &|env| {
+                    let progress = progressing(env, &settings, &mut indexing);
+                    let result = refresh::run(&args, env, &|env| {
                         remember::follows::run(env, &settings, &kinds, &indexing)
-                    })
+                    });
+                    progress.finish();
+                    result
                 }
                 Verb::Recall(args) => {
                     let readers = readers(&settings)?;
@@ -953,27 +992,32 @@ fn dispatch(
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
+                    let mut indexing =
                         tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
-                    reindex::run(&args, env, &settings, &indexing, &|store, index, notice| {
-                        remember::follows::close(
-                            store,
-                            index,
-                            &settings.follow.value,
-                            &kinds,
-                            &indexing,
-                            notice,
-                            remember::follows::Progress::default(),
-                        )
-                    })
+                    let progress = progressing(env, &settings, &mut indexing);
+                    let result =
+                        reindex::run(&args, env, &settings, &indexing, &|store, index, notice| {
+                            remember::follows::close(
+                                store,
+                                index,
+                                &settings.follow.value,
+                                &kinds,
+                                &indexing,
+                                notice,
+                                remember::follows::Progress::default(),
+                            )
+                        });
+                    progress.finish();
+                    result
                 }
                 Verb::Derive(args) => {
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
                     let kinds = kinds(&settings)?;
                     let disk = |cache: &std::path::Path| index(cache, &settings.search);
-                    let indexing =
+                    let mut indexing =
                         tune(indexing(&settings, &readers, &rendering, &tokenizer, &disk));
+                    let progress = progressing(env, &settings, &mut indexing);
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     let note = notes();
                     let hand = derive::Hand {
@@ -987,7 +1031,16 @@ fn dispatch(
                             write: &note.line,
                             read: &note.paragraph,
                         },
-                        writer: &|var, named| model(&settings, var, named),
+                        writer: &|var, named| {
+                            model(&settings, var, named).map(|built| derive::Built {
+                                writer: Box::new(CountedModel {
+                                    inner: built.writer,
+                                    progress: progress.clone(),
+                                }),
+                                api: built.api,
+                            })
+                        },
+                        progress: progress.clone(),
                         finish: &|store, kept, notice| {
                             if kept == 0 {
                                 let mut index = (indexing.index)(store.cache());
@@ -1011,7 +1064,9 @@ fn dispatch(
                             )
                         },
                     };
-                    derive::run(root, &args, env, &settings, &hand)
+                    let result = derive::run(root, &args, env, &settings, &hand);
+                    progress.finish();
+                    result
                 }
                 Verb::Config(args) => config::run(root, args, &settings),
                 Verb::Setup(args) => {
