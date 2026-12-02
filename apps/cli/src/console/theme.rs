@@ -32,6 +32,8 @@ pub enum Mark {
     Error,
     Warning,
     Done,
+    Same,
+    Nothing,
     Info,
 }
 
@@ -41,6 +43,8 @@ impl Mark {
             Self::Error => ("■", "x"),
             Self::Warning => ("▲", "!"),
             Self::Done => ("◆", "*"),
+            Self::Same => ("◇", "o"),
+            Self::Nothing => ("○", "-"),
             Self::Info => ("●", "i"),
         };
         if unicode { unicode_glyph } else { ascii }
@@ -52,6 +56,8 @@ pub enum Style {
     Heading,
     Name,
     Command,
+    Turn,
+    On,
     Note,
     Slot,
     Spinner,
@@ -62,9 +68,10 @@ impl Style {
     fn tone(self) -> Tone {
         match self {
             Self::Heading | Self::Name => Tone::Bold,
-            Self::Command => Tone::Cyan,
+            Self::Command | Self::Turn => Tone::Cyan,
+            Self::On => Tone::Green,
             Self::Spinner => Tone::Magenta,
-            Self::Note | Self::Slot => Tone::Dim,
+            Self::Note | Self::Slot | Self::Mark(Mark::Same | Mark::Nothing) => Tone::Dim,
             Self::Mark(Mark::Error) => Tone::Red,
             Self::Mark(Mark::Warning) => Tone::Yellow,
             Self::Mark(Mark::Done) => Tone::Green,
@@ -207,11 +214,15 @@ mod tests {
             (Style::Heading, "\x1b[1m", "\x1b[22m"),
             (Style::Name, "\x1b[1m", "\x1b[22m"),
             (Style::Command, "\x1b[36m", "\x1b[39m"),
+            (Style::Turn, "\x1b[36m", "\x1b[39m"),
+            (Style::On, "\x1b[32m", "\x1b[39m"),
             (Style::Note, "\x1b[2m", "\x1b[22m"),
             (Style::Slot, "\x1b[2m", "\x1b[22m"),
             (Style::Mark(Mark::Error), "\x1b[31m", "\x1b[39m"),
             (Style::Mark(Mark::Warning), "\x1b[33m", "\x1b[39m"),
             (Style::Mark(Mark::Done), "\x1b[32m", "\x1b[39m"),
+            (Style::Mark(Mark::Same), "\x1b[2m", "\x1b[22m"),
+            (Style::Mark(Mark::Nothing), "\x1b[2m", "\x1b[22m"),
             (Style::Mark(Mark::Info), "\x1b[34m", "\x1b[39m"),
         ] {
             assert_eq!(

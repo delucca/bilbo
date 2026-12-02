@@ -322,7 +322,7 @@ pub enum Asking {
 impl Asking {
     pub fn style(self) -> Style {
         match self {
-            Asking::Open => Style::Command,
+            Asking::Open => Style::Turn,
             Asking::Refused => Style::Mark(Mark::Warning),
         }
     }
@@ -346,7 +346,7 @@ impl Asking {
 
 pub fn list_row(view: &View, asking: Asking, checked: bool, label: &str, here: bool) -> String {
     let boxed = if checked {
-        tone(view, Style::Mark(Mark::Done), Glyph::Checked)
+        tone(view, Style::On, Glyph::Checked)
     } else {
         tone(view, Style::Note, Glyph::Unchecked)
     };
@@ -375,10 +375,7 @@ pub fn list_row(view: &View, asking: Asking, checked: bool, label: &str, here: b
 
 pub fn choice_row(view: &View, asking: Asking, chosen: bool, name: &str) -> String {
     let body = if chosen {
-        format!(
-            "{} {name}",
-            tone(view, Style::Mark(Mark::Done), Glyph::Chosen)
-        )
+        format!("{} {name}", tone(view, Style::On, Glyph::Chosen))
     } else {
         dim(view, &format!("{} {name}", glyph(view, Glyph::NotChosen)))
     };
@@ -388,7 +385,7 @@ pub fn choice_row(view: &View, asking: Asking, chosen: bool, name: &str) -> Stri
 pub fn yes_no_row(view: &View, asking: Asking, yes: bool, words: (&str, &str)) -> String {
     let mark = |on: bool| {
         if on {
-            tone(view, Style::Mark(Mark::Done), Glyph::Chosen)
+            tone(view, Style::On, Glyph::Chosen)
         } else {
             tone(view, Style::Note, Glyph::NotChosen)
         }

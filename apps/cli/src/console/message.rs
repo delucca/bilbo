@@ -40,6 +40,18 @@ impl Message {
         Self::marked(Mark::Info, text)
     }
 
+    pub fn done(text: &str) -> Self {
+        Self::marked(Mark::Done, text)
+    }
+
+    pub fn same(text: &str) -> Self {
+        Self::marked(Mark::Same, text)
+    }
+
+    pub fn nothing(text: &str) -> Self {
+        Self::marked(Mark::Nothing, text)
+    }
+
     fn marked(mark: Mark, text: &str) -> Self {
         Self {
             mark,
@@ -342,6 +354,8 @@ mod tests {
             (Mark::Error, "\x1b[31m■\x1b[39m"),
             (Mark::Warning, "\x1b[33m▲\x1b[39m"),
             (Mark::Done, "\x1b[32m◆\x1b[39m"),
+            (Mark::Same, "\x1b[2m◇\x1b[22m"),
+            (Mark::Nothing, "\x1b[2m○\x1b[22m"),
             (Mark::Info, "\x1b[34m●\x1b[39m"),
         ] {
             assert_eq!(
@@ -378,6 +392,8 @@ mod tests {
             (Mark::Error, "x"),
             (Mark::Warning, "!"),
             (Mark::Done, "*"),
+            (Mark::Same, "o"),
+            (Mark::Nothing, "-"),
             (Mark::Info, "i"),
         ] {
             let message = Message {
