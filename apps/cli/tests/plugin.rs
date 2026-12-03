@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{Value, json};
 
-const NINE: [&str; 9] = [
+const TEN: [&str; 10] = [
     ".agents/plugins/marketplace.json",
     ".claude-plugin/marketplace.json",
     "plugins/bilbo/.antigravity-plugin/plugin.json",
@@ -16,6 +16,7 @@ const NINE: [&str; 9] = [
     "plugins/bilbo/hooks/hooks.json",
     "plugins/bilbo/skills/note/SKILL.md",
     "plugins/bilbo/skills/recall/SKILL.md",
+    "plugins/bilbo/skills/reference/SKILL.md",
 ];
 
 #[expect(
@@ -68,9 +69,10 @@ fn walk(base: &Path, dir: &Path, found: &mut BTreeSet<String>, folders: &mut BTr
     }
 }
 
-const SKILLS: [(&str, &str); 2] = [
+const SKILLS: [(&str, &str); 3] = [
     ("note", "plugins/bilbo/skills/note/SKILL.md"),
     ("recall", "plugins/bilbo/skills/recall/SKILL.md"),
+    ("reference", "plugins/bilbo/skills/reference/SKILL.md"),
 ];
 
 fn frontmatter(text: &str) -> Vec<(String, String)> {
@@ -93,8 +95,8 @@ fn the_plugin_holds_its_files_and_no_other() {
     for folder in ["plugins", ".claude-plugin", ".agents/plugins"] {
         walk(&base, &base.join(folder), &mut found, &mut folders);
     }
-    assert_eq!(found, NINE.iter().map(|name| (*name).to_owned()).collect());
-    let standing: BTreeSet<String> = NINE
+    assert_eq!(found, TEN.iter().map(|name| (*name).to_owned()).collect());
+    let standing: BTreeSet<String> = TEN
         .iter()
         .flat_map(|name| Path::new(name).ancestors().skip(1))
         .map(|folder| folder.to_string_lossy().into_owned())
@@ -112,7 +114,7 @@ fn the_plugin_holds_its_files_and_no_other() {
         .iter()
         .map(|name| name.split('/').nth(3).expect("a skill's folder"))
         .collect();
-    assert_eq!(folders, BTreeSet::from(["note", "recall"]));
+    assert_eq!(folders, BTreeSet::from(["note", "recall", "reference"]));
 }
 
 #[test]
@@ -206,17 +208,27 @@ fn entries(text: &str) -> Vec<String> {
 }
 
 fn covers(entries: &[String], command: &str) -> bool {
-    entries.iter().any(|entry| match entry.strip_suffix(" *") {
-        Some(prefix) => command.starts_with(&format!("{prefix} ")),
-        None => command == entry,
+    entries.iter().any(|entry| {
+        if let Some(prefix) = entry.strip_suffix(" *") {
+            command.starts_with(&format!("{prefix} "))
+        } else if let Some(prefix) = entry.strip_suffix('*') {
+            command.starts_with(prefix)
+        } else {
+            command == entry
+        }
     })
 }
 
 fn commands(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut closing = false;
+    let mut draft = false;
     for line in text.lines() {
         let trimmed = line.trim();
+        if draft {
+            draft = trimmed != "EOF";
+            continue;
+        }
         let numbered = trimmed
             .split_once(". ")
             .filter(|(number, _)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()))
@@ -226,6 +238,7 @@ fn commands(text: &str) -> Vec<String> {
         } else if closing && trimmed == "```" {
             closing = false;
         } else if closing && !trimmed.is_empty() {
+            draft = trimmed.ends_with("<<'EOF'");
             found.push(trimmed.to_owned());
         }
     }
@@ -261,6 +274,14 @@ fn every_command_a_skill_runs_is_allowed_or_left_to_the_person() {
         }
         for left in ["rm x", "mv x y", "bilbo forget x"] {
             assert!(!covers(&allowed, left), "{name}: {left}");
+        }
+        if name.contains("/reference/") {
+            for write in [
+                "bilbo tag x --add y",
+                "bilbo tag 01JC5Q3V7XKM4P8R2T6W9YB0DG --remove y",
+            ] {
+                assert!(!covers(&allowed, write), "{name}: {write}");
+            }
         }
     }
 }
@@ -506,6 +527,16 @@ fn a_skills_allowed_tools_are_the_ones_the_plan_lists() {
             "Edit"
         ]
     );
+    assert_eq!(
+        allowed(&read("plugins/bilbo/skills/reference/SKILL.md")),
+        [
+            "Bash(bilbo tag)",
+            "Bash(bilbo tag tag*)",
+            "Bash(bilbo recall *)",
+            "Bash(bilbo read *)",
+            "Bash(bilbo cite *)"
+        ]
+    );
 }
 
 #[test]
@@ -582,6 +613,51 @@ fn the_skills_name_the_commands_and_lines_bilbo_has() {
     ] {
         assert!(note.contains(&format!("`{text}`")), "note: {text}");
     }
+    let reference = read("plugins/bilbo/skills/reference/SKILL.md");
+    assert_eq!(
+        commands(&reference),
+        [
+            "bilbo tag",
+            "bilbo tag tag:<corpus>",
+            "bilbo read '<the guide's id>'",
+            "bilbo read '<the guide's id>#r1-<n>'",
+            "bilbo read '<id>'",
+            "bilbo read '<id>#r1-<n>'",
+            "bilbo read '<ref>' --budget 2000",
+            "bilbo recall --budget 1500 --in=tag:<corpus> -- '<words>'",
+            "bilbo read '<the ref up to its #>'",
+            "bilbo read '<the ref up to its #>#r<a>-<b>'",
+            "bilbo cite - <<'EOF'",
+        ]
+    );
+    for text in [
+        "no store at <root>",
+        "another bilbo is writing the store",
+        "tag:<name> names no entry",
+        "--in '<value>' names no entry",
+        "nothing matched",
+        "the query was not logged: …",
+        "end: …",
+        "more: bilbo read <ref>",
+        "cut: ",
+        "checked <n>, ok <n>, elsewhere <n>, failed <n>",
+        "ok",
+        "elsewhere",
+        "too short",
+        "not found",
+        "not a locator",
+        "outside the entry",
+        "not an id",
+        "no entry",
+        "several entries",
+        "unread kind",
+    ] {
+        assert!(
+            reference.contains(&format!("`{text}`")),
+            "reference: {text}"
+        );
+    }
+    assert!(reference.contains("bilbo:<id>#r<a>-<b> \"<quote>\""));
 }
 
 #[test]

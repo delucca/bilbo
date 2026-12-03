@@ -1,6 +1,6 @@
 {
   "name": "bilbo",
-  "description": "Search what bilbo keeps of earlier agent sessions and notes, and write the notes later sessions find, through the bilbo CLI.",
+  "description": "Search what bilbo keeps of earlier agent sessions and notes, answer from the sources of its library with citations it checks, and write the notes later sessions find, through the bilbo CLI.",
   "author": {
     "name": "delucca"
   },
