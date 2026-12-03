@@ -634,10 +634,11 @@ The cut falls between two characters. The budget of the `cut:` command is what t
 ## cite
 
 ```text
-bilbo cite [<file> | -]
+bilbo cite <file>
+bilbo cite -
 ```
 
-Checks each citation of a draft against what bilbo keeps, one row a citation. The draft is the file, or standard input with `-` or no argument, and is UTF-8.
+Checks each citation of a draft against what bilbo keeps, one row a citation. The draft is the file, or standard input with a lone `-`, and is UTF-8. With no argument the run is a usage error, `missing <file> or -`, exit 2: `cite` reads standard input only when asked. A failure to load the settings, or to make the readers from them, is said in its place when there is one. The `-` is taken as typed: a file named `-` is given as `./-`.
 
 ### A citation
 
@@ -645,7 +646,7 @@ Checks each citation of a draft against what bilbo keeps, one row a citation. Th
 bilbo:<ref> "<quote>"
 ```
 
-`<ref>` is an entry's id or its last 10 characters, with or without `#<locator>`, the locator `read` takes ([The ref](#the-ref)). The quote is in `"…"` or `“…”`, opens on the line of its `bilbo:` after one or more spaces or tabs, never crosses a blank line, and holds at least one character. A straight quote is read from its opening: a `"` that a letter or a number follows, or that comes right after the opening one, opens an inner pair, which ends at the next `"` and is skipped whole; the first `"` outside such a pair closes the quote. A curly quote ends at its first `”`, and is no quote when a letter or a number follows that. What follows `bilbo:` is taken for an entry when it is a run of exactly 26 or exactly 10 ASCII letters or digits: such a run that names no entry fails as `id_missing` when a quote follows it; any other run is passed over, with no row and no line. A `bilbo:<entry>` with no such quote is not checked: stderr says `line <n>: no quote after bilbo:<entry>; it was not checked`.
+`<ref>` must be an entry id or its last 10 characters, with or without `#<locator>`, the locator `read` takes ([The ref](#the-ref)). The quote is in `"…"` or `“…”`, opens on the line of its `bilbo:` after one or more spaces or tabs, never crosses a blank line, and holds at least one character. A straight quote is read from its opening: a `"` that a letter or a number follows, or that comes right after the opening one, opens an inner pair, which ends at the next `"` and is skipped whole; the first `"` outside such a pair closes the quote. A curly quote ends at its first `”`, and is no quote when a letter or a number follows that. What follows `bilbo:` is taken for an entry when the ASCII letters and digits right after it are exactly 26 or exactly 10: with a quote after it, it is a citation, whatever the entry names; with none it is not checked, and stderr says `<file>:<n>: no quote after bilbo:<entry>; it was not checked`, with `line <n>:` in place of `<file>:<n>:` when the draft is standard input. Anything else after `bilbo:` is a run: every character up to the first white space, `#`, `"`, `“` or the next `bilbo:`. A run of one character or more with a quote after it, by the rules above, is checked too, though it is no ref a citation can have, and fails as `not an id`: `bilbo:5c3a9e1f "…"`, eight characters of a session id, is a failing row. A `bilbo:` inside such a citation's locator or quote is part of its text, unless what follows it is taken for an entry: then the run before it is passed over, and that entry is checked or said as any other. A run with no such quote is passed over, with no row and no line: `bilbo:recall` in a sentence is prose. Every `bilbo:` of the draft is read but one that begins inside the locator or the quote of a citation `cite` took.
 
 ### The text a quote is matched against
 
@@ -655,16 +656,20 @@ Both are folded before they are compared: `‘ ’ ‚ ‛ ′` become `'` and `
 
 ### The verdicts
 
-A citation gets the first of these verdicts that is true of it. `ok` and `quote_elsewhere` pass.
+A citation gets the first of these verdicts that is true of it. `ok` and `elsewhere` pass and the other eight fail. A name is one field of a row, spaces and all.
 
 | Verdict | When | Detail | What to do |
 |---|---|---|---|
-| `id_missing` | the entry is no id, names none or several, or is of a kind this bilbo cannot read | `read`'s sentence, or `'<entry>' is not an entry id or its last 10 characters` | correct the entry |
-| `locator_missing` | the locator does not parse, or names a generation or records the entry lacks | `read`'s sentence, then `; the quote is in <locator>` when it is found | cite that locator when the row gives one, else look for them with `bilbo read` |
-| `too_short` | the quote has fewer words than [`cite.least_words`](configuration.md#keys), 6 unless set | `5 words; quote at least 6` | lengthen the quote |
+| `not an id` | the text after `bilbo:` is no entry id and no last 10 characters of one | `'<text>' is not an entry id or its last 10 characters` | write the id as `bilbo recall` prints it |
+| `no entry` | the id names no entry, as `bilbo read` of it answers too | `read`'s sentence: `no entry <id>` or `no entry's id ends with <short id>` | correct the id |
+| `several entries` | several entries end in the short id | `read`'s sentence: `<short id> names <n> entries: …; give the id of one`. It lists up to [`read.matches_listed`](configuration.md#keys) of them, five unless set, and says how many more there are | cite the id of one |
+| `unread kind` | the entry is of a kind this bilbo cannot read | `read`'s sentence: `entry <id> is of the kind <kind>, which this bilbo cannot read` | cite an entry `bilbo read` prints |
+| `not a locator` | the text after `#` does not parse as a locator, as a heading path does not | `read`'s sentence, then `; the quote is in <locator>` when it is found | cite that locator when the row gives one, else look for the records with `bilbo read` |
+| `outside the entry` | the locator names a generation or records the entry lacks | `read`'s sentence, then `; the quote is in <locator>` when it is found | the same |
+| `too short` | the quote has fewer words than [`cite.least_words`](configuration.md#keys), 6 unless set | `5 words; quote at least 6 words` | lengthen the quote |
 | `ok` | the quote is in the cited records | the locator of the records it stands in | keep it |
-| `quote_elsewhere` | it is in the generation, and not whole inside the cited records | `the quote is in <locator>` | cite that locator |
-| `quote_missing` | it is not in the generation | `nearest: <locator> <words>`, or `the quote is not in the text` | copy it again from `bilbo read`, or drop the claim |
+| `elsewhere` | it is in the generation, and not whole inside the cited records | `the quote is in <locator>` | cite that locator |
+| `not found` | it is not in the generation | `nearest: <locator> <words>`, or `the quote is not in the text` | copy it again from `bilbo read`, or drop the claim |
 
 `nearest:` shows the first run of words, in the cited records or in the generation when no records are cited, that shares the most of the quote's words, each counted once. It is as long as the quote, or as that text when it is shorter, and is cut at `cite.hint_width` characters, 300 unless set.
 
@@ -674,12 +679,12 @@ Standard output, one row a citation in the draft's order, four fields apart by t
 
 ```text
 1	ok	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	#r10
-2	quote_elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
+2	elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
 [rows 3 to 6 are left out of this example]
 checked 6, ok 1, elsewhere 1, failed 4
 ```
 
-A person at a terminal gets a table and a summary, with `▲` when a citation is not `ok` and `◇` otherwise. A draft with no citation prints no row, says `nothing to check: the draft holds no citation` on stderr and exits 1. Over a store that holds no entry, a detail that begins `no entry` ends `: nothing is kept yet`. A run that cannot open or read the store prints no row and no count: stderr has the store's notice when it waited, then the lines of the citations with no quote, then the failure's line, and the exit code is that failure's.
+A person at a terminal gets a table and a summary. In the table the line is bold and right-aligned; on a row that is `ok` the detail is dim, and on every other row the verdict is yellow and the detail is not dim, since it says what to do. The summary takes `▲` when a row is not `ok` and `◇` otherwise. A draft with nothing to check prints no row and exits 1: stderr says `nothing to check: the draft is empty` of a draft that holds only white space, and of any other the lines of the citations with no quote, then `nothing to check: the draft holds no citation`. A draft that is not UTF-8 is refused, exit 1: `refused <path>: not UTF-8 (byte N)` for a file, N being the number of bytes before the first that is not UTF-8, and `refused the draft: it is not UTF-8` for standard input. Over a store that holds no entry, a detail that begins `no entry` ends `: nothing is kept yet`. A run that cannot open or read the store prints no row and no count: stderr has the store's notice when it waited, then the lines of the citations with no quote, then the failure's line, and the exit code is that failure's.
 
 ### Checking while bilbo writes
 
@@ -689,9 +694,9 @@ A person at a terminal gets a table and a summary, with `▲` when a citation is
 
 | Code | Meaning |
 |---|---|
-| 0 | every citation is `ok` or `quote_elsewhere` |
-| 1 | a citation fails; the draft holds none, cannot be read or is not UTF-8; there is no store, it is written for longer than `store.wait`, or it could not be read |
-| 2 | usage or config error |
+| 0 | every citation is `ok` or `elsewhere` |
+| 1 | a citation fails; the draft is empty, holds no citation, cannot be read or is not UTF-8; there is no store, it is written for longer than `store.wait`, or it could not be read |
+| 2 | usage or config error, a call with no argument among them |
 
 ## tag
 

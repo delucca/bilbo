@@ -1,13 +1,16 @@
 pub mod view;
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use clap::Command;
 
 use bilbo_entries::cite::draft::{self, Mention};
-use bilbo_entries::cite::{self, Options, Outcome as Checked, Verdict};
+use bilbo_entries::cite::{self, Options, Outcome as Checked};
 use bilbo_entries::reader::Reader;
 use bilbo_store::segments::{Holding, Store};
 
+use crate::console::args::usage;
 use crate::console::env::Env;
 use crate::console::message::{Message, notice_message, sanitize};
 use crate::console::outcome::{Exit, Failure, Outcome};
@@ -15,9 +18,10 @@ use crate::console::settings::Settings;
 
 const SUMMARY: &str = "Check each citation of a draft against what bilbo keeps";
 const ABOUT: &str = "bilbo cite: check each citation of a draft against what bilbo keeps.";
-const USAGE: &str = "bilbo cite [<file> | -]
-A citation is bilbo:<ref> \"<quote>\". <ref> is an entry's id or its last 10
-characters, with or without a locator. No file, or -, reads standard input.";
+const USAGE: &str = "bilbo cite <file>
+  bilbo cite -
+A citation is bilbo:<ref> \"<quote>\", and <ref> must be an entry id or its last
+10 characters, with or without a locator. A lone - reads standard input.";
 
 #[derive(Debug, clap::Args)]
 #[command(about = SUMMARY, before_help = ABOUT, override_usage = USAGE, after_help = PAGE)]
@@ -30,30 +34,64 @@ const PAGE: &str = "\
 Output:
   <line> <verdict> <ref> <detail>                 one row a citation, by tabs
   checked <n>, ok <n>, elsewhere <n>, failed <n>  the last line
-A verdict is ok or quote_elsewhere, which pass, or id_missing, locator_missing,
-too_short (asked of a sound ref) or quote_missing, which fail.
+ok and elsewhere pass. These fail: not found, too short, not an id, no entry,
+several entries, unread kind, not a locator and outside the entry.
 
 Exit:
-  0  every citation is ok or quote_elsewhere
-  1  a citation fails, the draft holds none or cannot be read, no store
+  0  every citation is ok or elsewhere
+  1  a citation fails, nothing to check, a draft that cannot be read or is not
+     UTF-8, no store
   2  usage or config error
 
 Examples:
   bilbo cite draft.md
-  bilbo cite -
+  cat draft.md | bilbo cite -
 
 Docs: https://github.com/delucca/bilbo/wiki/Commands#cite";
 
-fn draft_of(args: &Args, env: &mut Env) -> Result<String, Failure> {
-    let bytes = match args.file.as_ref().filter(|file| file.as_os_str() != "-") {
-        Some(path) => std::fs::read(path).map_err(|error| {
+#[derive(Debug)]
+pub enum Place {
+    Input,
+    File(PathBuf),
+}
+
+impl Place {
+    fn of(file: &Path) -> Place {
+        if file.as_os_str() == "-" {
+            Place::Input
+        } else {
+            Place::File(file.to_owned())
+        }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Place::Input => None,
+            Place::File(path) => Some(path),
+        }
+    }
+}
+
+pub fn refused(place: &Place, valid_up_to: usize) -> Failure {
+    Failure::Refused(match place {
+        Place::Input => "refused the draft: it is not UTF-8".to_owned(),
+        Place::File(path) => sanitize(&format!(
+            "refused {}: not UTF-8 (byte {valid_up_to})",
+            path.display()
+        )),
+    })
+}
+
+fn draft_of(place: &Place, env: &mut Env) -> Result<String, Failure> {
+    let bytes = match place {
+        Place::File(path) => std::fs::read(path).map_err(|error| {
             Failure::Refused(sanitize(&format!(
                 "cannot read {}: {}",
                 path.display(),
                 bilbo_settings::fault::words(&error)
             )))
         })?,
-        None => {
+        Place::Input => {
             let mut bytes = Vec::new();
             env.stdin.read_to_end(&mut bytes).map_err(|error| {
                 Failure::Refused(format!(
@@ -64,19 +102,27 @@ fn draft_of(args: &Args, env: &mut Env) -> Result<String, Failure> {
             bytes
         }
     };
-    String::from_utf8(bytes).map_err(|_| Failure::Refused("the draft is not UTF-8".to_owned()))
+    String::from_utf8(bytes).map_err(|error| refused(place, error.utf8_error().valid_up_to()))
 }
 
 pub fn run(
+    root: &Command,
     args: &Args,
     env: &mut Env,
     settings: &Settings,
     readers: &[Box<dyn Reader>],
 ) -> Result<Outcome, Failure> {
-    let text = draft_of(args, env)?;
+    let Some(file) = args.file.as_deref() else {
+        return Err(usage(root, "missing <file> or -".to_owned(), Some("cite")));
+    };
+    let place = Place::of(file);
+    let text = draft_of(&place, env)?;
+    if text.trim().is_empty() {
+        return Ok(blank());
+    }
     let found = draft::citations(&text);
     if found.citations.is_empty() {
-        return Ok(nothing(&found.mentions));
+        return Ok(nothing(&place, &found.mentions));
     }
     let options = Options {
         least_words: settings.cite_least_words.value,
@@ -85,10 +131,10 @@ pub fn run(
     let held = held(settings, &found.citations, readers, &mut *env.notice);
     let (fetched, holding) = match held {
         Ok(held) => held,
-        Err(error) => return Ok(stopped(&found.mentions, &Failure::from(&error))),
+        Err(error) => return Ok(stopped(&place, &found.mentions, &Failure::from(&error))),
     };
     let checked = cite::judge(&fetched, &options);
-    Ok(outcome(&checked, &found.mentions, holding))
+    Ok(outcome(&place, &checked, &found.mentions, holding))
 }
 
 fn held<'a>(
@@ -115,20 +161,30 @@ fn held<'a>(
     Ok((fetched, holding))
 }
 
-fn mentioned(mentions: &[Mention]) -> Vec<Message> {
-    mentions.iter().map(view::mention).collect()
+fn mentioned(place: &Place, mentions: &[Mention]) -> Vec<Message> {
+    mentions
+        .iter()
+        .map(|mention| view::mention(place.path(), mention))
+        .collect()
 }
 
-pub fn outcome(checked: &[Checked], mentions: &[Mention], holding: Holding) -> Outcome {
+pub fn outcome(
+    place: &Place,
+    checked: &[Checked],
+    mentions: &[Mention],
+    holding: Holding,
+) -> Outcome {
     let rows = view::rows(checked, holding);
     let counts = view::counts(checked);
-    let trouble = checked.iter().any(|found| found.verdict() != Verdict::Ok);
+    let trouble = checked
+        .iter()
+        .any(|found| view::asks_for_attention(found.verdict()));
     let failing = checked.iter().any(|found| !found.verdict().passes());
     let plain = view::tabbed(&rows, &counts, &crate::console::view::View::PLAIN);
     Outcome::new(plain)
         .with_human(move |view| view::shown(&rows, &counts, trouble, view))
         .on_every_terminal()
-        .with_diagnostics(mentioned(mentions))
+        .with_diagnostics(mentioned(place, mentions))
         .with_exit(if failing {
             Exit::Refused
         } else {
@@ -136,31 +192,38 @@ pub fn outcome(checked: &[Checked], mentions: &[Mention], holding: Holding) -> O
         })
 }
 
-pub fn nothing(mentions: &[Mention]) -> Outcome {
-    let mut diagnostics = mentioned(mentions);
+pub fn nothing(place: &Place, mentions: &[Mention]) -> Outcome {
+    let mut diagnostics = mentioned(place, mentions);
     diagnostics.push(view::empty());
     Outcome::new("")
         .with_diagnostics(diagnostics)
         .with_exit(Exit::Refused)
 }
 
-pub fn stopped(mentions: &[Mention], failure: &Failure) -> Outcome {
-    Outcome::stopped(mentioned(mentions), failure, "")
+pub fn blank() -> Outcome {
+    Outcome::new("")
+        .with_diagnostics(vec![view::blank()])
+        .with_exit(Exit::Refused)
+}
+
+pub fn stopped(place: &Place, mentions: &[Mention], failure: &Failure) -> Outcome {
+    Outcome::stopped(mentioned(place, mentions), failure, "")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::rc::Rc;
 
     use bilbo_entries::cite::draft::{Citation, Mention};
-    use bilbo_entries::cite::{Detail, Nearest, Outcome as Checked};
+    use bilbo_entries::cite::{Detail, Nearest, Outcome as Checked, Verdict};
     use bilbo_entries::read::Error;
     use bilbo_entries::read::refs::{Locator, Target};
     use bilbo_store::entries::RecordRange;
     use bilbo_store::id::Id;
     use bilbo_store::segments::Holding;
 
-    use super::{nothing, outcome, stopped};
+    use super::{Place, blank, nothing, outcome, refused, stopped};
     use crate::console::outcome::Failure;
     use crate::console::streams::{Emit, plan_outcome};
     use crate::console::view::View;
@@ -215,7 +278,7 @@ mod tests {
 
     fn missing_entry(holding: Holding, target: Target) -> String {
         let said = found(1, None, Detail::Entry(Rc::new(Error::NoEntry(target))));
-        let text = outcome(&[said], &[], holding).stdout(&View::PLAIN);
+        let text = outcome(&Place::Input, &[said], &[], holding).stdout(&View::PLAIN);
         text.lines().next().expect("a row").to_owned()
     }
 
@@ -249,12 +312,12 @@ mod tests {
                 words: "x\u{1b}[0m y".to_owned(),
             })),
         );
-        let text = outcome(&[hint], &[], Holding::Entry).stdout(&View::PLAIN);
+        let text = outcome(&Place::Input, &[hint], &[], Holding::Entry).stdout(&View::PLAIN);
         let row = text.lines().next().expect("a row");
         assert_eq!(row.split('\t').count(), 4, "{row}");
         assert_eq!(
             row,
-            format!("3\tquote_missing\t{ID}#a\\tb\tnearest: #r10 x\\u{{1b}}[0m y")
+            format!("3\tnot found\t{ID}#a\\tb\tnearest: #r10 x\\u{{1b}}[0m y")
         );
         assert_eq!(text.lines().count(), 2);
     }
@@ -269,7 +332,7 @@ mod tests {
                 words: "left \u{202e} right".to_owned(),
             })),
         );
-        let said = outcome(&[hint], &[], Holding::Entry);
+        let said = outcome(&Place::Input, &[hint], &[], Holding::Entry);
         let piped = said.stdout(&View::PLAIN);
         let terminal = said.stdout(&agent());
         assert!(piped.contains('\u{202e}'));
@@ -286,7 +349,7 @@ mod tests {
     #[test]
     fn the_counts_add_up_and_a_person_gets_a_summary() {
         let mixed = [ok(1), elsewhere(2), short(3)];
-        let said = outcome(&mixed, &[], Holding::Entry);
+        let said = outcome(&Place::Input, &mixed, &[], Holding::Entry);
         assert_eq!(
             said.stdout(&View::PLAIN).lines().last(),
             Some("checked 3, ok 1, elsewhere 1, failed 1")
@@ -295,18 +358,18 @@ mod tests {
         assert!(human.ends_with(
             "\x1b[33m▲\x1b[39m  checked 3 citations\n   \x1b[2m1 ok, 1 elsewhere, 1 failed\x1b[22m\n"
         ));
-        let passing = outcome(&[ok(1), elsewhere(2)], &[], Holding::Entry);
+        let passing = outcome(&Place::Input, &[ok(1), elsewhere(2)], &[], Holding::Entry);
         assert_eq!(passing.exit_code(), 0);
         assert!(passing.stdout(&View::HUMAN).ends_with(
             "\x1b[33m▲\x1b[39m  checked 2 citations\n   \x1b[2m1 ok, 1 elsewhere\x1b[22m\n"
         ));
-        let clean = outcome(&[ok(1), ok(2)], &[], Holding::Entry);
+        let clean = outcome(&Place::Input, &[ok(1), ok(2)], &[], Holding::Entry);
         assert!(
             clean
                 .stdout(&View::HUMAN)
                 .ends_with("\x1b[2m◇\x1b[22m  checked 2 citations\n   \x1b[2m2 ok\x1b[22m\n")
         );
-        let one = outcome(&[ok(1)], &[], Holding::Entry);
+        let one = outcome(&Place::Input, &[ok(1)], &[], Holding::Entry);
         assert!(one.stdout(&View::HUMAN).contains("checked 1 citation\n"));
     }
 
@@ -332,7 +395,8 @@ mod tests {
                 kind: "pdf".to_owned(),
             })),
         );
-        let text = outcome(&[unread, short(2)], &[], Holding::Nothing).stdout(&View::PLAIN);
+        let text =
+            outcome(&Place::Input, &[unread, short(2)], &[], Holding::Nothing).stdout(&View::PLAIN);
         assert!(!text.contains("nothing is kept yet"), "{text}");
         let none = found(
             1,
@@ -344,14 +408,15 @@ mod tests {
         let lower = ID.to_lowercase();
         let mut no_id = found(2, None, Detail::Malformed);
         no_id.citation.entry.clone_from(&lower);
-        let text = outcome(&[none, no_id], &[], Holding::Nothing).stdout(&View::PLAIN);
+        let text =
+            outcome(&Place::Input, &[none, no_id], &[], Holding::Nothing).stdout(&View::PLAIN);
         let rows: Vec<&str> = text.lines().collect();
         assert_eq!(
             rows[..2],
             [
-                format!("1\tid_missing\t{ID}\tno entry {ID}: nothing is kept yet"),
+                format!("1\tno entry\t{ID}\tno entry {ID}: nothing is kept yet"),
                 format!(
-                    "2\tid_missing\t{lower}\t'{lower}' is not an entry id or its last 10 characters"
+                    "2\tnot an id\t{lower}\t'{lower}' is not an entry id or its last 10 characters"
                 ),
             ]
         );
@@ -359,8 +424,14 @@ mod tests {
 
     #[test]
     fn the_exit_code_follows_the_verdicts() {
-        assert_eq!(outcome(&[ok(1)], &[], Holding::Entry).exit_code(), 0);
-        assert_eq!(outcome(&[elsewhere(1)], &[], Holding::Entry).exit_code(), 0);
+        assert_eq!(
+            outcome(&Place::Input, &[ok(1)], &[], Holding::Entry).exit_code(),
+            0
+        );
+        assert_eq!(
+            outcome(&Place::Input, &[elsewhere(1)], &[], Holding::Entry).exit_code(),
+            0
+        );
         let failing = [
             short(1),
             found(1, None, Detail::Malformed),
@@ -378,15 +449,25 @@ mod tests {
             ),
         ];
         for one in failing {
-            assert_eq!(outcome(&[ok(1), one], &[], Holding::Entry).exit_code(), 1);
+            assert_eq!(
+                outcome(&Place::Input, &[ok(1), one], &[], Holding::Entry).exit_code(),
+                1
+            );
         }
-        assert_eq!(nothing(&[]).exit_code(), 1);
-        assert_eq!(nothing(&[]).stdout(&View::PLAIN), "");
+        assert_eq!(nothing(&Place::Input, &[]).exit_code(), 1);
+        assert_eq!(nothing(&Place::Input, &[]).stdout(&View::PLAIN), "");
+        assert_eq!(blank().exit_code(), 1);
+        assert_eq!(blank().stdout(&View::PLAIN), "");
     }
 
     #[test]
     fn a_mention_is_said_and_moves_no_mark() {
-        let said = outcome(&[ok(2), ok(4)], &[mention(1), mention(3)], Holding::Entry);
+        let said = outcome(
+            &Place::Input,
+            &[ok(2), ok(4)],
+            &[mention(1), mention(3)],
+            Holding::Entry,
+        );
         assert_eq!(said.exit_code(), 0);
         assert_eq!(
             said.stderr_lines(&View::PLAIN),
@@ -400,6 +481,92 @@ mod tests {
         assert!(!human.contains('▲'));
         let lines = said.stderr_lines(&View::HUMAN);
         assert!(lines[0].starts_with("\x1b[34m●\x1b[39m  line 1:"));
+        let file = Place::File(PathBuf::from("drafts/answer.md"));
+        let from_a_file = outcome(&file, &[ok(2)], &[mention(1)], Holding::Entry);
+        assert_eq!(
+            from_a_file.stderr_lines(&View::PLAIN),
+            [format!(
+                "bilbo: drafts/answer.md:1: no quote after bilbo:{ID}; it was not checked"
+            )]
+        );
+    }
+
+    #[test]
+    fn the_page_names_every_verdict_the_view_writes() {
+        let after = |verdict: Verdict| match verdict {
+            Verdict::Ok => Some(Verdict::Elsewhere),
+            Verdict::Elsewhere => Some(Verdict::NotFound),
+            Verdict::NotFound => Some(Verdict::TooShort),
+            Verdict::TooShort => Some(Verdict::NotAnId),
+            Verdict::NotAnId => Some(Verdict::NoEntry),
+            Verdict::NoEntry => Some(Verdict::SeveralEntries),
+            Verdict::SeveralEntries => Some(Verdict::UnreadKind),
+            Verdict::UnreadKind => Some(Verdict::NotALocator),
+            Verdict::NotALocator => Some(Verdict::OutsideTheEntry),
+            Verdict::OutsideTheEntry => None,
+        };
+        let mut visited = 0;
+        let mut at = Some(Verdict::Ok);
+        while let Some(verdict) = at {
+            let name = super::view::name(verdict);
+            assert!(super::PAGE.contains(name), "{name}");
+            visited += 1;
+            at = after(verdict);
+        }
+        assert_eq!(visited, 10);
+    }
+
+    #[test]
+    fn nothing_to_check_says_which_and_takes_the_warning_mark() {
+        let empty = blank();
+        assert_eq!(
+            empty.stderr_lines(&View::PLAIN),
+            ["bilbo: nothing to check: the draft is empty"]
+        );
+        assert_eq!(
+            empty.stderr_lines(&View::HUMAN),
+            ["\x1b[33m▲\x1b[39m  nothing to check: the draft is empty"]
+        );
+        let none = nothing(&Place::Input, &[mention(1)]);
+        assert_eq!(
+            none.stderr_lines(&View::PLAIN),
+            [
+                format!("bilbo: line 1: no quote after bilbo:{ID}; it was not checked"),
+                "bilbo: nothing to check: the draft holds no citation".to_owned()
+            ]
+        );
+        let human = none.stderr_lines(&View::HUMAN);
+        assert_eq!(
+            human[1],
+            "\x1b[33m▲\x1b[39m  nothing to check: the draft holds no citation"
+        );
+        assert_eq!((empty.exit_code(), none.exit_code()), (1, 1));
+    }
+
+    #[test]
+    fn a_draft_that_is_not_utf8_is_refused_by_its_place() {
+        let file = Place::File(PathBuf::from("/home/me/drafts/answer.md"));
+        let by_file = refused(&file, 4);
+        assert_eq!(
+            by_file,
+            Failure::Refused("refused /home/me/drafts/answer.md: not UTF-8 (byte 4)".to_owned())
+        );
+        let by_input = refused(&Place::Input, 4);
+        assert_eq!(
+            by_input,
+            Failure::Refused("refused the draft: it is not UTF-8".to_owned())
+        );
+        for failure in [&by_file, &by_input] {
+            assert_eq!(failure.exit_code(), 1);
+            assert!(
+                failure.stderr_lines(&View::HUMAN)[0].starts_with("\x1b[31m■\x1b[39m  refused")
+            );
+        }
+        let odd = refused(&Place::File(PathBuf::from("d\u{1b}[0m.md")), 0);
+        assert_eq!(
+            odd,
+            Failure::Refused("refused d\\u{1b}[0m.md: not UTF-8 (byte 0)".to_owned())
+        );
     }
 
     fn writes(said: &crate::console::outcome::Outcome, view: &View) -> Vec<Emit> {
@@ -408,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_writes_come_in_the_order_of_the_streams() {
-        let said = outcome(&[ok(2)], &[mention(1)], Holding::Entry);
+        let said = outcome(&Place::Input, &[ok(2)], &[mention(1)], Holding::Entry);
         let mention_line = format!("bilbo: line 1: no quote after bilbo:{ID}; it was not checked");
         let rows = said.stdout(&View::PLAIN);
         assert_eq!(
@@ -419,6 +586,7 @@ mod tests {
         assert!(matches!(human[0], Emit::Stdout(_)));
         assert!(matches!(human[1], Emit::Stderr(_)));
         let stopped = stopped(
+            &Place::Input,
             &[mention(1)],
             &Failure::Refused("no store at /home/me/store".to_owned()),
         );

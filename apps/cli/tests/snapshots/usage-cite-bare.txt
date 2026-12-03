@@ -1,0 +1,4 @@
+bilbo: missing <file> or -
+bilbo: usage: bilbo cite <file>
+bilbo:        bilbo cite -
+bilbo: see 'bilbo cite --help'

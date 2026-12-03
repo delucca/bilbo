@@ -24,15 +24,15 @@ A view names a role, never a tone. `console/theme.rs` holds the tones and the ro
 | Tone | Its one meaning | Roles that take it |
 |---|---|---|
 | bold | the name of the thing | a help heading, a ref, a tag or an id that leads a row, a table's first column |
-| dim | second in importance, or settled | a detail line (not a literal), `usage:` forms, a row's metadata, `more:` and `end:` leads, the `◇` and `○` marks, an answered block of the rail |
+| dim | second in importance, or settled | a detail line (not a literal), `usage:` forms, the metadata of a row that asks for nothing, `more:` and `end:` leads, the `◇` and `○` marks, an answered block of the rail |
 | cyan | your turn | a command to type, a key name in a hint, the open question and its bar, the `+` of the row that takes a path |
 | green | yes: done, or chosen | the `◆` mark, a checked box, a chosen option |
-| yellow | needs your attention | the `▲` mark, the head of a refusal on the rail |
+| yellow | needs your attention | the `▲` mark, the head of a refusal on the rail, the word of a table's row that says what needs it |
 | red | failed | the `■` mark, a stopped rail |
 | blue | a note | the `●` mark alone |
 | magenta | working | the spinner's frame alone |
 
-No other tone: no bright colour, no 256-colour, no background, no underline, no italic. A colour sits on a mark or on a word that says the same in letters, so a view without colour loses nothing. A style is closed on the line where it opened.
+No other tone: no bright colour, no 256-colour, no background, no underline, no italic. A colour sits on a mark or on a word that says the same in letters, so a view without colour loses nothing. A table's row that holds a yellow word dims nothing: what stands beside the word says what to do about it. A style is closed on the line where it opened.
 
 ## The marks and what takes which
 
@@ -48,7 +48,7 @@ A mark is the first glyph of a line, then two spaces. Ask what the person would 
 | `●` | `i` | blue | a note beside the result, or while bilbo works |
 | `◒ ◐ ◓ ◑` | `\| / - \` | magenta | working: the spinner's frame, erased when the work ends; it goes with no exit code |
 
-A summary takes the first of these that is true, whatever the exit code: `▲` when anything was refused or failed (a line the run says with its result carries `▲` or `■`, or the close was refused or failed) or, for `cite`, a citation is not `ok`; `◆` when the run changed what the summary is about; `◇` when it looked and changed nothing; `○` when it had nothing to look at. `■` is never a summary's mark. The first line of a summary says what changed, or for `cite` how many citations it checked, and never begins `nothing` or `wrote no` beside `◆`. The exit code is the verb's and is never read off a mark; `digest` exits 0 whatever it says.
+A summary takes the first of these that is true, whatever the exit code: `▲` when anything was refused or failed or needs attention (a line the run says with its result carries `▲` or `■`, a row of its result holds a word in the attention role, which is yellow where paint is on, or the close was refused or failed); `◆` when the run changed what the summary is about; `◇` when it looked and changed nothing; `○` when it had nothing to look at. `■` is never a summary's mark. The first line of a summary says what changed, or, for a run that only reads, how much it checked, and never begins `nothing` or `wrote no` beside `◆`. The exit code is the verb's and is never read off a mark; `digest` exits 0 whatever it says.
 
 What takes which mark, by verb. A line beside a result takes its own mark by what it says, not the result's, and a fact that is so by design is `●`.
 
@@ -78,11 +78,12 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | `recall` | a search with no hit | `○  nothing matched`, exit 1 |
 | | a page after the last | `○  nothing on page <n>: the list ended on page <m>`, exit 1 |
 | `read` | a ref that names nothing | `■`, exit 1 |
-| `cite` | the summary: a citation is not `ok`, a passing `quote_elsewhere` too | `▲`; the exit code is the verdicts': 1 when a citation fails, 0 with a `quote_elsewhere` alone |
+| `cite` | the summary: a row holds a word in the attention role, which every verdict but `ok` takes, a passing `elsewhere` too | `▲`, with paint on or off; the exit code is the verdicts': 1 when a citation fails, 0 with `elsewhere` alone |
 | | the summary: each citation is `ok` | `◇` |
-| | a `bilbo:<entry>` with no quote after it | `●  line <n>: no quote after bilbo:<entry>; it was not checked` on standard error; the summary's mark and the exit code stay |
-| | a draft with no citation | `○  nothing to check: the draft holds no citation` on standard error, exit 1 |
-| | a draft that cannot be read, or is not UTF-8 | `■` on standard error, exit 1 |
+| | a `bilbo:<entry>` with no quote after it | `●  <file>:<n>: no quote after bilbo:<entry>; it was not checked` on standard error, with `line <n>:` in place of `<file>:<n>:` for a draft from standard input; the summary's mark and the exit code stay |
+| | a draft with nothing to check | `▲  nothing to check: the draft is empty` when it holds only white space, else `▲  nothing to check: the draft holds no citation`, on standard error, exit 1 |
+| | a draft that cannot be read | `■  cannot read <path>: <reason>`, or `■  cannot read standard input: <reason>`, on standard error, exit 1 |
+| | a draft that is not UTF-8 | `■  refused <path>: not UTF-8 (byte N)`, or `■  refused the draft: it is not UTF-8` from standard input, exit 1 |
 | `config set` | a key written | `◆  set <key> in <path>` |
 | `setup` | a step in place, kept ones too | `◆` in the report |
 | | a step left out | `○` in the report |
@@ -101,10 +102,10 @@ Every line a verb prints belongs to one family. A new verb picks one, or one for
 | Message | mark, two spaces, text; later lines and details indented three; a detail is one of three: dim words, a command with its lead (`see` dim, the command cyan, as in `see bilbo help …`), or a literal, which is painted nothing | `console/message.rs` | every diagnostic, a usage error, every notice |
 | Summary | a message whose first line says what the run did and whose detail lines are its counts; a zero count and an empty line are left out, and a measure line is there only when its condition holds and then whole, a zero as `0 bytes` or `0.0s`: `remember` and `refresh` need records kept, `reindex` always shows its measure (`0 bytes index in 0.0s` too), `derive` needs at least one call | `console/summary.rs` | `remember`, `refresh`, `reindex`, `derive`, `forget`, `tag --add` and `--remove`, the counts of `cite` |
 | Records | what an agent reads back; the terminal renderer adds no wrap, cut or shortening of its own (a verb's own rules, `read --budget` among them, can cut a record before the view gets it) | `console/body.rs` and each verb | `recall`'s hits, `read`, `digest`'s lists |
-| Table | rows of columns two spaces apart, the first column bold, numbers right-aligned, no header, nothing cut | `console/table.rs` | `tag`'s listings, the rows of `derive --dry-run`, the rows of `cite`, whose first column is the draft's line as the row's name |
+| Table | rows of columns two spaces apart, the first column bold as the row's name, numbers right-aligned, a name that is a number too, no header, nothing cut | `console/table.rs` | `tag`'s listings, the rows of `derive --dry-run`, the rows of `cite` |
 | Fact list | a dim key ending in `:`, then the value | `console/facts.rs` | `read`'s metadata, `derive --dry-run` |
 | Question | the rail, at most 80 columns | `console/frame.rs` | `bilbo setup`, the prompt of a bare `bilbo remember` |
-| Help page | at most 30 lines (20 for the overview), its sections in order | `help/page.rs` | `--help` |
+| Help page | at most 30 lines (21 for the overview), its sections in order | `help/page.rs` | `--help` |
 
 `config`'s listing, setup's report and `setup --remove`'s rows keep their own forms. Progress is not output: it is one line, a spinner frame and what bilbo is doing, redrawn in place and erased when the work ends (see [Progress](#progress)).
 
@@ -115,7 +116,7 @@ Off the rail:
 - A line starts lowercase unless its first word is a name (an id, a key, a path, a flag, a tag). It has no closing period. A second clause follows `;`, a reason follows `:`.
 - Past tense for what the run did, present for what is so. bilbo is `bilbo`, never "I" or "we"; the person is addressed only by an imperative.
 - What the person typed, quoted back in a newly written sentence, is in `'…'`; a key, a flag and a tag are written as they are typed. A sentence that was already piped keeps its spelling: a TOML value as TOML writes it (`got "lots"`), an unknown key in quotes (`unknown key 'recall.nope'`), a short id bare.
-- One wording for one outcome: `nothing to keep`, `nothing new to remember`, `nothing matched`, `nothing to check` and `nothing is kept yet` each name one outcome and have no variant. A line has the same words in a pipe and at a terminal: a person's line swaps `bilbo: ` for a mark. So a change to a message's text is a change of piped bytes.
+- One wording for one outcome: `nothing to keep`, `nothing new to remember`, `nothing matched` and `nothing is kept yet` each name one outcome and have no variant. `nothing to check: the draft is empty` and `nothing to check: the draft holds no citation` are two outcomes, each said by its whole sentence. A line has the same words in a pipe and at a terminal: a person's line swaps `bilbo: ` for a mark. So a change to a message's text is a change of piped bytes.
 - A command to type inside a message is written whole, starting at `bilbo`, with real values where the run has them. At a terminal it is cyan. A usage form, the name of a bilbo that is running (`another bilbo derive is running`) and a `bilbo ...` inside kept text are not such commands.
 - An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`. Never the system's sentence and never `(os error N)`. A failure bilbo has no words for is said as the system says it, with the first letter of its sentence in lowercase and without the number (`(os error N)`), and nothing else of it changed. An error with no system code keeps its own words. The words around the reason stay as they were, and so does a path.
 - A store that holds no entry has its own words only when the store itself answers that it holds none, and only on the path that already says nothing was found: `read`, `forget` and `tag` end their sentence `: nothing is kept yet`, and `cite` the detail of a row that begins `no entry`; `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` when its search was withheld because no bilbo has written the store from this state folder; `reindex` says `nothing to index: nothing is kept yet` to a person when the store, asked while the run held it, holds none, the run indexed none, the follows run again at its close kept none and the close was neither refused nor failed. `recall` says `nothing matched` when its search found no hit: an empty store included, and an `--in` scope that names no entry, where nothing is ranked. A page past the end says `nothing on page <n>: the list ended on page <m>`, both for a page past the end of a list that has hits and for `--page 2` of a query with no hits (the list ended on page 1). A store whose `store.lock` is gone has its search withheld even with an index on disk, and says none of these. `no store at <root>`, the protection sentence of a populated store without its lock, and `nothing matched` never gain a word.
@@ -171,7 +172,7 @@ A long run shows one line on standard error: `looking for files under <path>`, `
 | Family of the baseline | What is checked |
 |---|---|
 | message, summary (a verb's result and its diagnostics) | every escape is the palette's and no style is open at a line's end; a mark has exactly two spaces after it and a detail three; each mark has its colour and each colour its roles; a command in a message is cyan and starts at `bilbo`; a line fits the width; off the rail no message starts with a capital or ends in a period bilbo wrote; no `1` stands before a plural noun and `(os error` appears nowhere; no `◆` line begins with `nothing` or `wrote no` |
-| table, fact list | the escapes and closed styles, each leading glyph's colour, each colour's roles, and no `1` before a plural noun |
+| table, fact list | the escapes and closed styles, each leading glyph's colour, each colour's roles, and no `1` before a plural noun; in a table's row a yellow run that is not the leading glyph is whole lowercase words after the row's first character that is no space, and its row dims nothing; the digits that lead consecutive rows are bold and end at one column. A table's bytes mark no cell: the unit tests of `console/table.rs` and of the views that draw a table hold together how each role is painted and aligned and that no padding is painted, and a view's own test holds the bytes of whole rows whose cells differ in width |
 | rail (setup's screens, the prompt of a bare `remember`) | the escapes and closed styles, the colours of the frame, the marks and the controls, each row's kind read from where it stands in the frame (in a folder list the last row is the add row, drawn dim at rest, with a cyan `+` while typed and a yellow `▲` when refused, and every row above it is a checkbox; in a tool list every row is a checkbox), the keys line, and a line of at most 80 columns |
 | setup's report | the escapes and closed styles, each mark's and label's colour, the label column, `bilbo` commands cyan, no `1` before a plural noun |
 | `config`'s listing | the escapes and closed styles, and that only the origin is dim |
@@ -180,7 +181,7 @@ A long run shows one line on standard error: `looking for files under <path>`, `
 
 Text that comes from outside is named in the list as data: inside it the guard does not ask for a plural or a command's colour, a line that is one such text is one word to the width rule, and the end of a line inside it is not read for a period. The check of an initial capital is the exception: it reads the first word of a message whatever the list names, so a registered first word does not escape it. A baseline that ends in literal lines (the two remedies of a refused follow) is named as such, with the number of its last lines that are literal: they are unpainted, data whole, never wrapped, and a path shown like `/notes/a (os error 2).md` is registered data, not a raw system error. Every listed view has its baseline and every baseline is listed.
 
-It cannot see an outcome with no baseline, a mark that is well painted and wrong for its outcome, a sentence that is lowercase and badly worded, a plural the baselines never show at 1, or the spinner, which leaves no line (`console/progress.rs`'s unit tests and the pty tests of `tests/e2e/cli/tty.rs` hold it). Those are review's, with the outcomes above as the list to hold a change against.
+It cannot see an outcome with no baseline, a mark or a yellow word that is well painted and wrong for its outcome, a sentence that is lowercase and badly worded, a plural the baselines never show at 1, or the spinner, which leaves no line (`console/progress.rs`'s unit tests and the pty tests of `tests/e2e/cli/tty.rs` hold it). Those are review's, with the outcomes above as the list to hold a change against.
 
 ## Why it is so
 

@@ -2069,3 +2069,65 @@ fn a_frame_shows_with_the_wait_at_0ms_and_none_with_it_at_1m_while_held() {
         "a frame at once with the wait at 0ms: {raw:?}"
     );
 }
+
+#[test]
+fn a_bare_cite_at_a_terminal_is_a_usage_error_at_once() {
+    let scratch = super::scratch::Scratch::new("tty_cite_bare");
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .arg("cite");
+
+    let talk = converse(command, Vec::new(), Duration::from_secs(20));
+
+    assert_eq!((talk.code, talk.signal), (Some(2), None), "{talk:?}");
+    assert_eq!(talk.piped, "");
+    let rows = talk.screen().rows;
+    assert_eq!(
+        rows.first().map(|row| row.trim_end()),
+        Some("\u{25a0}  missing <file> or -"),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn cite_dash_at_a_terminal_reads_what_is_typed_to_the_end_of_input() {
+    let scratch = super::scratch::remembered("tty_cite_dash");
+    let mut command = Command::new(binary());
+    command
+        .env_clear()
+        .envs(ENV)
+        .envs(
+            scratch
+                .env()
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        )
+        .args(["cite", "-"]);
+    let id = "01JC5Q3V7XKM4P8R2T6W9YB0DG";
+    let line = "A note with every kind of section a reader meets.";
+    let cited = format!("bilbo:{id}#r8-11 \"{line}\"");
+
+    let talk = converse(
+        command,
+        vec![
+            Step::Type("Nothing is cited here."),
+            Step::Type(&cited),
+            Step::End,
+        ],
+        Duration::from_secs(20),
+    );
+
+    assert_eq!((talk.code, talk.signal), (Some(0), None), "{talk:?}");
+    assert_eq!(
+        talk.piped,
+        format!("2\tok\t{id}#r8-11\t#r10\nchecked 1, ok 1, elsewhere 0, failed 0\n")
+    );
+}

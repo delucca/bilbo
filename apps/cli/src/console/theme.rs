@@ -60,6 +60,7 @@ pub enum Style {
     On,
     Note,
     Slot,
+    Attention,
     Spinner,
     Mark(Mark),
 }
@@ -70,6 +71,7 @@ impl Style {
             Self::Heading | Self::Name => Tone::Bold,
             Self::Command | Self::Turn => Tone::Cyan,
             Self::On => Tone::Green,
+            Self::Attention => Tone::Yellow,
             Self::Spinner => Tone::Magenta,
             Self::Note | Self::Slot | Self::Mark(Mark::Same | Mark::Nothing) => Tone::Dim,
             Self::Mark(Mark::Error) => Tone::Red,
@@ -240,6 +242,7 @@ mod tests {
             (Style::Command, "\x1b[36m", "\x1b[39m"),
             (Style::Turn, "\x1b[36m", "\x1b[39m"),
             (Style::On, "\x1b[32m", "\x1b[39m"),
+            (Style::Attention, "\x1b[33m", "\x1b[39m"),
             (Style::Note, "\x1b[2m", "\x1b[22m"),
             (Style::Slot, "\x1b[2m", "\x1b[22m"),
             (Style::Mark(Mark::Error), "\x1b[31m", "\x1b[39m"),

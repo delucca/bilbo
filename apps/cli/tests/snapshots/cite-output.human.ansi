@@ -1,9 +1,13 @@
-[1m1[22m  ok               01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11                      [2m#r10[22m
-[1m2[22m  quote_elsewhere  2T6W9YB0DG#r12-21                                     [2mthe quote is in #r10[22m
-[1m3[22m  quote_missing    01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11                      [2mnearest: #r10 A note with every kind of section a reader meets.[22m
-[1m4[22m  too_short        01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31                     [2m5 words; quote at least 6[22m
-[1m5[22m  locator_missing  01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering  [2m'#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26[22m
-[1m6[22m  id_missing       01JC5Q3V7XKM4P8R2T6W9YB0ZZ                            [2mno entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ[22m
-[33m▲[39m  checked 6 citations
-   [2m1 ok, 1 elsewhere, 4 failed[22m
-[34m●[39m  line 8: no quote after bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG; it was not checked
+ [1m3[22m  ok                 01JC5Q3V7XKM4P8R2T6W9YB0DG                            [2m#r10[22m
+ [1m5[22m  [33melsewhere[39m          2T6W9YB0DG#r12-21                                     the quote is in #r10
+ [1m7[22m  [33mnot found[39m          01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11                      nearest: #r10 A note with every kind of section a reader meets.
+ [1m9[22m  [33mtoo short[39m          01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31                     5 words; quote at least 6 words
+[1m11[22m  [33mnot an id[39m          5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03                  '5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03' is not an entry id or its last 10 characters
+[1m13[22m  [33mno entry[39m           01JC5Q3V7XKM4P8R2T6W9YB0ZZ                            no entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ
+[1m15[22m  [33mseveral entries[39m    2T6W9YB0DE                                            2T6W9YB0DE names 2 entries: 01JC5Q3V7XKM4P8R2T6W9YB0DE (file:/home/me/notes/garden.md), 01JD5Q3V7XKM4P8R2T6W9YB0DE (file:/home/me/notes/shed.md); give the id of one
+[1m17[22m  [33munread kind[39m        01M7Q9TDMQ9SBDXT8T7VKDGZVH                            entry 01M7Q9TDMQ9SBDXT8T7VKDGZVH is of the kind summary, which this bilbo cannot read
+[1m19[22m  [33mnot a locator[39m      01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering  '#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26
+[1m21[22m  [33moutside the entry[39m  01JC5Q3V7XKM4P8R2T6W9YB0DG#r35-40                     entry 01JC5Q3V7XKM4P8R2T6W9YB0DG has 34 records: #r35-40 is outside it; the quote is in #r10
+[33m▲[39m  checked 10 citations
+   [2m1 ok, 1 elsewhere, 8 failed[22m
+[34m●[39m  drafts/answer.md:23: no quote after bilbo:2T6W9YB0DG; it was not checked

@@ -1,8 +1,12 @@
-bilbo: line 8: no quote after bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG; it was not checked
-1	ok	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	#r10
-2	quote_elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
-3	quote_missing	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	nearest: #r10 A note with every kind of section a reader meets.
-4	too_short	01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31	5 words; quote at least 6
-5	locator_missing	01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering	'#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26
-6	id_missing	01JC5Q3V7XKM4P8R2T6W9YB0ZZ	no entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ
-checked 6, ok 1, elsewhere 1, failed 4
+bilbo: drafts/answer.md:23: no quote after bilbo:2T6W9YB0DG; it was not checked
+3	ok	01JC5Q3V7XKM4P8R2T6W9YB0DG	#r10
+5	elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
+7	not found	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	nearest: #r10 A note with every kind of section a reader meets.
+9	too short	01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31	5 words; quote at least 6 words
+11	not an id	5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03	'5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03' is not an entry id or its last 10 characters
+13	no entry	01JC5Q3V7XKM4P8R2T6W9YB0ZZ	no entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ
+15	several entries	2T6W9YB0DE	2T6W9YB0DE names 2 entries: 01JC5Q3V7XKM4P8R2T6W9YB0DE (file:/home/me/notes/garden.md), 01JD5Q3V7XKM4P8R2T6W9YB0DE (file:/home/me/notes/shed.md); give the id of one
+17	unread kind	01M7Q9TDMQ9SBDXT8T7VKDGZVH	entry 01M7Q9TDMQ9SBDXT8T7VKDGZVH is of the kind summary, which this bilbo cannot read
+19	not a locator	01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering	'#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26
+21	outside the entry	01JC5Q3V7XKM4P8R2T6W9YB0DG#r35-40	entry 01JC5Q3V7XKM4P8R2T6W9YB0DG has 34 records: #r35-40 is outside it; the quote is in #r10
+checked 10, ok 1, elsewhere 1, failed 8

@@ -99,7 +99,7 @@ pub const MATCHES_LISTED: Key<usize> = Key {
         variable: Some("BILBO_READ_MATCHES_LISTED"),
         default: Default::Toml("5"),
         allowed: "a whole number from 1 to 100",
-        doc: "How many entries bilbo read names when a session id matches several, before it says how many more there are.",
+        doc: "How many entries bilbo names when a session id or the last 10 characters of an id match several, before it says how many more there are.",
     },
     parse: |value| {
         value

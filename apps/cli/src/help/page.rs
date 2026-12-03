@@ -232,9 +232,9 @@ mod tests {
     }
 
     #[test]
-    fn a_verb_page_is_at_most_30_lines_and_the_overview_at_most_20() {
+    fn a_verb_page_is_at_most_30_lines_and_the_overview_at_most_21() {
         for (name, text) in every_page() {
-            let most = if name == "overview" { 20 } else { 30 };
+            let most = if name == "overview" { 21 } else { 30 };
             let lines = text.lines().count();
             assert!(lines <= most, "{name}: {lines} lines");
         }

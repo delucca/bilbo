@@ -1,6 +1,7 @@
 bilbo keeps durable memory for coding agents: their sessions and their notes.
 
 Usage: bilbo <verb> [<args>]
+
 Verbs:
   remember  Keep files or a note as entries; a later run keeps what changed
   refresh   Keep what every follow gained or changed; a timer runs it

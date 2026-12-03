@@ -21,7 +21,7 @@ pub const LEAST_WORDS: Key<usize> = Key {
         variable: Some("BILBO_CITE_LEAST_WORDS"),
         default: Default::Toml("6"),
         allowed: "a whole number from 1 to 64",
-        doc: "The fewest words a quote must have once its entry and its locator are sound: bilbo cite says too_short of a shorter one and does not look for it.",
+        doc: "The fewest words a quote must have once its entry and its locator are sound: bilbo cite says too short of a shorter one and does not look for it.",
     },
     parse: |value| {
         value
@@ -60,29 +60,21 @@ pub struct Options {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Ok,
-    QuoteElsewhere,
-    QuoteMissing,
+    Elsewhere,
+    NotFound,
     TooShort,
-    IdMissing,
-    LocatorMissing,
+    NotAnId,
+    NoEntry,
+    SeveralEntries,
+    UnreadKind,
+    NotALocator,
+    OutsideTheEntry,
 }
 
 impl Verdict {
     #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::QuoteElsewhere => "quote_elsewhere",
-            Self::QuoteMissing => "quote_missing",
-            Self::TooShort => "too_short",
-            Self::IdMissing => "id_missing",
-            Self::LocatorMissing => "locator_missing",
-        }
-    }
-
-    #[must_use]
     pub fn passes(self) -> bool {
-        matches!(self, Self::Ok | Self::QuoteElsewhere)
+        matches!(self, Self::Ok | Self::Elsewhere)
     }
 }
 
@@ -161,16 +153,34 @@ fn lacks(error: &Error) -> bool {
     matches!(error, Error::NoEntry(_))
 }
 
+fn of_error(error: &Error) -> Verdict {
+    match error {
+        // No outcome carries a store's error: `lifted` ends `fetch` on it.
+        Error::NoEntry(_) | Error::Store(_) => Verdict::NoEntry,
+        Error::Ambiguous { .. } => Verdict::SeveralEntries,
+        Error::UnreadKind { .. } => Verdict::UnreadKind,
+        Error::NoGeneration { .. } | Error::OutOfRange { .. } => Verdict::OutsideTheEntry,
+    }
+}
+
 impl Outcome {
     #[must_use]
     pub fn verdict(&self) -> Verdict {
         match &self.detail {
-            Detail::Malformed | Detail::Entry(_) => Verdict::IdMissing,
-            Detail::Locator { .. } => Verdict::LocatorMissing,
+            Detail::Malformed => Verdict::NotAnId,
+            Detail::Entry(error)
+            | Detail::Locator {
+                reason: Reason::Entry(error),
+                ..
+            } => of_error(error),
+            Detail::Locator {
+                reason: Reason::Anchor(_),
+                ..
+            } => Verdict::NotALocator,
             Detail::Short { .. } => Verdict::TooShort,
             Detail::Found(_) => Verdict::Ok,
-            Detail::Elsewhere(_) => Verdict::QuoteElsewhere,
-            Detail::Nearest(_) => Verdict::QuoteMissing,
+            Detail::Elsewhere(_) => Verdict::Elsewhere,
+            Detail::Nearest(_) => Verdict::NotFound,
         }
     }
 
@@ -490,7 +500,103 @@ mod tests {
     use bilbo_settings::file::File;
     use bilbo_settings::key::{Key, Origin as From, Source};
 
-    use super::{HINT_WIDTH, LEAST_WORDS};
+    use std::rc::Rc;
+
+    use bilbo_store::entries::{Generation, RecordRange};
+    use bilbo_store::id::Id;
+
+    use super::draft::Citation;
+    use super::{Detail, Error, HINT_WIDTH, LEAST_WORDS, Outcome, Reason, Verdict};
+    use crate::read::refs::{Ref, Target};
+
+    const ENTRY: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DG";
+
+    fn verdict_of(detail: Detail) -> Verdict {
+        Outcome {
+            citation: Citation {
+                entry: ENTRY.to_owned(),
+                anchor: None,
+                quote: "the garden beds were turned".to_owned(),
+                line: 1,
+            },
+            detail,
+        }
+        .verdict()
+    }
+
+    #[test]
+    fn a_failed_refs_verdict_goes_by_reads_error_wherever_it_stands() {
+        let id = Id::parse(ENTRY).expect("an id");
+        let errors = [
+            (Error::NoEntry(Target::Entry(id)), Verdict::NoEntry),
+            (Error::NoEntry(Target::Short(id.short())), Verdict::NoEntry),
+            (
+                Error::Ambiguous {
+                    given: "2T6W9YB0DE".to_owned(),
+                    entries: Vec::new(),
+                    listed: 5,
+                },
+                Verdict::SeveralEntries,
+            ),
+            (
+                Error::UnreadKind {
+                    id,
+                    kind: "summary".to_owned(),
+                },
+                Verdict::UnreadKind,
+            ),
+            (
+                Error::NoGeneration {
+                    id,
+                    generation: Generation(9),
+                },
+                Verdict::OutsideTheEntry,
+            ),
+            (
+                Error::OutOfRange {
+                    id,
+                    total: 34,
+                    asked: RecordRange {
+                        first: 35,
+                        count: 6,
+                    },
+                },
+                Verdict::OutsideTheEntry,
+            ),
+        ];
+        for (error, expected) in errors {
+            let error = Rc::new(error);
+            assert_eq!(verdict_of(Detail::Entry(Rc::clone(&error))), expected);
+            let in_a_locator = Detail::Locator {
+                reason: Reason::Entry(error),
+                place: None,
+            };
+            assert_eq!(verdict_of(in_a_locator), expected);
+        }
+        let malformed = Ref::parse(&format!("{ENTRY}#Garden > Watering")).expect_err("no locator");
+        let anchor = Detail::Locator {
+            reason: Reason::Anchor(malformed),
+            place: None,
+        };
+        assert_eq!(verdict_of(anchor), Verdict::NotALocator);
+        assert_eq!(verdict_of(Detail::Malformed), Verdict::NotAnId);
+        let passing: Vec<Verdict> = [
+            Verdict::Ok,
+            Verdict::Elsewhere,
+            Verdict::NotFound,
+            Verdict::TooShort,
+            Verdict::NotAnId,
+            Verdict::NoEntry,
+            Verdict::SeveralEntries,
+            Verdict::UnreadKind,
+            Verdict::NotALocator,
+            Verdict::OutsideTheEntry,
+        ]
+        .into_iter()
+        .filter(|verdict| verdict.passes())
+        .collect();
+        assert_eq!(passing, [Verdict::Ok, Verdict::Elsewhere]);
+    }
 
     fn count(
         key: &Key<usize>,

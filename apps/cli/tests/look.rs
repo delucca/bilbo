@@ -80,14 +80,30 @@ const BASELINES: &[Baseline] = &[
         "cite-output",
         Family::Mixed,
         &[
-            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG",
             "2T6W9YB0DG#r12-21",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11",
             "01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31",
-            "01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering",
+            "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03",
             "01JC5Q3V7XKM4P8R2T6W9YB0ZZ",
+            "2T6W9YB0DE",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+            "file:/home/me/notes/garden.md",
+            "01JD5Q3V7XKM4P8R2T6W9YB0DE",
+            "file:/home/me/notes/shed.md",
+            "01M7Q9TDMQ9SBDXT8T7VKDGZVH",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r35-40",
             "A note with every kind of section a reader meets.",
-            "bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG",
+            "bilbo:2T6W9YB0DG",
+            "drafts/answer.md",
         ],
+    ),
+    listed("cite-empty", Family::Message),
+    with_data(
+        "cite-refused",
+        Family::Message,
+        &["/home/me/drafts/answer.md"],
     ),
     with_data(
         "cite-stopped",
@@ -351,6 +367,7 @@ const BASELINES: &[Baseline] = &[
     ),
     listed("tag-none", Family::Message),
     listed("tag-unchanged", Family::Message),
+    listed("usage-cite-bare", Family::Message),
     listed("usage-remember-bare", Family::Message),
     listed("usage-setup-ask", Family::Message),
     listed("usage-unknown-verb", Family::Message),
@@ -555,6 +572,128 @@ fn colours(line: &Parsed, report: bool, faults: &mut Vec<String>) {
             first_after_mark = false;
         }
     }
+}
+
+fn without_leading_glyph(line: &Parsed) -> Vec<Cell> {
+    let glyph = line
+        .cells
+        .first()
+        .is_some_and(|cell| is_mark(cell.ch) || RAIL_GLYPHS.contains(&cell.ch));
+    line.cells
+        .iter()
+        .skip(usize::from(glyph))
+        .copied()
+        .collect()
+}
+
+fn row_colours(line: &Parsed, faults: &mut Vec<String>) {
+    let rest = without_leading_glyph(line);
+    let cells = &rest;
+    let skipped = line.cells.len() - cells.len();
+    let first = line.cells.iter().position(|cell| cell.ch != ' ');
+    for (from, to, style) in runs(cells) {
+        match style.colour {
+            0 | 33 => {}
+            35 => faults.push("G5: magenta never appears".to_owned()),
+            36 => {
+                let text = text_of(cells, from, to);
+                if !text.trim_start().starts_with("bilbo ") {
+                    faults.push(format!("G5: the cyan run `{text}` is no command"));
+                }
+            }
+            _ => {
+                let text = text_of(cells, from, to);
+                faults.push(format!(
+                    "G5: the run `{text}` holds a colour that is a mark's"
+                ));
+            }
+        }
+    }
+    let mut yellow = false;
+    let mut from = 0;
+    while from < cells.len() {
+        if cells[from].style.colour != 33 {
+            from += 1;
+            continue;
+        }
+        yellow = true;
+        let to = from
+            + cells[from..]
+                .iter()
+                .take_while(|cell| cell.style.colour == 33)
+                .count();
+        let text = text_of(cells, from, to);
+        let words = text.chars().all(|ch| ch.is_ascii_lowercase() || ch == ' ')
+            && !text.contains("  ")
+            && text.starts_with(|ch: char| ch.is_ascii_lowercase())
+            && text.ends_with(|ch: char| ch.is_ascii_lowercase());
+        let after = cells.get(to).is_none_or(|cell| cell.ch == ' ');
+        let before = from > 0 && cells[from - 1].ch == ' ';
+        let not_first = first.is_some_and(|at| from + skipped > at);
+        if !(words && after && before && not_first) {
+            faults.push(format!(
+                "G12: the yellow run `{text}` is not whole lowercase words after the row's first"
+            ));
+        }
+        from = to;
+    }
+    if yellow && line.cells.iter().any(|cell| cell.style.dim) {
+        faults.push("G13: a row with a yellow word holds a dim character".to_owned());
+    }
+}
+
+fn number_block_row(line: &Parsed) -> Option<usize> {
+    let spaces = leading_spaces(&line.plain);
+    let digits = line
+        .plain
+        .chars()
+        .skip(spaces)
+        .take_while(char::is_ascii_digit)
+        .count();
+    let next: String = line.plain.chars().skip(spaces + digits).take(2).collect();
+    (digits > 0 && next == "  ").then_some(digits)
+}
+
+fn number_blocks(rows: &[(usize, &Parsed)]) -> Vec<(usize, String)> {
+    let mut faults = Vec::new();
+    let mut at = 0;
+    while at < rows.len() {
+        let Some(_) = number_block_row(rows[at].1) else {
+            at += 1;
+            continue;
+        };
+        let mut end = at;
+        while end < rows.len()
+            && number_block_row(rows[end].1).is_some()
+            && (end == at || rows[end].0 == rows[end - 1].0 + 1)
+        {
+            end += 1;
+        }
+        let longest = rows[at..end]
+            .iter()
+            .filter_map(|(_, line)| number_block_row(line))
+            .max()
+            .unwrap_or(0);
+        for (number, line) in &rows[at..end] {
+            let spaces = leading_spaces(&line.plain);
+            let digits = number_block_row(line).unwrap_or(0);
+            let bold = line.cells[spaces..spaces + digits]
+                .iter()
+                .all(|cell| cell.style.bold);
+            let bare = line.cells[..spaces]
+                .iter()
+                .all(|cell| cell.style == Style::default());
+            if !(bold && bare && spaces + digits == longest) {
+                faults.push((
+                    *number,
+                    "G14: the number leading a row is not bold, or not at the block's column"
+                        .to_owned(),
+                ));
+            }
+        }
+        at = end;
+    }
+    faults
 }
 
 fn closing_quote(chars: &[char], open: usize) -> Option<usize> {
@@ -879,6 +1018,7 @@ fn fact_key(plain: &str) -> Option<usize> {
 }
 
 fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
+    let mut table_rows: Vec<(usize, Parsed)> = Vec::new();
     let mut at = 0;
     while at < lines.len() {
         let parsed = parse(lines[at]);
@@ -922,7 +1062,11 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
             out.push(format!("line {}: a fact's key is not dim", at + 1));
         }
         let mut faults = Vec::new();
-        colours(&parsed, false, &mut faults);
+        if is_heading(&parsed.plain) || fact_key(&parsed.plain).is_some() {
+            colours(&parsed, false, &mut faults);
+        } else {
+            row_colours(&parsed, &mut faults);
+        }
         leading_glyph(&parsed, &mut faults);
         number_before_plural(&parsed.plain, &mask, &mut faults);
         out.extend(
@@ -930,8 +1074,17 @@ fn check_mixed(lines: &[&str], base: &Baseline, out: &mut Vec<String>) {
                 .into_iter()
                 .map(|fault| format!("line {}: {fault}", at + 1)),
         );
+        if !is_heading(&parsed.plain) && fact_key(&parsed.plain).is_none() {
+            table_rows.push((at, parsed));
+        }
         at += 1;
     }
+    let rows: Vec<(usize, &Parsed)> = table_rows.iter().map(|(at, line)| (*at, line)).collect();
+    out.extend(
+        number_blocks(&rows)
+            .into_iter()
+            .map(|(number, fault)| format!("line {}: {fault}", number + 1)),
+    );
 }
 
 const FRAME_LEADS: [char; 5] = ['┌', '│', '└', '├', '◈'];
@@ -1519,11 +1672,11 @@ fn check(text: &str, base: &Baseline) -> Vec<String> {
         Family::Mixed => check_mixed(&lines, base, &mut out),
         Family::Rail => check_rail(&lines, &mut out),
         Family::Table => {
-            for (number, raw) in lines.iter().enumerate() {
-                let line = parse(raw);
+            let parsed: Vec<Parsed> = lines.iter().map(|raw| parse(raw)).collect();
+            for (number, line) in parsed.iter().enumerate() {
                 let mut faults = Vec::new();
-                colours(&line, false, &mut faults);
-                leading_glyph(&line, &mut faults);
+                row_colours(line, &mut faults);
+                leading_glyph(line, &mut faults);
                 number_before_plural(&line.plain, &data_mask(&line.plain, base.data), &mut faults);
                 out.extend(
                     line.faults
@@ -1536,6 +1689,12 @@ fn check(text: &str, base: &Baseline) -> Vec<String> {
                         .map(|fault| format!("line {}: {fault}", number + 1)),
                 );
             }
+            let rows: Vec<(usize, &Parsed)> = parsed.iter().enumerate().collect();
+            out.extend(
+                number_blocks(&rows)
+                    .into_iter()
+                    .map(|(number, fault)| format!("line {}: {fault}", number + 1)),
+            );
         }
         Family::Config => check_config(&lines, &mut out),
         Family::Records => {
@@ -3067,5 +3226,132 @@ fn each_row_kind_production_draws_has_its_glyph_and_its_colour() {
         assert!(text.contains(held), "{name} does not hold {held:?}");
         let wrong = text.replacen(held, changed, 1);
         assert!(!check(&wrong, base).is_empty(), "{why}");
+    }
+}
+
+fn yellow(text: &str) -> String {
+    format!("{YELLOW}{text}{OFF}")
+}
+
+fn bold(text: &str) -> String {
+    format!("{BOLD}{text}{PLAIN_OFF}")
+}
+
+fn faults_of(text: &str, family: Family) -> Vec<String> {
+    check(text, &base(family))
+}
+
+fn exactly(faults: &[String], rule: &str) -> bool {
+    faults.len() == 1 && has(faults, rule)
+}
+
+#[test]
+fn a_yellow_run_in_a_row_is_whole_lowercase_words_after_the_rows_first() {
+    let row = |middle: &str| format!(" {}  {middle}  x\n{}  y\n", bold("3"), bold("11"));
+    for family in [Family::Table, Family::Mixed] {
+        let passing = faults_of(&row(&yellow("not found")), family);
+        assert!(passing.is_empty(), "{passing:?}");
+        for (text, why) in [
+            (
+                format!(
+                    " {BOLD}{YELLOW}3{OFF}{PLAIN_OFF}  not found  x\n{}  y\n",
+                    bold("11")
+                ),
+                "yellow on the leading number",
+            ),
+            (
+                format!(" {}  x\n", yellow("not found")),
+                "yellow on the row's first thing",
+            ),
+            (
+                row(&format!("{}t found", yellow("no"))),
+                "ends inside a word",
+            ),
+            (row(&yellow("Not found")), "a capital"),
+            (row(&yellow("2 entries")), "a digit"),
+            (row(&yellow("no entry ")), "a painted space"),
+        ] {
+            let faults = faults_of(&text, family);
+            assert!(exactly(&faults, "G12"), "{why}: {faults:?}");
+        }
+    }
+    for glyph in [YELLOW, CYAN] {
+        let text = format!("{glyph}●{OFF}  x\n");
+        let faults = faults_of(&text, Family::Table);
+        assert!(exactly(&faults, "G4"), "{faults:?}");
+    }
+    let late = yellow("late");
+    let glyph_first = faults_of(&format!("{BLUE}●{OFF}  {late}\n"), Family::Table);
+    assert!(glyph_first.is_empty(), "{glyph_first:?}");
+    let split = format!("id  {YELLOW}la{BOLD}te{PLAIN_OFF}{OFF}\n");
+    let one_word = faults_of(&split, Family::Table);
+    assert!(one_word.is_empty(), "{one_word:?}");
+    let message = found(&format!("{BLUE}●{OFF}  a {} here\n", yellow("word")));
+    assert!(exactly(&message, "G5"), "{message:?}");
+    for name in ["remember-prompt-refused", "setup-report"] {
+        let (text, base) = real(name);
+        assert!(check(&text, base).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_row_with_a_yellow_run_dims_nothing() {
+    let dim = |text: &str| format!("{DIM}{text}{PLAIN_OFF}");
+    let glyph = format!("{DIM}◇{PLAIN_OFF}  id  {}\n", yellow("late"));
+    let faults = faults_of(&glyph, Family::Table);
+    assert!(exactly(&faults, "G13"), "{faults:?}");
+    for family in [Family::Table, Family::Mixed] {
+        let row = |last: &str| {
+            format!(
+                " {}  {}  {last}\n{}  y\n",
+                bold("3"),
+                yellow("not found"),
+                bold("11")
+            )
+        };
+        let faults = faults_of(&row(&dim("x")), family);
+        assert!(exactly(&faults, "G13"), "{faults:?}");
+        let plain = format!(
+            " {}  not found  {}\n{}  y\n",
+            bold("3"),
+            dim("x"),
+            bold("11")
+        );
+        assert!(faults_of(&plain, family).is_empty());
+        assert!(faults_of(&row("x"), family).is_empty());
+    }
+}
+
+#[test]
+fn leading_digits_of_consecutive_rows_are_bold_and_end_at_one_column() {
+    let one = |first: &str, second: &str| faults_of(&format!("{first}\n{second}\n"), Family::Table);
+    let eleven = format!("{}  b", bold("11"));
+    let passing = one(&format!(" {}  a", bold("3")), &eleven);
+    assert!(passing.is_empty(), "{passing:?}");
+    for (first, why) in [
+        (
+            format!("{}  a", bold("3")),
+            "at the line's start over a longer one",
+        ),
+        (" 3  a".to_owned(), "digits that are not bold"),
+        (
+            format!("{}  a", bold(" 3")),
+            "a bold that takes the space before",
+        ),
+    ] {
+        let faults = one(&first, &eleven);
+        assert!(exactly(&faults, "G14"), "{why}: {faults:?}");
+        assert!(faults[0].starts_with("line 1:"), "{why}: {faults:?}");
+    }
+    let both = one("3  a", &eleven);
+    assert!(exactly(&both, "G14"), "{both:?}");
+    let three = format!("{}  a\n{eleven}\n{}  c\n", bold("3"), bold("12"));
+    let faults = faults_of(&three, Family::Table);
+    assert!(exactly(&faults, "G14"), "{faults:?}");
+    assert!(faults[0].starts_with("line 1:"), "{faults:?}");
+    for name in ["tag-entries", "tag-list"] {
+        let (text, base) = real(name);
+        let faults = check(&text, base);
+        assert!(!has(&faults, "G14"), "{name}: {faults:?}");
     }
 }

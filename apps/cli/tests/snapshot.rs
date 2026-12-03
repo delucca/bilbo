@@ -3147,12 +3147,16 @@ fn a_set_key_says_done() {
 mod cite_checks {
     use std::rc::Rc;
 
+    use std::path::PathBuf;
+
+    use bilbo_cli::cite::Place;
     use bilbo_entries::cite::draft::{Citation, Mention};
     use bilbo_entries::cite::{Detail, Nearest, Outcome as Checked, Reason};
     use bilbo_entries::read::Error;
     use bilbo_entries::read::refs::{Locator, Ref, Target};
     use bilbo_store::entries::RecordRange;
     use bilbo_store::id::Id;
+    use bilbo_store::labels::CaptureLabel;
     use bilbo_store::segments::Holding;
 
     use super::outside;
@@ -3186,50 +3190,122 @@ mod cite_checks {
     }
 
     pub fn every_verdict() -> bilbo_cli::console::outcome::Outcome {
-        let [first, short, _, fourth, bare, hint, _] = outside::of("cite-output") else {
-            panic!("the seven values of the fixture");
+        let [
+            entry,
+            elsewhere,
+            moved,
+            short,
+            uuid,
+            missing,
+            twin,
+            twin_a,
+            garden,
+            twin_b,
+            shed,
+            summary,
+            heading,
+            past,
+            hint,
+            bare,
+            file,
+        ] = outside::of("cite-output")
+        else {
+            panic!("the seventeen values of the fixture");
         };
-        let (first, _) = first.split_once('#').expect("a ref");
-        let (short, _) = short.split_once('#').expect("a ref");
-        let (_, anchor) = fourth.split_once('#').expect("a ref");
-        let heading = Ref::parse(&format!("{first}#{anchor}")).expect_err("no locator");
+        let split = |text: &str| {
+            let (entry, anchor) = text.split_once('#').expect("a ref");
+            (entry.to_owned(), anchor.to_owned())
+        };
+        let (short_entry, elsewhere_anchor) = split(elsewhere);
+        let (_, moved_anchor) = split(moved);
+        let (_, short_anchor) = split(short);
+        let (_, heading_anchor) = split(heading);
+        let (_, past_anchor) = split(past);
+        let parsed = Ref::parse(&format!("{entry}#{heading_anchor}")).expect_err("no locator");
+        let id = |text: &str| Id::parse(text).expect("an id");
+        let label = |text: &str| CaptureLabel::new(text.to_owned());
         let rows = [
-            checked(1, first, Some("r8-11"), Detail::Found(at(10, 1))),
-            checked(2, short, Some("r12-21"), Detail::Elsewhere(at(10, 1))),
+            checked(3, entry, None, Detail::Found(at(10, 1))),
             checked(
-                3,
-                first,
-                Some("r8-11"),
+                5,
+                &short_entry,
+                Some(&elsewhere_anchor),
+                Detail::Elsewhere(at(10, 1)),
+            ),
+            checked(
+                7,
+                entry,
+                Some(&moved_anchor),
                 Detail::Nearest(Some(Nearest {
                     locator: at(10, 1),
                     words: (*hint).to_owned(),
                 })),
             ),
             checked(
-                4,
-                first,
-                Some("r28-31"),
+                9,
+                entry,
+                Some(&short_anchor),
                 Detail::Short { words: 5, least: 6 },
             ),
+            checked(11, uuid, None, Detail::Malformed),
             checked(
-                5,
-                first,
-                Some(anchor),
+                13,
+                missing,
+                None,
+                Detail::Entry(Rc::new(Error::NoEntry(Target::Entry(id(missing))))),
+            ),
+            checked(
+                15,
+                twin,
+                None,
+                Detail::Entry(Rc::new(Error::Ambiguous {
+                    given: (*twin).to_owned(),
+                    entries: vec![(id(twin_a), label(garden)), (id(twin_b), label(shed))],
+                    listed: 5,
+                })),
+            ),
+            checked(
+                17,
+                summary,
+                None,
+                Detail::Entry(Rc::new(Error::UnreadKind {
+                    id: id(summary),
+                    kind: "summary".to_owned(),
+                })),
+            ),
+            checked(
+                19,
+                entry,
+                Some(&heading_anchor),
                 Detail::Locator {
-                    reason: Reason::Anchor(heading),
+                    reason: Reason::Anchor(parsed),
                     place: Some(at(25, 2)),
                 },
             ),
             checked(
-                6,
-                bare,
-                None,
-                Detail::Entry(Rc::new(Error::NoEntry(Target::Entry(
-                    Id::parse(bare).expect("an id"),
-                )))),
+                21,
+                entry,
+                Some(&past_anchor),
+                Detail::Locator {
+                    reason: Reason::Entry(Rc::new(Error::OutOfRange {
+                        id: id(entry),
+                        total: 34,
+                        asked: RecordRange {
+                            first: 35,
+                            count: 6,
+                        },
+                    })),
+                    place: Some(at(10, 1)),
+                },
             ),
         ];
-        bilbo_cli::cite::outcome(&rows, &[mention(8)], Holding::Entry)
+        let lead = bare.strip_prefix("bilbo:").expect("a bilbo: ref");
+        let unquoted = Mention {
+            entry: lead.to_owned(),
+            line: 23,
+        };
+        let place = Place::File(PathBuf::from(file));
+        bilbo_cli::cite::outcome(&place, &rows, &[unquoted], Holding::Entry)
     }
 
     pub fn passing() -> bilbo_cli::console::outcome::Outcome {
@@ -3242,7 +3318,7 @@ mod cite_checks {
             checked(1, entry, Some(anchor), Detail::Found(at(10, 1))),
             checked(3, short, Some("r3"), Detail::Found(at(3, 1))),
         ];
-        bilbo_cli::cite::outcome(&rows, &[], Holding::Entry)
+        bilbo_cli::cite::outcome(&Place::Input, &rows, &[], Holding::Entry)
     }
 }
 
@@ -3280,7 +3356,8 @@ fn a_check_that_passes_in_both_views() {
 
 #[test]
 fn a_draft_with_no_citation_in_both_views() {
-    let outcome = bilbo_cli::cite::nothing(&[cite_checks::mention(1)]);
+    let outcome =
+        bilbo_cli::cite::nothing(&bilbo_cli::cite::Place::Input, &[cite_checks::mention(1)]);
     assert_eq!(outcome.exit_code(), 1);
     assert_eq!(
         streams(&outcome, &View::PLAIN),
@@ -3293,11 +3370,68 @@ fn a_draft_with_no_citation_in_both_views() {
 }
 
 #[test]
+fn an_empty_draft_in_both_views() {
+    let outcome = bilbo_cli::cite::blank();
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/cite-empty.txt")
+    );
+    assert_eq!(
+        streams(&outcome, &View::HUMAN),
+        include_str!("snapshots/cite-empty.human.ansi")
+    );
+}
+
+#[test]
+fn a_draft_that_is_not_utf8_in_both_views() {
+    use bilbo_cli::cite::{Place, refused};
+    let [path] = outside::of("cite-refused") else {
+        panic!("the value of the fixture");
+    };
+    let both = |view: &View| {
+        [
+            refused(&Place::File(std::path::PathBuf::from(path)), 4),
+            refused(&Place::Input, 4),
+        ]
+        .iter()
+        .map(|failure| {
+            streams(
+                &bilbo_cli::console::outcome::Outcome::stopped(Vec::new(), failure, ""),
+                view,
+            )
+        })
+        .collect::<String>()
+    };
+    assert_eq!(
+        both(&View::PLAIN),
+        include_str!("snapshots/cite-refused.txt")
+    );
+    assert_eq!(
+        both(&View::HUMAN),
+        include_str!("snapshots/cite-refused.human.ansi")
+    );
+}
+
+#[test]
+fn a_bare_cite_in_both_views() {
+    assert_eq!(
+        stderr_of_a_verb(&["cite"], &View::PLAIN),
+        include_str!("snapshots/usage-cite-bare.txt")
+    );
+    assert_eq!(
+        stderr_of_a_verb(&["cite"], &View::HUMAN),
+        include_str!("snapshots/usage-cite-bare.human.ansi")
+    );
+}
+
+#[test]
 fn a_store_that_fails_after_a_mention_in_both_views() {
     let [_, root] = outside::of("cite-stopped") else {
         panic!("the two values of the fixture");
     };
     let outcome = bilbo_cli::cite::stopped(
+        &bilbo_cli::cite::Place::Input,
         &[cite_checks::mention(1)],
         &Failure::Refused(format!("no store at {root}")),
     );

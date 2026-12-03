@@ -21,7 +21,7 @@ fn a_quote_copied_from_read_is_ok_and_the_run_exits_0() {
         .expect("a line of the page");
 
     let run = scratch.run_with_input(
-        &["cite"],
+        &["cite", "-"],
         format!("bilbo:{ID}#r8-11 \"{line}\"\n").as_bytes(),
     );
 
@@ -40,19 +40,19 @@ fn a_changed_word_a_short_quote_and_an_unknown_id_each_fail_the_run() {
     let drafts = [
         (
             format!("bilbo:{ID}#r8-11 \"A note with every sort of section a reader meets.\"\n"),
-            format!("1\tquote_missing\t{ID}#r8-11\tnearest: #r10 {line}\n"),
+            format!("1\tnot found\t{ID}#r8-11\tnearest: #r10 {line}\n"),
         ),
         (
             format!("bilbo:{ID}#r28-31 \"A hoe and a rake.\"\n"),
-            format!("1\ttoo_short\t{ID}#r28-31\t5 words; quote at least 6\n"),
+            format!("1\ttoo short\t{ID}#r28-31\t5 words; quote at least 6 words\n"),
         ),
         (
             format!("bilbo:{MISSING} \"A note with every kind of section\"\n"),
-            format!("1\tid_missing\t{MISSING}\tno entry {MISSING}\n"),
+            format!("1\tno entry\t{MISSING}\tno entry {MISSING}\n"),
         ),
     ];
     for (draft, row) in drafts {
-        let run = scratch.run_with_input(&["cite"], draft.as_bytes());
+        let run = scratch.run_with_input(&["cite", "-"], draft.as_bytes());
         assert_eq!(run.code, 1, "{draft}: {}", run.stderr);
         assert_eq!(run.stderr, "", "{draft}");
         assert_eq!(
@@ -61,6 +61,27 @@ fn a_changed_word_a_short_quote_and_an_unknown_id_each_fail_the_run() {
             "{draft}"
         );
     }
+}
+
+#[test]
+fn a_session_id_with_a_quote_is_a_failing_row() {
+    let scratch = remembered("cite_session_id_quote");
+    let uuid = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
+
+    let run = scratch.run_with_input(
+        &["cite", "-"],
+        format!("bilbo:{uuid} \"garden beds\"\n").as_bytes(),
+    );
+
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert_eq!(
+        run.stdout,
+        format!(
+            "1\tnot an id\t{uuid}\t'{uuid}' is not an entry id or its last 10 characters\n{}",
+            counts(1, 0, 0, 1)
+        )
+    );
 }
 
 #[test]
@@ -85,7 +106,7 @@ fn a_quote_outside_its_records_passes_with_the_records_in_its_row() {
     let line = "A note with every kind of section a reader meets.";
 
     let run = scratch.run_with_input(
-        &["cite"],
+        &["cite", "-"],
         format!("bilbo:{ID}#r12-21 \"{line}\"\n").as_bytes(),
     );
 
@@ -94,8 +115,49 @@ fn a_quote_outside_its_records_passes_with_the_records_in_its_row() {
     assert_eq!(
         run.stdout,
         format!(
-            "1\tquote_elsewhere\t{ID}#r12-21\tthe quote is in #r10\n{}",
+            "1\telsewhere\t{ID}#r12-21\tthe quote is in #r10\n{}",
             counts(1, 0, 1, 0)
         )
+    );
+}
+
+#[test]
+fn a_bare_cite_is_a_usage_error() {
+    let scratch = remembered("cite_bare");
+
+    let run = scratch.run_with_input(&["cite"], b"");
+
+    assert_eq!(run.code, 2);
+    assert_eq!(run.stdout, "");
+    assert_eq!(
+        run.stderr,
+        "bilbo: missing <file> or -\nbilbo: usage: bilbo cite <file>\nbilbo:        bilbo cite -\nbilbo: see 'bilbo cite --help'\n"
+    );
+}
+
+#[test]
+fn a_file_named_dash_is_given_as_dot_slash_dash() {
+    let scratch = remembered("cite_dash_file");
+    let line = "A note with every kind of section a reader meets.";
+    fs::write(
+        scratch.dir.join("-"),
+        format!("bilbo:{ID}#r8-11 \"{line}\"\n"),
+    )
+    .expect("a file named -");
+    let prose = b"Nothing is cited here.\n";
+
+    let file = scratch.run_with_input_in(&["cite", "./-"], prose, &scratch.dir);
+    let input = scratch.run_with_input_in(&["cite", "-"], prose, &scratch.dir);
+
+    assert_eq!(file.code, 0, "{}", file.stderr);
+    assert_eq!(
+        file.stdout,
+        format!("1\tok\t{ID}#r8-11\t#r10\n{}", counts(1, 1, 0, 0))
+    );
+    assert_eq!(input.code, 1);
+    assert_eq!(input.stdout, "");
+    assert_eq!(
+        input.stderr,
+        "bilbo: nothing to check: the draft holds no citation\n"
     );
 }

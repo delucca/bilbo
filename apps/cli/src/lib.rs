@@ -1010,7 +1010,7 @@ fn dispatch(
                 }
                 Verb::Cite(args) => {
                     let readers = readers(&settings)?;
-                    cite::run(&args, env, &settings, &readers)
+                    cite::run(root, &args, env, &settings, &readers)
                 }
                 Verb::Tag(args) => {
                     let readers = readers(&settings)?;

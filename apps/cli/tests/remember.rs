@@ -22,11 +22,13 @@ use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
 mod keeping;
+mod readers;
 mod sandbox;
 mod scratch;
 mod stores;
 
 use keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
+use readers::{Asked, Breaking};
 use sandbox::{Run, run, run_as, run_reading, write};
 use scratch::{scratch_dir, vars};
 use stores::{backdate, layout};
@@ -677,30 +679,6 @@ fn an_empty_note_or_one_that_is_not_text_keeps_nothing_and_makes_no_store() {
     assert_eq!(run.code, 1);
     assert_eq!(run.stdout, "");
     assert_eq!(run.stderr, ["bilbo: refused the note: it is not UTF-8"]);
-}
-
-struct Asked(Rc<Cell<bool>>);
-
-impl io::Read for Asked {
-    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-        self.0.set(true);
-        Err(io::Error::other("asked"))
-    }
-}
-
-struct Breaking(usize);
-
-impl io::Read for Breaking {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let bytes = b"The beet";
-        if self.0 == bytes.len() {
-            return Err(io::Error::from_raw_os_error(32));
-        }
-        let count = buffer.len().min(bytes.len() - self.0);
-        buffer[..count].copy_from_slice(&bytes[self.0..self.0 + count]);
-        self.0 += count;
-        Ok(count)
-    }
 }
 
 #[test]

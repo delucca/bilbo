@@ -190,6 +190,61 @@ impl Entries for Scripted<'_> {
     }
 }
 
+struct Refusing;
+
+impl Refusing {
+    fn asked<T>() -> T {
+        panic!("a ref that is no id asks the store nothing")
+    }
+}
+
+impl Entries for Refusing {
+    fn capture(&mut self, _input: &Capture<'_>) -> Result<Captured, CaptureError> {
+        panic!("a check must not call capture")
+    }
+
+    fn set_meta(&mut self, _id: Id, _meta: &Meta) -> Result<u64, StoreError> {
+        panic!("a check must not call set_meta")
+    }
+
+    fn read(
+        &self,
+        _id: Id,
+        _generation: Generation,
+        _records: RecordRange,
+    ) -> Result<Vec<Vec<u8>>, StoreError> {
+        Self::asked()
+    }
+
+    fn meta(&self, _id: Id) -> Result<Option<Meta>, StoreError> {
+        Self::asked()
+    }
+
+    fn changes(&self, _since: &Cursor) -> Result<(Vec<Change>, Cursor), StoreError> {
+        panic!("a check must not call changes")
+    }
+
+    fn by_capture(&self, _label: &CaptureLabel) -> Result<Option<Head>, StoreError> {
+        Self::asked()
+    }
+
+    fn extent(
+        &self,
+        _id: Id,
+        _generation: Option<Generation>,
+    ) -> Result<Option<(Generation, u64)>, StoreError> {
+        Self::asked()
+    }
+
+    fn captures_with(&self, _part: &str) -> Result<Vec<(Id, CaptureLabel)>, StoreError> {
+        Self::asked()
+    }
+
+    fn by_shorts(&self, _shorts: &[Short]) -> Result<Vec<Id>, StoreError> {
+        Self::asked()
+    }
+}
+
 fn cite(entry: &str, anchor: Option<&str>, quote: &str) -> Citation {
     Citation {
         entry: entry.to_owned(),
@@ -276,7 +331,7 @@ fn a_quote_outside_the_cited_records_is_elsewhere_with_its_records() {
     ];
     for (anchor, quote, expected) in table {
         let outcome = one(&shelf, ONE, anchor, quote);
-        assert_eq!(outcome.verdict(), Verdict::QuoteElsewhere, "{anchor:?}");
+        assert_eq!(outcome.verdict(), Verdict::Elsewhere, "{anchor:?}");
         assert!(outcome.verdict().passes());
         assert_eq!(said(&outcome), expected, "{anchor:?}");
     }
@@ -287,10 +342,10 @@ fn a_changed_word_is_missing_with_the_nearest_run() {
     let shelf = shelf();
     let changed = "the beans went in across the north fence";
     let whole = one(&shelf, ONE, None, changed);
-    assert_eq!(whole.verdict(), Verdict::QuoteMissing);
+    assert_eq!(whole.verdict(), Verdict::NotFound);
     assert_eq!(said(&whole), format!("#r2 {NORTH}"));
     let cited = one(&shelf, ONE, Some("r3"), changed);
-    assert_eq!(cited.verdict(), Verdict::QuoteMissing);
+    assert_eq!(cited.verdict(), Verdict::NotFound);
     assert_eq!(said(&cited), format!("#r3 {PEAS}"));
 }
 
@@ -309,22 +364,16 @@ fn a_short_quote_of_a_sound_citation_is_too_short_wherever_it_stands() {
     }
     let fetched = fetch(&citations, &shelf, &readers, 5).expect("fetched");
     let outcomes = judge(&fetched, &OPTIONS);
-    let seen: Vec<(usize, &str, String)> = outcomes
+    let seen: Vec<(usize, Verdict, String)> = outcomes
         .iter()
-        .map(|outcome| {
-            (
-                outcome.citation.line,
-                outcome.verdict().name(),
-                said(outcome),
-            )
-        })
+        .map(|outcome| (outcome.citation.line, outcome.verdict(), said(outcome)))
         .collect();
     assert_eq!(
         seen,
         [
-            (1, "too_short", "2 of 6".to_owned()),
-            (2, "too_short", "2 of 6".to_owned()),
-            (3, "too_short", "2 of 6".to_owned()),
+            (1, Verdict::TooShort, "2 of 6".to_owned()),
+            (2, Verdict::TooShort, "2 of 6".to_owned()),
+            (3, Verdict::TooShort, "2 of 6".to_owned()),
         ]
     );
     assert!(outcomes.iter().all(|outcome| !outcome.verdict().passes()));
@@ -341,11 +390,11 @@ fn a_short_quote_of_a_sound_citation_is_too_short_wherever_it_stands() {
 }
 
 #[test]
-fn an_entry_that_names_nothing_is_id_missing() {
+fn an_entry_that_is_none_several_or_unread_has_its_own_verdict() {
     let alike = "11JC5Q3V7XKM4P8R2T6W9YB0DE";
     let both = shelf().with_id(Id::parse(alike).expect("an id"), "lines", None, FENCE);
     let outcome = one(&both, &short(), None, NORTH);
-    assert_eq!(outcome.verdict(), Verdict::IdMissing);
+    assert_eq!(outcome.verdict(), Verdict::SeveralEntries);
     match &outcome.detail {
         Detail::Entry(error) => assert!(
             matches!(&**error, Error::Ambiguous { entries, .. } if entries.len() == 2),
@@ -364,16 +413,21 @@ fn an_entry_that_names_nothing_is_id_missing() {
     let shelf = shelf();
     for entry in [NONE, "0000000000"] {
         let outcome = one(&shelf, entry, None, NORTH);
-        assert_eq!(outcome.verdict(), Verdict::IdMissing, "{entry}");
+        assert_eq!(outcome.verdict(), Verdict::NoEntry, "{entry}");
         assert!(
             matches!(&outcome.detail, Detail::Entry(error) if matches!(&**error, Error::NoEntry(_)))
         );
     }
     let lower = one(&shelf, &ONE.to_lowercase(), None, NORTH);
-    assert_eq!(lower.verdict(), Verdict::IdMissing);
+    assert_eq!(lower.verdict(), Verdict::NotAnId);
     assert!(matches!(lower.detail, Detail::Malformed));
+    for entry in ["5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03", "recall"] {
+        let outcome = one(&Refusing, entry, None, NORTH);
+        assert_eq!(outcome.verdict(), Verdict::NotAnId, "{entry}");
+        assert!(matches!(outcome.detail, Detail::Malformed), "{entry}");
+    }
     let unread = one(&shelf, &id(3).to_string(), None, NORTH);
-    assert_eq!(unread.verdict(), Verdict::IdMissing);
+    assert_eq!(unread.verdict(), Verdict::UnreadKind);
     assert!(
         matches!(&unread.detail, Detail::Entry(error) if matches!(&**error, Error::UnreadKind { .. }))
     );
@@ -381,7 +435,7 @@ fn an_entry_that_names_nothing_is_id_missing() {
     let mut bare = Scripted::of(&shelf, ONE);
     bare.no_meta = true;
     let outcome = one(&bare, &short(), None, NORTH);
-    assert_eq!(outcome.verdict(), Verdict::IdMissing);
+    assert_eq!(outcome.verdict(), Verdict::NoEntry);
     assert_eq!(said(&outcome), format!("no entry {ONE}"));
     assert!(bare.asked.borrow().is_empty());
     assert!(bare.listed.borrow().is_empty());
@@ -389,7 +443,7 @@ fn an_entry_that_names_nothing_is_id_missing() {
     let mut headless = Scripted::of(&shelf, ONE);
     headless.no_extent = true;
     let outcome = one(&headless, ONE, None, NORTH);
-    assert_eq!(outcome.verdict(), Verdict::IdMissing);
+    assert_eq!(outcome.verdict(), Verdict::NoEntry);
     assert_eq!(said(&outcome), format!("no entry {ONE}"));
     assert!(
         matches!(&outcome.detail, Detail::Entry(error) if matches!(&**error, Error::NoEntry(Target::Entry(_))))
@@ -397,42 +451,103 @@ fn an_entry_that_names_nothing_is_id_missing() {
 }
 
 #[test]
-fn an_anchor_that_names_nothing_is_locator_missing() {
+fn an_anchor_is_no_locator_or_is_outside_the_entry() {
     let shelf = shelf();
     let forms = "use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>";
     let table = [
         (
             "Planting beds > Spring",
+            Verdict::NotALocator,
             format!("'#Planting beds > Spring' is not a locator: {forms}"),
         ),
-        ("r0", "records are numbered from 1".to_owned()),
-        ("g0", "generations are numbered from 1".to_owned()),
-        ("r7-3", "#r7-3 ends before it starts".to_owned()),
-        ("g1:", format!("'#g1:' is not a locator: {forms}")),
-        ("g9", format!("entry {ONE} has no generation 9")),
+        (
+            "r0",
+            Verdict::NotALocator,
+            "records are numbered from 1".to_owned(),
+        ),
+        (
+            "g0",
+            Verdict::NotALocator,
+            "generations are numbered from 1".to_owned(),
+        ),
+        (
+            "r7-3",
+            Verdict::NotALocator,
+            "#r7-3 ends before it starts".to_owned(),
+        ),
+        (
+            "g1:",
+            Verdict::NotALocator,
+            format!("'#g1:' is not a locator: {forms}"),
+        ),
+        (
+            "g9",
+            Verdict::OutsideTheEntry,
+            format!("entry {ONE} has no generation 9"),
+        ),
         (
             "r99",
+            Verdict::OutsideTheEntry,
             format!("entry {ONE} has 4 records: #r99 is outside it"),
         ),
     ];
-    for (anchor, expected) in table {
+    for (anchor, verdict, expected) in table {
         let found = one(&shelf, ONE, Some(anchor), NORTH);
-        assert_eq!(found.verdict(), Verdict::LocatorMissing, "{anchor}");
+        assert_eq!(found.verdict(), verdict, "{anchor}");
         assert_eq!(said(&found), "#r2", "{anchor}");
         assert_eq!(reason(&found), expected, "{anchor}");
         let absent = one(&shelf, ONE, Some(anchor), "zzz yyy xxx www vvv uuu");
-        assert_eq!(absent.verdict(), Verdict::LocatorMissing, "{anchor}");
+        assert_eq!(absent.verdict(), verdict, "{anchor}");
         assert_eq!(said(&absent), "no place", "{anchor}");
     }
+}
+
+#[test]
+fn the_ten_outcomes_have_ten_verdicts_and_two_pass() {
+    let shelf = shelf();
+    let alike = "11JC5Q3V7XKM4P8R2T6W9YB0DE";
+    let both = shelf.with_id(Id::parse(alike).expect("an id"), "lines", None, FENCE);
+    let unread = id(3).to_string();
+    let lower = ONE.to_lowercase();
+    let short = short();
+    let citations = [
+        cite(ONE, Some("r2"), NORTH),
+        cite(ONE, Some("r1"), NORTH),
+        cite(ONE, None, "the beans went in across the north fence"),
+        cite(ONE, None, "the beans"),
+        cite(&lower, None, NORTH),
+        cite(NONE, None, NORTH),
+        cite(&short, None, NORTH),
+        cite(&unread, None, NORTH),
+        cite(ONE, Some("not a locator"), NORTH),
+        cite(ONE, Some("r99"), NORTH),
+    ];
+    let outcomes = judged(&both, &citations);
+    let seen: Vec<Verdict> = outcomes.iter().map(Outcome::verdict).collect();
+    let expected = [
+        Verdict::Ok,
+        Verdict::Elsewhere,
+        Verdict::NotFound,
+        Verdict::TooShort,
+        Verdict::NotAnId,
+        Verdict::NoEntry,
+        Verdict::SeveralEntries,
+        Verdict::UnreadKind,
+        Verdict::NotALocator,
+        Verdict::OutsideTheEntry,
+    ];
+    assert_eq!(seen, expected);
+    let passing: Vec<Verdict> = seen.iter().copied().filter(|v| v.passes()).collect();
+    assert_eq!(passing, [Verdict::Ok, Verdict::Elsewhere]);
 }
 
 #[test]
 fn one_citation_has_one_verdict_by_the_order_of_its_parts() {
     let shelf = shelf();
     let wrong = one(&shelf, NONE, Some("g9"), NORTH);
-    assert_eq!(wrong.verdict(), Verdict::IdMissing);
+    assert_eq!(wrong.verdict(), Verdict::NoEntry);
     let place = one(&shelf, ONE, Some("r99"), "fence");
-    assert_eq!(place.verdict(), Verdict::LocatorMissing);
+    assert_eq!(place.verdict(), Verdict::OutsideTheEntry);
     assert_eq!(said(&place), "#r2");
     let short = one(&shelf, ONE, None, "zzz");
     assert_eq!(short.verdict(), Verdict::TooShort);
@@ -446,7 +561,7 @@ fn an_elided_quote_is_ok_inside_the_cited_records() {
     assert_eq!(outcome.verdict(), Verdict::Ok);
     assert_eq!(said(&outcome), "#r1-2");
     let elsewhere = one(&shelf, ONE, Some("r2-3"), quote);
-    assert_eq!(elsewhere.verdict(), Verdict::QuoteElsewhere);
+    assert_eq!(elsewhere.verdict(), Verdict::Elsewhere);
     assert_eq!(said(&elsewhere), "#r1-2");
 }
 
@@ -551,14 +666,14 @@ fn a_generation_with_no_record_has_no_text() {
     let six = "one two three four five six";
     for anchor in [None, Some("g1")] {
         let missing = one(&shelf, &empty, anchor, six);
-        assert_eq!(missing.verdict(), Verdict::QuoteMissing, "{anchor:?}");
+        assert_eq!(missing.verdict(), Verdict::NotFound, "{anchor:?}");
         assert_eq!(said(&missing), "no run");
         let short = one(&shelf, &empty, anchor, "two words");
         assert_eq!(short.verdict(), Verdict::TooShort, "{anchor:?}");
     }
     for anchor in ["r1", "g1:r1"] {
         let outcome = one(&shelf, &empty, Some(anchor), six);
-        assert_eq!(outcome.verdict(), Verdict::LocatorMissing, "{anchor}");
+        assert_eq!(outcome.verdict(), Verdict::OutsideTheEntry, "{anchor}");
         assert_eq!(said(&outcome), "no place");
         assert_eq!(
             reason(&outcome),
@@ -588,17 +703,17 @@ fn the_outcomes_come_in_the_drafts_order() {
         *scripted.listed.borrow(),
         [(first, 1), (first, 2), (second, 1)]
     );
-    let seen: Vec<(usize, &str)> = outcomes
+    let seen: Vec<(usize, Verdict)> = outcomes
         .iter()
-        .map(|outcome| (outcome.citation.line, outcome.verdict().name()))
+        .map(|outcome| (outcome.citation.line, outcome.verdict()))
         .collect();
     assert_eq!(
         seen,
         [
-            (1, "ok"),
-            (2, "ok"),
-            (3, "quote_elsewhere"),
-            (4, "quote_missing")
+            (1, Verdict::Ok),
+            (2, Verdict::Ok),
+            (3, Verdict::Elsewhere),
+            (4, Verdict::NotFound)
         ]
     );
 }
@@ -633,7 +748,7 @@ fn the_store_is_asked_the_same_whatever_the_quote() {
     headless.no_extent = true;
     for quote in quotes {
         let outcome = one(&headless, ONE, Some("not a locator"), quote);
-        assert_eq!(outcome.verdict(), Verdict::IdMissing, "{quote}");
+        assert_eq!(outcome.verdict(), Verdict::NoEntry, "{quote}");
         assert_eq!(said(&outcome), format!("no entry {ONE}"), "{quote}");
     }
     let mut failing = Scripted::of(&shelf, ONE);
@@ -686,13 +801,20 @@ fn the_entry_is_judged_alone_before_its_locator() {
     let unread = id(3).to_string();
     for anchor in ["r999", "no locator"] {
         let outcome = one(&shelf, &unread, Some(anchor), NORTH);
-        assert_eq!(outcome.verdict(), Verdict::IdMissing, "{anchor}");
+        assert_eq!(outcome.verdict(), Verdict::UnreadKind, "{anchor}");
     }
     assert_eq!(shelf.reads.get(), 0);
+    let mut headless = Scripted::of(&shelf, &unread);
+    headless.no_extent = true;
+    for anchor in ["r999", "no locator"] {
+        let outcome = one(&headless, &unread, Some(anchor), NORTH);
+        assert_eq!(outcome.verdict(), Verdict::UnreadKind, "{anchor}");
+    }
+    assert!(headless.asked.borrow().is_empty());
     let unknown = one(&shelf, NONE, Some("no locator"), NORTH);
-    assert_eq!(unknown.verdict(), Verdict::IdMissing);
+    assert_eq!(unknown.verdict(), Verdict::NoEntry);
     let past = one(&shelf, ONE, Some("r99"), NORTH);
-    assert_eq!(past.verdict(), Verdict::LocatorMissing);
+    assert_eq!(past.verdict(), Verdict::OutsideTheEntry);
     assert_eq!(said(&past), "#r2");
     assert_eq!(shelf.reads.get(), 1);
 }
@@ -711,7 +833,12 @@ fn a_failed_locator_is_taken_whole_or_not_at_all() {
     ];
     for (anchor, quote, expected) in table {
         let outcome = one(&shelf, ONE, Some(anchor), quote);
-        assert_eq!(outcome.verdict(), Verdict::LocatorMissing, "{anchor}");
+        let verdict = if anchor == "g1:r0" {
+            Verdict::NotALocator
+        } else {
+            Verdict::OutsideTheEntry
+        };
+        assert_eq!(outcome.verdict(), verdict, "{anchor}");
         assert_eq!(said(&outcome), expected, "{anchor} {quote}");
     }
 }
@@ -728,11 +855,11 @@ fn an_entry_with_no_generation_yet_fails_by_what_it_lacks() {
         ("r1", past.as_str()),
     ] {
         let outcome = one(&shelf, &bare, Some(anchor), NORTH);
-        assert_eq!(outcome.verdict(), Verdict::LocatorMissing, "{anchor}");
+        assert_eq!(outcome.verdict(), Verdict::OutsideTheEntry, "{anchor}");
         assert_eq!(reason(&outcome), expected, "{anchor}");
     }
     let outcome = one(&shelf, &bare, None, NORTH);
-    assert_eq!(outcome.verdict(), Verdict::QuoteMissing);
+    assert_eq!(outcome.verdict(), Verdict::NotFound);
     assert_eq!(said(&outcome), "no run");
     assert_eq!(shelf.reads.get(), 0);
 }

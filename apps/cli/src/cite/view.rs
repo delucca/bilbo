@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use bilbo_entries::cite::draft::Mention;
 use bilbo_entries::cite::{Detail, Outcome as Checked, Reason, Verdict};
 use bilbo_store::id::Short;
@@ -12,7 +14,7 @@ use crate::console::view::View;
 
 pub struct Row {
     line: usize,
-    verdict: &'static str,
+    verdict: Verdict,
     reference: String,
     detail: String,
 }
@@ -22,6 +24,21 @@ pub struct Counts {
     ok: u64,
     elsewhere: u64,
     failed: u64,
+}
+
+pub(super) fn name(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Ok => "ok",
+        Verdict::Elsewhere => "elsewhere",
+        Verdict::NotFound => "not found",
+        Verdict::TooShort => "too short",
+        Verdict::NotAnId => "not an id",
+        Verdict::NoEntry => "no entry",
+        Verdict::SeveralEntries => "several entries",
+        Verdict::UnreadKind => "unread kind",
+        Verdict::NotALocator => "not a locator",
+        Verdict::OutsideTheEntry => "outside the entry",
+    }
 }
 
 fn detail(found: &Checked, holding: Holding) -> String {
@@ -49,8 +66,9 @@ fn detail(found: &Checked, holding: Holding) -> String {
             }
         }
         Detail::Short { words, least } => format!(
-            "{}; quote at least {least}",
-            count(*words as u64, "word", "words")
+            "{}; quote at least {}",
+            count(*words as u64, "word", "words"),
+            count(*least as u64, "word", "words")
         ),
         Detail::Found(at) => at.to_string(),
         Detail::Elsewhere(at) => format!("the quote is in {at}"),
@@ -59,11 +77,19 @@ fn detail(found: &Checked, holding: Holding) -> String {
     }
 }
 
-pub fn mention(mention: &Mention) -> Message {
+pub fn asks_for_attention(verdict: Verdict) -> bool {
+    verdict != Verdict::Ok
+}
+
+pub fn mention(place: Option<&Path>, mention: &Mention) -> Message {
+    let lead = match place {
+        Some(path) => format!("{}:{}: no quote after ", path.display(), mention.line),
+        None => format!("line {}: no quote after ", mention.line),
+    };
     Message::escaped_of(
         Mark::Info,
         &[
-            Piece::Words(&format!("line {}: no quote after ", mention.line)),
+            Piece::Words(&lead),
             Piece::Data(&format!("bilbo:{}", mention.entry)),
             Piece::Words("; it was not checked"),
         ],
@@ -71,7 +97,11 @@ pub fn mention(mention: &Mention) -> Message {
 }
 
 pub fn empty() -> Message {
-    Message::nothing("nothing to check: the draft holds no citation")
+    Message::warning("nothing to check: the draft holds no citation")
+}
+
+pub fn blank() -> Message {
+    Message::warning("nothing to check: the draft is empty")
 }
 
 pub fn rows(checked: &[Checked], holding: Holding) -> Vec<Row> {
@@ -79,7 +109,7 @@ pub fn rows(checked: &[Checked], holding: Holding) -> Vec<Row> {
         .iter()
         .map(|found| Row {
             line: found.citation.line,
-            verdict: found.verdict().name(),
+            verdict: found.verdict(),
             reference: match &found.citation.anchor {
                 Some(anchor) => format!("{}#{anchor}", found.citation.entry),
                 None => found.citation.entry.clone(),
@@ -97,7 +127,7 @@ pub fn counts(checked: &[Checked]) -> Counts {
             .count() as u64
     };
     let ok = of(Verdict::Ok);
-    let elsewhere = of(Verdict::QuoteElsewhere);
+    let elsewhere = of(Verdict::Elsewhere);
     let total = checked.len() as u64;
     Counts {
         checked: total,
@@ -113,7 +143,7 @@ pub fn tabbed(rows: &[Row], counts: &Counts, view: &View) -> String {
         text.push_str(&format!(
             "{}\t{}\t{}\t{}\n",
             row.line,
-            row.verdict,
+            name(row.verdict),
             line(view, &row.reference),
             line(view, &row.detail)
         ));
@@ -132,11 +162,18 @@ pub fn shown(rows: &[Row], counts: &Counts, trouble: bool, view: &View) -> Strin
     let cells: Vec<Vec<Cell>> = rows
         .iter()
         .map(|row| {
+            let ok = !asks_for_attention(row.verdict);
             vec![
-                Cell::new(Role::Name, row.line.to_string()),
-                Cell::new(Role::Plain, row.verdict),
+                Cell::new(Role::Ordinal, row.line.to_string()),
+                Cell::new(
+                    if ok { Role::Plain } else { Role::Attention },
+                    name(row.verdict),
+                ),
                 Cell::new(Role::Plain, row.reference.clone()),
-                Cell::new(Role::Meta, row.detail.clone()),
+                Cell::new(
+                    if ok { Role::Meta } else { Role::Plain },
+                    row.detail.clone(),
+                ),
             ]
         })
         .collect();
@@ -173,7 +210,8 @@ mod tests {
     use bilbo_store::labels::CaptureLabel;
     use bilbo_store::segments::Holding;
 
-    use super::rows;
+    use super::{counts, name, rows, shown};
+    use crate::console::view::View;
 
     const ID: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DG";
 
@@ -223,7 +261,7 @@ mod tests {
             ),
             (
                 found(None, Detail::Elsewhere(at(10, 2))),
-                "quote_elsewhere",
+                "elsewhere",
                 "the quote is in #r10-11".to_owned(),
             ),
             (
@@ -234,27 +272,27 @@ mod tests {
                         words: "a note with every kind".to_owned(),
                     })),
                 ),
-                "quote_missing",
+                "not found",
                 "nearest: #r10 a note with every kind".to_owned(),
             ),
             (
                 found(None, Detail::Nearest(None)),
-                "quote_missing",
+                "not found",
                 "the quote is not in the text".to_owned(),
             ),
             (
                 found(None, Detail::Short { words: 1, least: 6 }),
-                "too_short",
-                "1 word; quote at least 6".to_owned(),
+                "too short",
+                "1 word; quote at least 6 words".to_owned(),
             ),
             (
                 found(None, Detail::Short { words: 5, least: 6 }),
-                "too_short",
-                "5 words; quote at least 6".to_owned(),
+                "too short",
+                "5 words; quote at least 6 words".to_owned(),
             ),
             (
                 found(None, Detail::Malformed),
-                "id_missing",
+                "not an id",
                 format!("'{ID}' is not an entry id or its last {short} characters"),
             ),
             (
@@ -262,7 +300,7 @@ mod tests {
                     None,
                     Detail::Entry(Rc::new(Error::NoEntry(Target::Entry(id())))),
                 ),
-                "id_missing",
+                "no entry",
                 format!("no entry {ID}"),
             ),
             (
@@ -273,7 +311,7 @@ mod tests {
                         kind: "pdf".to_owned(),
                     })),
                 ),
-                "id_missing",
+                "unread kind",
                 format!("entry {ID} is of the kind pdf, which this bilbo cannot read"),
             ),
             (
@@ -284,7 +322,7 @@ mod tests {
                         place: Some(at(25, 2)),
                     },
                 ),
-                "locator_missing",
+                "not a locator",
                 format!("'#Garden > Watering' is not a locator: {FORMS}; the quote is in #r25-26"),
             ),
             (
@@ -298,17 +336,123 @@ mod tests {
                         place: None,
                     },
                 ),
-                "locator_missing",
+                "outside the entry",
                 format!("entry {ID} has no generation 9"),
+            ),
+            (
+                found(None, Detail::Short { words: 0, least: 1 }),
+                "too short",
+                "0 words; quote at least 1 word".to_owned(),
+            ),
+            (
+                found(
+                    None,
+                    Detail::Entry(Rc::new(Error::Ambiguous {
+                        given: "2T6W9YB0DE".to_owned(),
+                        entries: vec![(id(), None), (Id::from_bytes([2; 16]), None)],
+                        listed: 5,
+                    })),
+                ),
+                "several entries",
+                format!(
+                    "2T6W9YB0DE names 2 entries: {ID}, {}; give the id of one",
+                    Id::from_bytes([2; 16])
+                ),
+            ),
+            (
+                found(
+                    None,
+                    Detail::Locator {
+                        reason: Reason::Entry(Rc::new(Error::OutOfRange {
+                            id: id(),
+                            total: 34,
+                            asked: RecordRange {
+                                first: 35,
+                                count: 6,
+                            },
+                        })),
+                        place: Some(at(10, 1)),
+                    },
+                ),
+                "outside the entry",
+                format!("entry {ID} has 34 records: #r35-40 is outside it; the quote is in #r10"),
             ),
         ];
         for (outcome, verdict, detail) in table {
             let row = rows(std::slice::from_ref(&outcome), Holding::Entry).remove(0);
             assert_eq!(
-                (row.verdict, row.detail.as_str()),
+                (name(row.verdict), row.detail.as_str()),
                 (verdict, detail.as_str())
             );
         }
+    }
+
+    #[test]
+    fn a_row_that_is_not_ok_has_a_yellow_verdict_and_a_plain_detail() {
+        let row = |line: usize, entry: &str, anchor: Option<&str>, detail: Detail| Checked {
+            citation: Citation {
+                entry: entry.to_owned(),
+                anchor: anchor.map(str::to_owned),
+                quote: "garden beds were turned and mulched".to_owned(),
+                line,
+            },
+            detail,
+        };
+        let missing = "01JC5Q3V7XKM4P8R2T6W9YB0ZZ";
+        let checked = [
+            row(3, "2T6W9YB0DG", Some("r1"), Detail::Found(at(1, 1))),
+            row(11, ID, Some("r8-11"), Detail::Elsewhere(at(10, 1))),
+            row(
+                12,
+                missing,
+                None,
+                Detail::Entry(Rc::new(Error::NoEntry(Target::Entry(
+                    Id::parse(missing).expect("an id"),
+                )))),
+            ),
+        ];
+        let all = rows(&checked, Holding::Entry);
+        let tally = counts(&checked);
+        let spaces = |count: usize| " ".repeat(count);
+        let painted = shown(&all, &tally, true, &View::HUMAN);
+        let lines: Vec<&str> = painted.lines().take(3).collect();
+        assert_eq!(
+            lines,
+            [
+                format!(
+                    " \x1b[1m3\x1b[22m  ok{}2T6W9YB0DG#r1{}\x1b[2m#r1\x1b[22m",
+                    spaces(9),
+                    spaces(21)
+                ),
+                format!(
+                    "\x1b[1m11\x1b[22m  \x1b[33melsewhere\x1b[39m  {ID}#r8-11  the quote is in #r10"
+                ),
+                format!(
+                    "\x1b[1m12\x1b[22m  \x1b[33mno entry\x1b[39m{}{missing}{}no entry {missing}",
+                    spaces(3),
+                    spaces(8)
+                ),
+            ]
+        );
+        let unpainted = View {
+            paint: false,
+            ..View::HUMAN
+        };
+        let plain = shown(&all, &tally, true, &unpainted);
+        assert!(!plain.contains('\x1b'), "{plain}");
+        let lines: Vec<&str> = plain.lines().take(3).collect();
+        assert_eq!(
+            lines,
+            [
+                format!(" 3  ok{}2T6W9YB0DG#r1{}#r1", spaces(9), spaces(21)),
+                format!("11  elsewhere  {ID}#r8-11  the quote is in #r10"),
+                format!(
+                    "12  no entry{}{missing}{}no entry {missing}",
+                    spaces(3),
+                    spaces(8)
+                ),
+            ]
+        );
     }
 
     #[test]

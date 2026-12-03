@@ -10,6 +10,8 @@ pub enum Role {
     Count,
     Meta,
     Plain,
+    Ordinal,
+    Attention,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +105,8 @@ pub fn rows(view: &View, table: &[Vec<Cell>]) -> Vec<String> {
                 }
                 let last = at + 1 == row.len();
                 let style = match cell.role {
-                    Role::Name => Some(Style::Name),
+                    Role::Name | Role::Ordinal => Some(Style::Name),
+                    Role::Attention => Some(Style::Attention),
                     Role::Meta => Some(Style::Note),
                     Role::Number | Role::Count | Role::Plain => None,
                 };
@@ -123,7 +126,7 @@ pub fn rows(view: &View, table: &[Vec<Cell>]) -> Vec<String> {
                             out.push_str(&" ".repeat(nouns[at] - width(&cell.noun)));
                         }
                     }
-                    Role::Number => {
+                    Role::Number | Role::Ordinal => {
                         out.push_str(&" ".repeat(widths[at] - width(&cell.text)));
                         out.push_str(&painted(&cell.text));
                     }
@@ -212,5 +215,35 @@ mod tests {
         assert!(lines[0].chars().count() > View::PLAIN.columns);
         let human = rows(&View::HUMAN, &table);
         assert_eq!(human, [format!("\x1b[1m{long}\x1b[22m  1")]);
+    }
+
+    #[test]
+    fn an_ordinal_is_bold_to_the_right_and_a_word_can_ask_for_attention() {
+        let row = |ordinal: &str, word: Cell, last: Cell| {
+            vec![Cell::new(Role::Ordinal, ordinal), word, last]
+        };
+        let table = vec![
+            row(
+                "3",
+                Cell::new(Role::Attention, "late"),
+                Cell::new(Role::Plain, "x"),
+            ),
+            row(
+                "11",
+                Cell::new(Role::Plain, "on time"),
+                Cell::new(Role::Meta, "y"),
+            ),
+        ];
+        assert_eq!(
+            rows(&View::PLAIN, &table),
+            [" 3  late     x", "11  on time  y"]
+        );
+        assert_eq!(
+            rows(&View::HUMAN, &table),
+            [
+                " \x1b[1m3\x1b[22m  \x1b[33mlate\x1b[39m     x",
+                "\x1b[1m11\x1b[22m  on time  \x1b[2my\x1b[22m"
+            ]
+        );
     }
 }

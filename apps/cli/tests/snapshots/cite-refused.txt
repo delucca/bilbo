@@ -1,0 +1,2 @@
+bilbo: refused /home/me/drafts/answer.md: not UTF-8 (byte 4)
+bilbo: refused the draft: it is not UTF-8

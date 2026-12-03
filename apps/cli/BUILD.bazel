@@ -121,6 +121,7 @@ bilbo_rust_test(
     name = "remember",
     srcs = [
         "tests/keeping/mod.rs",
+        "tests/readers/mod.rs",
         "tests/remember.rs",
         "tests/sandbox/mod.rs",
         "tests/scratch/mod.rs",
@@ -298,10 +299,12 @@ bilbo_rust_test(
         "tests/cite.rs",
         "tests/note_line/mod.rs",
         "tests/notes/mod.rs",
+        "tests/readers/mod.rs",
         "tests/runner/mod.rs",
         "tests/sandbox/mod.rs",
         "tests/scratch/mod.rs",
         "tests/stores/mod.rs",
+        "tests/summaries/mod.rs",
     ],
     crate_root = "tests/cite.rs",
     compile_data = [
