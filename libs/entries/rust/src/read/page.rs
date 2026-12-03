@@ -32,15 +32,15 @@ pub(crate) struct Page {
     pub more: Option<RecordRange>,
 }
 
-struct Unit<'p> {
-    passage: usize,
-    record: u64,
+pub(crate) struct Unit<'p> {
+    pub(crate) passage: usize,
+    pub(crate) record: u64,
     rest: u64,
-    text: &'p str,
+    pub(crate) text: &'p str,
 }
 
 /// Offsets a reader got wrong give an empty text, never a panic.
-fn units(passages: &[Passage], asked: RecordRange) -> impl Iterator<Item = Unit<'_>> {
+pub(crate) fn units(passages: &[Passage], asked: RecordRange) -> impl Iterator<Item = Unit<'_>> {
     let asked_last = last(asked);
     passages
         .iter()

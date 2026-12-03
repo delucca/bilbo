@@ -5,6 +5,7 @@ bilbo_rust_test(
     name = "cli",
     srcs = [
         "cli.rs",
+        "cite.rs",
         "config.rs",
         "derive.rs",
         "digest.rs",

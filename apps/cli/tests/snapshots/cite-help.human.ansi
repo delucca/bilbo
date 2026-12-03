@@ -1,0 +1,23 @@
+bilbo cite: check each citation of a draft against what bilbo keeps.
+
+[1mUsage:[22m
+  [36mbilbo cite [[39m[2m<file>[22m[36m | -][39m
+[2mA citation is bilbo:<ref> "<quote>". <ref> is an entry's id or its last 10[22m
+[2mcharacters, with or without a locator. No file, or -, reads standard input.[22m
+
+[1mOutput:[22m
+  [2m<line>[22m[1m [22m[2m<verdict>[22m[1m [22m[2m<ref>[22m[1m [22m[2m<detail>[22m                 one row a citation, by tabs
+  [1mchecked [22m[2m<n>[22m[1m, ok [22m[2m<n>[22m[1m, elsewhere [22m[2m<n>[22m[1m, failed [22m[2m<n>[22m  the last line
+[2mA verdict is ok or quote_elsewhere, which pass, or id_missing, locator_missing,[22m
+[2mtoo_short (asked of a sound ref) or quote_missing, which fail.[22m
+
+[1mExit:[22m
+  [1m0[22m  every citation is ok or quote_elsewhere
+  [1m1[22m  a citation fails, the draft holds none or cannot be read, no store
+  [1m2[22m  usage or config error
+
+[1mExamples:[22m
+  [36mbilbo cite draft.md[39m
+  [36mbilbo cite -[39m
+
+[1mDocs:[22m [2mhttps://github.com/delucca/bilbo/wiki/Commands#cite[22m

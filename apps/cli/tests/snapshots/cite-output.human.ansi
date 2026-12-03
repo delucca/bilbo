@@ -1,0 +1,9 @@
+[1m1[22m  ok               01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11                      [2m#r10[22m
+[1m2[22m  quote_elsewhere  2T6W9YB0DG#r12-21                                     [2mthe quote is in #r10[22m
+[1m3[22m  quote_missing    01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11                      [2mnearest: #r10 A note with every kind of section a reader meets.[22m
+[1m4[22m  too_short        01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31                     [2m5 words; quote at least 6[22m
+[1m5[22m  locator_missing  01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering  [2m'#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26[22m
+[1m6[22m  id_missing       01JC5Q3V7XKM4P8R2T6W9YB0ZZ                            [2mno entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ[22m
+[33m▲[39m  checked 6 citations
+   [2m1 ok, 1 elsewhere, 4 failed[22m
+[34m●[39m  line 8: no quote after bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG; it was not checked

@@ -3,11 +3,11 @@ use std::path::PathBuf;
 
 const MARKS: [char; 6] = ['■', '▲', '◆', '◇', '○', '●'];
 const RAIL_GLYPHS: [char; 4] = ['◈', '◉', '◼', '◻'];
-const VERBS: [&str; 11] = [
-    "remember", "refresh", "recall", "digest", "read", "tag", "forget", "reindex", "derive",
-    "config", "setup",
+const VERBS: [&str; 12] = [
+    "remember", "refresh", "recall", "digest", "read", "cite", "tag", "forget", "reindex",
+    "derive", "config", "setup",
 ];
-const PLURALS: [&str; 11] = [
+const PLURALS: [&str; 13] = [
     "entries",
     "chunks",
     "records",
@@ -19,6 +19,8 @@ const PLURALS: [&str; 11] = [
     "tokens",
     "segments",
     "summaries",
+    "citations",
+    "words",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +65,38 @@ const fn with_data(name: &'static str, family: Family, data: &'static [&'static 
 }
 
 const BASELINES: &[Baseline] = &[
+    listed("cite-help", Family::Records),
+    with_data(
+        "cite-nothing",
+        Family::Message,
+        &["bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG"],
+    ),
+    with_data(
+        "cite-ok",
+        Family::Mixed,
+        &["01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11", "AS2KVMSCAF#r3"],
+    ),
+    with_data(
+        "cite-output",
+        Family::Mixed,
+        &[
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11",
+            "2T6W9YB0DG#r12-21",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering",
+            "01JC5Q3V7XKM4P8R2T6W9YB0ZZ",
+            "A note with every kind of section a reader meets.",
+            "bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG",
+        ],
+    ),
+    with_data(
+        "cite-stopped",
+        Family::Message,
+        &[
+            "bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG",
+            "/home/me/.local/share/bilbo/store",
+        ],
+    ),
     listed("config-help", Family::Records),
     listed("config-output", Family::Config),
     with_data(

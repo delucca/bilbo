@@ -1,3 +1,4 @@
+pub mod cite;
 pub mod config;
 pub mod console;
 pub mod derive;
@@ -67,6 +68,7 @@ pub enum Verb {
     Recall(recall::Args),
     Digest(digest::Args),
     Read(read::Args),
+    Cite(cite::Args),
     Tag(tag::Args),
     Forget(forget::Args),
     Reindex(reindex::Args),
@@ -1006,6 +1008,10 @@ fn dispatch(
                         },
                     )
                 }
+                Verb::Cite(args) => {
+                    let readers = readers(&settings)?;
+                    cite::run(&args, env, &settings, &readers)
+                }
                 Verb::Tag(args) => {
                     let readers = readers(&settings)?;
                     let rendering = rendering(&settings)?;
@@ -1786,7 +1792,7 @@ mod tests {
             };
         assert_eq!(
             reason(&["bilbo", "help", "a\nb"]),
-            "unknown verb 'a\\nb'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup"
+            "unknown verb 'a\\nb'; the verbs are remember, refresh, recall, digest, read, cite, tag, forget, reindex, derive, config, setup"
         );
         assert_eq!(
             reason(&["bilbo", "help", "--a\nb"]),

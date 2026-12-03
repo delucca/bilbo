@@ -4,7 +4,7 @@ bilbo keeps durable memory for coding agents: their sessions and their notes.";
 pub const USAGE: &str = "bilbo <verb> [<args>]";
 
 pub const TEMPLATE: &str =
-    "{about-with-newline}\n{usage-heading} {usage}\n\nVerbs:\n{subcommands}{after-help}";
+    "{about-with-newline}\n{usage-heading} {usage}\nVerbs:\n{subcommands}{after-help}";
 
 pub const AFTER: &str = "\
 Run 'bilbo <verb> --help' for its options, output and exit codes.
@@ -40,7 +40,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{needle:?} missing"))
         };
         assert!(text.starts_with("bilbo keeps durable memory for coding agents: "));
-        assert!(at("\n\nUsage: bilbo <verb> [<args>]\n\n") < at("\nVerbs:\n  "));
+        assert!(at("\n\nUsage: bilbo <verb> [<args>]\nVerbs:\n") < at("\nVerbs:\n  "));
         assert!(at("\nVerbs:\n  ") < at("\n\nRun 'bilbo <verb> --help' for "));
         assert!(at("\n\nRun 'bilbo <verb> --help' for ") < at("\nDocs: https://"));
         assert!(

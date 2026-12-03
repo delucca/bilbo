@@ -1,3 +1,4 @@
+pub mod cite;
 pub mod day;
 pub mod files;
 pub mod follows;

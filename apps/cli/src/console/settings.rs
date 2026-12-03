@@ -4,6 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bilbo_entries::cite;
 use bilbo_entries::follows::Follow;
 use bilbo_entries::read;
 use bilbo_entries::tag;
@@ -408,6 +409,8 @@ pub fn keys(kind: &[&'static KindKey], groups: &[&'static Group]) -> Vec<&'stati
             &read::BUDGET.about,
             &read::OUTLINE_WIDTH.about,
             &read::MATCHES_LISTED.about,
+            &cite::LEAST_WORDS.about,
+            &cite::HINT_WIDTH.about,
             &tag::CAP.about,
         ])
         .chain(bilbo_search::keys::ABOUT)
@@ -824,6 +827,8 @@ pub struct Settings {
     pub read_budget: Resolved<read::Budget>,
     pub read_outline_width: Resolved<usize>,
     pub read_matches_listed: Resolved<usize>,
+    pub cite_least_words: Resolved<usize>,
+    pub cite_hint_width: Resolved<usize>,
     pub tag_cap: Resolved<usize>,
     pub search: bilbo_search::keys::Section,
     pub recall: bilbo_search::recall::keys::Section,
@@ -880,6 +885,8 @@ impl Settings {
         shown.push(read::BUDGET.shown(&self.read_budget));
         shown.push(read::OUTLINE_WIDTH.shown(&self.read_outline_width));
         shown.push(read::MATCHES_LISTED.shown(&self.read_matches_listed));
+        shown.push(cite::LEAST_WORDS.shown(&self.cite_least_words));
+        shown.push(cite::HINT_WIDTH.shown(&self.cite_hint_width));
         shown.push(tag::CAP.shown(&self.tag_cap));
         shown.extend(self.search.shown());
         shown.extend(self.recall.shown());
@@ -999,6 +1006,8 @@ pub fn load(
         read_budget: read::BUDGET.resolve(&source)?,
         read_outline_width: read::OUTLINE_WIDTH.resolve(&source)?,
         read_matches_listed: read::MATCHES_LISTED.resolve(&source)?,
+        cite_least_words: cite::LEAST_WORDS.resolve(&source)?,
+        cite_hint_width: cite::HINT_WIDTH.resolve(&source)?,
         tag_cap: tag::CAP.resolve(&source)?,
         search: bilbo_search::keys::section(&source)?,
         recall: bilbo_search::recall::keys::section(&source)?,
@@ -1191,7 +1200,7 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_is_the_folders_the_store_the_follows_then_the_read_tag_search_recall_digest_llm_derive_and_kinds_keys()
+    fn the_registry_is_the_folders_the_store_the_follows_then_the_read_cite_tag_search_recall_digest_llm_derive_and_kinds_keys()
      {
         let names: Vec<&str> = keys(&kind(), &crate::provider_keys())
             .iter()
@@ -1218,6 +1227,8 @@ mod tests {
                 "read.budget",
                 "read.outline_width",
                 "read.matches_listed",
+                "cite.least_words",
+                "cite.hint_width",
                 "tag.cap",
                 "search.chunk_tokens",
                 "search.chunk_overlap",
@@ -1513,7 +1524,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
+                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
                     .to_owned()
             )
         );
@@ -1901,6 +1912,8 @@ mod tests {
         assert_eq!(
             expected.iter().map(String::as_str).collect::<Vec<_>>(),
             [
+                "BILBO_CITE_HINT_WIDTH",
+                "BILBO_CITE_LEAST_WORDS",
                 "BILBO_CONFIG",
                 "BILBO_DERIVE_ANSWER_TOKENS",
                 "BILBO_DERIVE_CALLS",

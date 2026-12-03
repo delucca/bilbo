@@ -1,4 +1,28 @@
 pub const VALUES: &[(&str, &[&str])] = &[
+    ("cite-nothing", &["bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG"]),
+    (
+        "cite-ok",
+        &["01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11", "AS2KVMSCAF#r3"],
+    ),
+    (
+        "cite-output",
+        &[
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11",
+            "2T6W9YB0DG#r12-21",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering",
+            "01JC5Q3V7XKM4P8R2T6W9YB0ZZ",
+            "A note with every kind of section a reader meets.",
+            "bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG",
+        ],
+    ),
+    (
+        "cite-stopped",
+        &[
+            "bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG",
+            "/home/me/.local/share/bilbo/store",
+        ],
+    ),
     (
         "setup-folders-typed-add-words",
         &["~/Documents/vault", "~/Documents", "~/vault", "~/Notes"],

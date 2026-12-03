@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
-const COMPONENTS: [&str; 12] = [
-    "config", "derive", "digest", "forget", "help", "read", "recall", "refresh", "reindex",
+const COMPONENTS: [&str; 13] = [
+    "cite", "config", "derive", "digest", "forget", "help", "read", "recall", "refresh", "reindex",
     "remember", "setup", "tag",
 ];
 const MODULE: &str = "console";

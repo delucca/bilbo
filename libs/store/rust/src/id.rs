@@ -6,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bilbo_settings::fault::Fault;
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const LENGTH: usize = 26;
 const SHORT_BITS: u32 = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,11 +38,13 @@ impl std::error::Error for MintError {
 pub struct Id(u128);
 
 impl Id {
+    pub const LENGTH: usize = 26;
+
     /// 26 characters of the Crockford alphabet, uppercase only, the first 0-7.
     #[must_use]
     pub fn parse(text: &str) -> Option<Id> {
         let bytes = text.as_bytes();
-        if bytes.len() != LENGTH || bytes[0] > b'7' {
+        if bytes.len() != Id::LENGTH || bytes[0] > b'7' {
             return None;
         }
         let mut value: u128 = 0;
@@ -157,7 +158,7 @@ impl fmt::Display for Short {
 
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        written::<LENGTH>(self.0, f)
+        written::<{ Id::LENGTH }>(self.0, f)
     }
 }
 

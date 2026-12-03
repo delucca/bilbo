@@ -1,0 +1,8 @@
+bilbo: line 8: no quote after bilbo:01JC5Q3V7XKM4P8R2T6W9YB0DG; it was not checked
+1	ok	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	#r10
+2	quote_elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
+3	quote_missing	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	nearest: #r10 A note with every kind of section a reader meets.
+4	too_short	01JC5Q3V7XKM4P8R2T6W9YB0DG#r28-31	5 words; quote at least 6
+5	locator_missing	01JC5Q3V7XKM4P8R2T6W9YB0DG#The garden log > Watering	'#The garden log > Watering' is not a locator: use #r<a>, #r<a>-<b>, #g<n> or #g<n>:r<a>-<b>; the quote is in #r25-26
+6	id_missing	01JC5Q3V7XKM4P8R2T6W9YB0ZZ	no entry 01JC5Q3V7XKM4P8R2T6W9YB0ZZ
+checked 6, ok 1, elsewhere 1, failed 4

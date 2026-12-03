@@ -121,7 +121,7 @@ mod tests {
         };
         assert_eq!(
             reason(&["frob"]),
-            "unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup, probe; bilbo --help"
+            "unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read, cite, tag, forget, reindex, derive, config, setup, probe; bilbo --help"
         );
         assert_eq!(
             reason(&["--verbose"]),
@@ -133,7 +133,7 @@ mod tests {
         );
         assert_eq!(
             reason(&["a\nb"]),
-            "unknown verb 'a\\nb'; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup, probe; bilbo --help"
+            "unknown verb 'a\\nb'; the verbs are remember, refresh, recall, digest, read, cite, tag, forget, reindex, derive, config, setup, probe; bilbo --help"
         );
     }
 }

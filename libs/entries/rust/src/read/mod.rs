@@ -363,36 +363,76 @@ pub(crate) fn resolve_each(
     Ok(found)
 }
 
-pub fn fetch(request: &Request, entries: &dyn Entries) -> Result<Fetched, Error> {
-    let reference = &request.reference;
-    let id = resolve(&reference.target, request.matches_listed, entries)?;
-    let no_entry = || Error::NoEntry(Target::Entry(id));
-    let meta = entries.meta(id)?.ok_or_else(no_entry)?;
-    let (current, _) = entries.extent(id, None)?.ok_or_else(no_entry)?;
-    let asked = reference.locator.generation;
+#[derive(Clone, Copy)]
+pub(crate) struct Chosen {
+    pub(crate) generation: Generation,
+    pub(crate) current: Generation,
+    pub(crate) total: u64,
+}
+
+pub(crate) fn newest(id: Id, entries: &dyn Entries) -> Result<(Generation, u64), Error> {
+    entries
+        .extent(id, None)?
+        .ok_or(Error::NoEntry(Target::Entry(id)))
+}
+
+pub(crate) fn asked_generation(
+    id: Id,
+    current: Generation,
+    asked: Option<Generation>,
+    entries: &dyn Entries,
+) -> Result<Chosen, Error> {
     let (generation, total) = entries.extent(id, asked)?.ok_or(Error::NoGeneration {
         id,
         generation: asked.unwrap_or(current),
     })?;
-    if let Some(asked) = reference.locator.records
-        && last(asked) > total
-    {
-        return Err(Error::OutOfRange { id, total, asked });
+    Ok(Chosen {
+        generation,
+        current,
+        total,
+    })
+}
+
+fn choose(id: Id, asked: Option<Generation>, entries: &dyn Entries) -> Result<Chosen, Error> {
+    let (current, _) = newest(id, entries)?;
+    asked_generation(id, current, asked, entries)
+}
+
+pub(crate) fn read_whole(
+    id: Id,
+    chosen: &Chosen,
+    entries: &dyn Entries,
+) -> Result<Vec<Vec<u8>>, StoreError> {
+    // An entry kept with its meta and no generation yet has nothing to read.
+    if chosen.total == 0 {
+        return Ok(Vec::new());
     }
     let whole = RecordRange {
         first: 1,
-        count: total,
+        count: chosen.total,
     };
-    // An entry kept with its meta and no generation yet has nothing to read.
-    let records = if total == 0 {
-        Vec::new()
-    } else {
-        entries.read(id, generation, whole)?
-    };
+    entries.read(id, chosen.generation, whole)
+}
+
+pub fn fetch(request: &Request, entries: &dyn Entries) -> Result<Fetched, Error> {
+    let reference = &request.reference;
+    let id = resolve(&reference.target, request.matches_listed, entries)?;
+    let meta = entries.meta(id)?.ok_or(Error::NoEntry(Target::Entry(id)))?;
+    let chosen = choose(id, reference.locator.generation, entries)?;
+    if let Some(asked) = reference.locator.records
+        && last(asked) > chosen.total
+    {
+        return Err(Error::OutOfRange {
+            id,
+            total: chosen.total,
+            asked,
+        });
+    }
+    let records = read_whole(id, &chosen, entries)?;
     Ok(Fetched {
         meta,
-        generation,
-        current,
+        generation: chosen.generation,
+        current: chosen.current,
         records,
     })
 }

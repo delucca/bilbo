@@ -23,7 +23,7 @@ For example, the line reads `indexing: 1,204 chunks` or `asking the model: 3 cal
 
 ### What stderr holds
 
-A diagnostic written in both views has the same words in a pipe and at a terminal; the exceptions are three paths that stop part way, `remember <path>`, `refresh` and the pass run again at a close: the refusals they had counted before they stopped are said to a person only, before the failure. A person's rendering adds a mark in place of `bilbo: `, shortens a path under the home folder to `~` and wraps the line at the window; a pipe gets the words whole. Each notice keeps its own mark: `●` for `waiting for another bilbo to finish writing the store` and for `rebuilt the catalog from the store`, `▲` for the repair of a torn tail (`cut <n> bytes of a torn frame at byte <n> of <path>`). An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`; the words around it, and any path, are as the verb wrote them. A failure bilbo has no words for is said as the system says it, with the first letter of its sentence in lowercase and without `(os error N)`, and nothing else of it changed; an error with no system code keeps its own words. A count in a sentence is grouped by thousands and its noun agrees with it (`1 entry`, `1,412 entries`). Where the store itself answers that it holds no entry, `read`, `forget` and `tag` end the sentence that says nothing was found with `: nothing is kept yet`, and `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` when its search was withheld because no bilbo has written the store from this state folder. `recall` says `nothing matched` when its search found no hit: an empty store included, and an `--in` scope that names no entry, where nothing is ranked. A page past the end says `nothing on page <n>: the list ended on page <m>`, both for a page past the end of a list that has hits and for `--page 2` of a query with no hits (the list ended on page 1). A store whose `store.lock` is gone has its search withheld even with an index on disk, and says none of these.
+A diagnostic written in both views has the same words in a pipe and at a terminal; the exceptions are three paths that stop part way, `remember <path>`, `refresh` and the pass run again at a close: the refusals they had counted before they stopped are said to a person only, before the failure. A person's rendering adds a mark in place of `bilbo: `, shortens a path under the home folder to `~` and wraps the line at the window; a pipe gets the words whole. Each notice keeps its own mark: `●` for `waiting for another bilbo to finish writing the store` and for `rebuilt the catalog from the store`, `▲` for the repair of a torn tail (`cut <n> bytes of a torn frame at byte <n> of <path>`). An error of the system is said in words: `no such file or folder`, `permission denied`, `it is a folder`, `the disk is full`; the words around it, and any path, are as the verb wrote them. A failure bilbo has no words for is said as the system says it, with the first letter of its sentence in lowercase and without `(os error N)`, and nothing else of it changed; an error with no system code keeps its own words. A count in a sentence is grouped by thousands and its noun agrees with it (`1 entry`, `1,412 entries`). Where the store itself answers that it holds no entry, `read`, `forget` and `tag` end the sentence that says nothing was found with `: nothing is kept yet`, `cite` ends the detail of a row that begins `no entry` with it, on standard output, and `recall` says `nothing is kept yet; bilbo remember keeps a file or a note, and bilbo refresh keeps every follow` when its search was withheld because no bilbo has written the store from this state folder. `recall` says `nothing matched` when its search found no hit: an empty store included, and an `--in` scope that names no entry, where nothing is ranked. A page past the end says `nothing on page <n>: the list ended on page <m>`, both for a page past the end of a list that has hits and for `--page 2` of a query with no hits (the list ended on page 1). A store whose `store.lock` is gone has its search withheld even with an index on disk, and says none of these.
 
 ### Exit codes
 
@@ -630,6 +630,68 @@ The cut falls between two characters. The budget of the `cut:` command is what t
 | 0 | success, also when no record of the range renders |
 | 1 | no entry has the id or the session id, the range or the generation is outside the entry, the entry is of a kind this bilbo cannot read, there is no store, the store is being written for longer than `store.wait`, or the store could not be read |
 | 2 | usage or config error: a ref that does not parse, a session id or a short id that names several entries, a `--budget` under 256 |
+
+## cite
+
+```text
+bilbo cite [<file> | -]
+```
+
+Checks each citation of a draft against what bilbo keeps, one row a citation. The draft is the file, or standard input with `-` or no argument, and is UTF-8.
+
+### A citation
+
+```text
+bilbo:<ref> "<quote>"
+```
+
+`<ref>` is an entry's id or its last 10 characters, with or without `#<locator>`, the locator `read` takes ([The ref](#the-ref)). The quote is in `"…"` or `“…”`, opens on the line of its `bilbo:` after one or more spaces or tabs, never crosses a blank line, and holds at least one character. A straight quote is read from its opening: a `"` that a letter or a number follows, or that comes right after the opening one, opens an inner pair, which ends at the next `"` and is skipped whole; the first `"` outside such a pair closes the quote. A curly quote ends at its first `”`, and is no quote when a letter or a number follows that. What follows `bilbo:` is taken for an entry when it is a run of exactly 26 or exactly 10 ASCII letters or digits: such a run that names no entry fails as `id_missing` when a quote follows it; any other run is passed over, with no row and no line. A `bilbo:<entry>` with no such quote is not checked: stderr says `line <n>: no quote after bilbo:<entry>; it was not checked`.
+
+### The text a quote is matched against
+
+The quote is looked for in what a page of `bilbo read` prints to a pipe for the cited records, less what is the page's own (the locator and the space after it at the start of a block, and the last line), with a record whole where a page would cut it. With `r<a>` or `r<a>-<b>` it is in the cited records when all of it stands inside them, and it can run from one into the next; with `g<n>` alone or no locator, anywhere in the generation, the newest with no `g`.
+
+Both are folded before they are compared: `‘ ’ ‚ ‛ ′` become `'` and `“ ” „ ‟ ″` become `"`; `*`, `_`, a backtick and `~~` are dropped; each run of white space is one space, and none stands at an end. Case counts. Three dots or more, or `…`, in a quote stand for text left out: the parts around them are found in their order.
+
+### The verdicts
+
+A citation gets the first of these verdicts that is true of it. `ok` and `quote_elsewhere` pass.
+
+| Verdict | When | Detail | What to do |
+|---|---|---|---|
+| `id_missing` | the entry is no id, names none or several, or is of a kind this bilbo cannot read | `read`'s sentence, or `'<entry>' is not an entry id or its last 10 characters` | correct the entry |
+| `locator_missing` | the locator does not parse, or names a generation or records the entry lacks | `read`'s sentence, then `; the quote is in <locator>` when it is found | cite that locator when the row gives one, else look for them with `bilbo read` |
+| `too_short` | the quote has fewer words than [`cite.least_words`](configuration.md#keys), 6 unless set | `5 words; quote at least 6` | lengthen the quote |
+| `ok` | the quote is in the cited records | the locator of the records it stands in | keep it |
+| `quote_elsewhere` | it is in the generation, and not whole inside the cited records | `the quote is in <locator>` | cite that locator |
+| `quote_missing` | it is not in the generation | `nearest: <locator> <words>`, or `the quote is not in the text` | copy it again from `bilbo read`, or drop the claim |
+
+`nearest:` shows the first run of words, in the cited records or in the generation when no records are cited, that shares the most of the quote's words, each counted once. It is as long as the quote, or as that text when it is shorter, and is cut at `cite.hint_width` characters, 300 unless set.
+
+### Output
+
+Standard output, one row a citation in the draft's order, four fields apart by tabs: the line its `bilbo:` is on, the verdict, the ref as the draft has it, and the detail. A control character in a field is written as its escape. The last line counts the citations.
+
+```text
+1	ok	01JC5Q3V7XKM4P8R2T6W9YB0DG#r8-11	#r10
+2	quote_elsewhere	2T6W9YB0DG#r12-21	the quote is in #r10
+[rows 3 to 6 are left out of this example]
+checked 6, ok 1, elsewhere 1, failed 4
+```
+
+A person at a terminal gets a table and a summary, with `▲` when a citation is not `ok` and `◇` otherwise. A draft with no citation prints no row, says `nothing to check: the draft holds no citation` on stderr and exits 1. Over a store that holds no entry, a detail that begins `no entry` ends `: nothing is kept yet`. A run that cannot open or read the store prints no row and no count: stderr has the store's notice when it waited, then the lines of the citations with no quote, then the failure's line, and the exit code is that failure's.
+
+### Checking while bilbo writes
+
+`cite` only reads: it creates and changes nothing in the store, the state or the cache folder. It opens the store as `read` does ([Reading while bilbo writes](#reading-while-bilbo-writes)) and lets its lock go before it looks for a quote.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | every citation is `ok` or `quote_elsewhere` |
+| 1 | a citation fails; the draft holds none, cannot be read or is not UTF-8; there is no store, it is written for longer than `store.wait`, or it could not be read |
+| 2 | usage or config error |
 
 ## tag
 

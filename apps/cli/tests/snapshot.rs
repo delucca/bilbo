@@ -156,7 +156,7 @@ fn a_usage_error_on_a_terminal_is_a_marked_message() {
     );
     assert_eq!(
         stderr(&["frob"], &unpainted()),
-        "■  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read,\n   tag, forget, reindex, derive, config, setup\n   see bilbo --help\n"
+        "■  unknown verb 'frob'; the verbs are remember, refresh, recall, digest, read,\n   cite, tag, forget, reindex, derive, config, setup\n   see bilbo --help\n"
     );
 }
 
@@ -405,6 +405,24 @@ fn the_tag_page_is_the_same_from_every_help_form_and_on_a_terminal() {
         include_str!("snapshots/tag-help.human.ansi")
     );
     assert_eq!(stdout(&["tag", "--help"], &unpainted()), page);
+}
+
+#[test]
+fn the_cite_page_is_the_same_from_every_help_form_and_on_a_terminal() {
+    let page = include_str!("snapshots/cite-help.txt");
+    for form in [
+        &["cite", "--help"][..],
+        &["cite", "-h"],
+        &["help", "cite"],
+        &["help", "cite", "--help"],
+    ] {
+        assert_eq!(stdout(form, &View::PLAIN), page, "{form:?}");
+    }
+    assert_eq!(
+        stdout(&["cite", "--help"], &View::HUMAN),
+        include_str!("snapshots/cite-help.human.ansi")
+    );
+    assert_eq!(stdout(&["cite", "--help"], &unpainted()), page);
 }
 
 #[test]
@@ -3123,5 +3141,173 @@ fn a_set_key_says_done() {
     assert_eq!(
         both_views(&View::HUMAN),
         include_str!("snapshots/config-set.human.ansi")
+    );
+}
+
+mod cite_checks {
+    use std::rc::Rc;
+
+    use bilbo_entries::cite::draft::{Citation, Mention};
+    use bilbo_entries::cite::{Detail, Nearest, Outcome as Checked, Reason};
+    use bilbo_entries::read::Error;
+    use bilbo_entries::read::refs::{Locator, Ref, Target};
+    use bilbo_store::entries::RecordRange;
+    use bilbo_store::id::Id;
+    use bilbo_store::segments::Holding;
+
+    use super::outside;
+
+    pub const ID: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DG";
+
+    fn at(first: u64, count: u64) -> Locator {
+        Locator {
+            generation: None,
+            records: Some(RecordRange { first, count }),
+        }
+    }
+
+    fn checked(line: usize, entry: &str, anchor: Option<&str>, detail: Detail) -> Checked {
+        Checked {
+            citation: Citation {
+                entry: entry.to_owned(),
+                anchor: anchor.map(str::to_owned),
+                quote: "a quote".to_owned(),
+                line,
+            },
+            detail,
+        }
+    }
+
+    pub fn mention(line: usize) -> Mention {
+        Mention {
+            entry: ID.to_owned(),
+            line,
+        }
+    }
+
+    pub fn every_verdict() -> bilbo_cli::console::outcome::Outcome {
+        let [first, short, _, fourth, bare, hint, _] = outside::of("cite-output") else {
+            panic!("the seven values of the fixture");
+        };
+        let (first, _) = first.split_once('#').expect("a ref");
+        let (short, _) = short.split_once('#').expect("a ref");
+        let (_, anchor) = fourth.split_once('#').expect("a ref");
+        let heading = Ref::parse(&format!("{first}#{anchor}")).expect_err("no locator");
+        let rows = [
+            checked(1, first, Some("r8-11"), Detail::Found(at(10, 1))),
+            checked(2, short, Some("r12-21"), Detail::Elsewhere(at(10, 1))),
+            checked(
+                3,
+                first,
+                Some("r8-11"),
+                Detail::Nearest(Some(Nearest {
+                    locator: at(10, 1),
+                    words: (*hint).to_owned(),
+                })),
+            ),
+            checked(
+                4,
+                first,
+                Some("r28-31"),
+                Detail::Short { words: 5, least: 6 },
+            ),
+            checked(
+                5,
+                first,
+                Some(anchor),
+                Detail::Locator {
+                    reason: Reason::Anchor(heading),
+                    place: Some(at(25, 2)),
+                },
+            ),
+            checked(
+                6,
+                bare,
+                None,
+                Detail::Entry(Rc::new(Error::NoEntry(Target::Entry(
+                    Id::parse(bare).expect("an id"),
+                )))),
+            ),
+        ];
+        bilbo_cli::cite::outcome(&rows, &[mention(8)], Holding::Entry)
+    }
+
+    pub fn passing() -> bilbo_cli::console::outcome::Outcome {
+        let [first, second] = outside::of("cite-ok") else {
+            panic!("the two values of the fixture");
+        };
+        let (entry, anchor) = first.split_once('#').expect("a ref");
+        let (short, _) = second.split_once('#').expect("a ref");
+        let rows = [
+            checked(1, entry, Some(anchor), Detail::Found(at(10, 1))),
+            checked(3, short, Some("r3"), Detail::Found(at(3, 1))),
+        ];
+        bilbo_cli::cite::outcome(&rows, &[], Holding::Entry)
+    }
+}
+
+#[test]
+fn a_check_with_every_verdict_in_the_plain_view() {
+    let outcome = cite_checks::every_verdict();
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/cite-output.txt")
+    );
+}
+
+#[test]
+fn a_check_with_every_verdict_on_a_terminal() {
+    assert_eq!(
+        streams(&cite_checks::every_verdict(), &View::HUMAN),
+        include_str!("snapshots/cite-output.human.ansi")
+    );
+}
+
+#[test]
+fn a_check_that_passes_in_both_views() {
+    let outcome = cite_checks::passing();
+    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/cite-ok.txt")
+    );
+    assert_eq!(
+        streams(&outcome, &View::HUMAN),
+        include_str!("snapshots/cite-ok.human.ansi")
+    );
+}
+
+#[test]
+fn a_draft_with_no_citation_in_both_views() {
+    let outcome = bilbo_cli::cite::nothing(&[cite_checks::mention(1)]);
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/cite-nothing.txt")
+    );
+    assert_eq!(
+        streams(&outcome, &View::HUMAN),
+        include_str!("snapshots/cite-nothing.human.ansi")
+    );
+}
+
+#[test]
+fn a_store_that_fails_after_a_mention_in_both_views() {
+    let [_, root] = outside::of("cite-stopped") else {
+        panic!("the two values of the fixture");
+    };
+    let outcome = bilbo_cli::cite::stopped(
+        &[cite_checks::mention(1)],
+        &Failure::Refused(format!("no store at {root}")),
+    );
+    assert_eq!(outcome.exit_code(), 1);
+    assert_eq!(
+        streams(&outcome, &View::PLAIN),
+        include_str!("snapshots/cite-stopped.txt")
+    );
+    assert_eq!(
+        streams(&outcome, &View::HUMAN),
+        include_str!("snapshots/cite-stopped.human.ansi")
     );
 }

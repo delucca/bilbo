@@ -22,7 +22,7 @@ const OTHER: &str = "5c3a9e1f-ffff-4c2e-9a41-7f2d8e6b1c03";
 
 /// A line is a record: `#` lines render nothing, `user:` lines are prompts, `call <name>` names
 /// the tool a later `result` line prints, and `@<seconds> ` before a line is its time.
-struct Lines;
+pub(crate) struct Lines;
 
 impl Reader for Lines {
     fn kind(&self) -> &'static str {
@@ -106,22 +106,40 @@ struct Kept {
 }
 
 #[derive(Default)]
-struct Shelf {
+pub(crate) struct Shelf {
     kept: Vec<Kept>,
-    reads: Cell<usize>,
+    pub(crate) reads: Cell<usize>,
+    pub(crate) shorts: Cell<usize>,
+    pub(crate) metas: Cell<usize>,
 }
 
 impl Shelf {
-    fn with(self, n: u8, kind: &str, label: Option<&str>, records: &[&'static str]) -> Shelf {
+    pub(crate) fn with(
+        self,
+        n: u8,
+        kind: &str,
+        label: Option<&str>,
+        records: &[&'static str],
+    ) -> Shelf {
         self.with_id(id(n), kind, label, records)
     }
 
-    fn with_id(
-        mut self,
+    pub(crate) fn with_id(
+        self,
         id: Id,
         kind: &str,
         label: Option<&str>,
         records: &[&'static str],
+    ) -> Shelf {
+        self.with_generations(id, kind, label, &[records])
+    }
+
+    pub(crate) fn with_generations(
+        mut self,
+        id: Id,
+        kind: &str,
+        label: Option<&str>,
+        generations: &[&[&'static str]],
     ) -> Shelf {
         self.kept.push(Kept {
             meta: Meta {
@@ -134,7 +152,7 @@ impl Shelf {
                 },
                 captured: SystemTime::UNIX_EPOCH + Duration::from_secs(1000),
             },
-            generations: vec![records.to_vec()],
+            generations: generations.iter().map(|records| records.to_vec()).collect(),
         });
         self
     }
@@ -182,6 +200,7 @@ impl Entries for Shelf {
     }
 
     fn meta(&self, id: Id) -> Result<Option<Meta>, StoreError> {
+        self.metas.set(self.metas.get() + 1);
         Ok(self.find(id).map(|kept| kept.meta.clone()))
     }
 
@@ -223,6 +242,7 @@ impl Entries for Shelf {
     }
 
     fn by_shorts(&self, shorts: &[Short]) -> Result<Vec<Id>, StoreError> {
+        self.shorts.set(self.shorts.get() + 1);
         let mut found: Vec<Id> = self
             .kept
             .iter()

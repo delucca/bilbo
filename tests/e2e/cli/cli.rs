@@ -3,6 +3,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+mod cite;
 mod config;
 mod derive;
 mod digest;
@@ -53,7 +54,7 @@ pub(crate) fn bilbo<S: AsRef<OsStr>>(args: &[S], env: &[(&str, &str)]) -> Run {
 }
 
 const OVERVIEW_START: &str = "bilbo keeps durable memory for coding agents: ";
-const VERBS: &str = "; the verbs are remember, refresh, recall, digest, read, tag, forget, reindex, derive, config, setup";
+const VERBS: &str = "; the verbs are remember, refresh, recall, digest, read, cite, tag, forget, reindex, derive, config, setup";
 const SEE: &str = "bilbo: see 'bilbo --help'\n";
 
 #[test]
