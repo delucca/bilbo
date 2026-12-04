@@ -1,20 +1,32 @@
 # bilbo
 
-Durable memory for coding agents.
-
 <p align="center">
-  <img src="docs/assets/bilbo-readme.png" width="600" alt="A librarian hands a saved note to a coding robot asking, &quot;Didn't we fix this?&quot;">
+  <img src="docs/assets/bilbo-readme.png" width="600" alt="bilbo: durable memory for coding agents. A librarian hands a saved note to a coding robot asking, &quot;Didn't we fix this?&quot;">
 </p>
 
-**Your agent has been here before. bilbo kept the notes.**
+<p align="center"><strong>Your agent has been here before. bilbo kept the notes.</strong></p>
 
 You fix a bug, settle a design decision and track down a strange test failure. Then a new session starts, and most of that is gone from its context.
 
-bilbo keeps the sessions of Claude Code, Codex and Antigravity, and the Markdown notes you choose, in one store on your machine, and its plugin lets your agent search them. You talk to your agent as before: you rarely type a `bilbo` command yourself.
+bilbo keeps the sessions of Claude Code, Codex and Antigravity, the Markdown notes you choose and the pages you save as sources, in one store on your machine, and its plugin lets your agent search them. You talk to your agent as before: you rarely type a `bilbo` command yourself.
 
-**Status:** this is the `next` branch, a rewrite with no release yet: it installs with Nix only, and its version is `0.0.0`. The released bilbo is 0.20, on [`main`](https://github.com/delucca/bilbo/tree/main), and it is another program with the same name ([Coming from 0.20](docs/install.md#coming-from-020)).
+- **Your agent finds what you already worked out.** Ask "didn't we fix this before?" and it searches the earlier sessions: what was asked, what was run and how it ended.
+- **A new session can start with pointers.** At its first prompt, your agent can get a short list of the files, sessions and notes that bear on it, before you ask for anything.
+- **One memory for three tools.** The sessions of Claude Code, Codex and Antigravity go into the same store, so a session in one can find what you did in another.
+- **Sessions outlive their files.** A session bilbo has kept stays searchable after its tool deletes the file.
+- **Notes are plain Markdown.** What your agent saves when you say "note this" is a file in your notes folder, and bilbo can search the Markdown notes you already keep.
+- **Answers that cite their sources.** Keep a web page, a saved file or a PDF as a source. Asked what the docs say, your agent answers from it with quotes, and `bilbo cite` checks that each quote is in the source it names.
+- **It runs on your machine.** Searching needs no account, no server and no model. bilbo sends session text to a provider only if you turn AI notes on, and they are off by default.
 
-[Use it](#use-it-through-your-agent) · [See it work](#see-it-work) · [Install](#install-and-set-up) · [What your agent gets](#what-your-agent-gets) · [What it keeps](#what-it-keeps-and-what-it-sends) · [How well it finds things](#how-well-it-finds-things) · [Docs](#documentation)
+<p align="center">
+  <a href="#use-it-through-your-agent">Use it</a> &nbsp;•&nbsp;
+  <a href="#see-it-work">See it work</a> &nbsp;•&nbsp;
+  <a href="#install-and-set-up">Install</a> &nbsp;•&nbsp;
+  <a href="#what-your-agent-gets">What your agent gets</a> &nbsp;•&nbsp;
+  <a href="#what-it-keeps-and-what-it-sends">What it keeps</a> &nbsp;•&nbsp;
+  <a href="#how-well-it-finds-things">How well it finds things</a> &nbsp;•&nbsp;
+  <a href="#documentation">Docs</a>
+</p>
 
 ## Use it through your agent
 
@@ -43,6 +55,8 @@ Asked about the fix, the agent loads the plugin's `recall` skill, runs `bilbo re
 ## Install and set up
 
 You need Nix with flakes, on `aarch64-darwin`, `aarch64-linux` or `x86_64-linux`. There is no installer and no release binary yet.
+
+If the machine has bilbo 0.20, read [Coming from 0.20](docs/install.md#coming-from-020) before you switch: this bilbo is another program with the same name.
 
 **1. Try it** without installing anything. It prints the version:
 
