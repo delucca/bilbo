@@ -53,6 +53,7 @@ alias(
 bilbo_rust_test(
     name = "unit",
     compile_data = [
+        "//:docs/reference/commands.md",
         "//:docs/reference/configuration.md",
         "//libs/entries/rust:note_fixtures",
     ],

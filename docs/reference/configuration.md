@@ -217,7 +217,7 @@ The codes `recall.languages` takes; [Commands](commands.md#the-query) says when 
 
 The state and cache folders cannot be inside the store root.
 
-The default store root is `store` in bilbo's data folder, `$XDG_DATA_HOME/bilbo`, else `~/.local/share/bilbo`, beside `notes`, the notes folder `bilbo setup` makes. That data folder is bilbo 0.20's root: it keeps its notes in `notes/` and `library/` there and reads its config from `config` in the same folder. This version reads only `config.toml`, keeps its segments in `store/`, and refuses a root that holds `notes/` or `library/`, as a root pointed at bilbo 0.20's does, before it writes anything, naming the folder: `<root>/notes belongs to bilbo 0.20; set BILBO_HOME or paths.root to another folder`. The default state and cache folders are the ones bilbo 0.20 uses: on a machine that still runs it, point `paths.state` and `paths.cache` at folders of their own.
+The default store root is `store` in bilbo's data folder, `$XDG_DATA_HOME/bilbo`, else `~/.local/share/bilbo`, beside `notes`, the notes folder `bilbo setup` makes. That data folder is bilbo 0.20's root: it keeps its notes in `notes/` and `library/` there and reads its config from `config` in the config folder. This version reads only `config.toml`, keeps its segments in `store/`, and refuses a root that holds `notes/` or `library/`, as a root pointed at bilbo 0.20's does, before it writes anything, naming the folder: `<root>/notes belongs to bilbo 0.20; set BILBO_HOME or paths.root to another folder`. The default state and cache folders are the ones bilbo 0.20 uses: on a machine that still runs it, point `paths.state` and `paths.cache` at folders of their own.
 
 ## Errors
 

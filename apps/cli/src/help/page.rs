@@ -232,6 +232,51 @@ mod tests {
     }
 
     #[test]
+    fn every_docs_line_names_a_page_and_a_heading_the_docs_give() {
+        const COMMANDS: &str = include_str!("../../../../docs/reference/commands.md");
+        const CONFIGURATION: &str = include_str!("../../../../docs/reference/configuration.md");
+        const WIKI: &str = "https://github.com/delucca/bilbo/wiki";
+        assert_eq!(COMMANDS.lines().next(), Some("# Commands"));
+        assert_eq!(CONFIGURATION.lines().next(), Some("# Configuration"));
+        let mut fenced = false;
+        let headings: Vec<&str> = COMMANDS
+            .lines()
+            .filter(|line| {
+                fenced ^= line.trim_start().starts_with("```");
+                !fenced && line.starts_with('#')
+            })
+            .collect();
+        let anchor = |heading: &str| -> String {
+            heading
+                .trim_start_matches('#')
+                .trim()
+                .replace('`', "")
+                .to_lowercase()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+                .map(|c| if c == ' ' { '-' } else { c })
+                .collect()
+        };
+        let root = bilbo();
+        assert_eq!(
+            overview(&root).lines().last(),
+            Some(format!("Docs: {WIKI}").as_str())
+        );
+        for verb in verbs(&root) {
+            let want = if verb == "config" {
+                format!("Docs: {WIKI}/Configuration")
+            } else {
+                let own = format!("## {verb}");
+                let first = headings.iter().find(|heading| anchor(heading) == verb);
+                assert_eq!(first, Some(&own.as_str()), "Commands#{verb}");
+                format!("Docs: {WIKI}/Commands#{verb}")
+            };
+            let text = page(&root, &verb).expect("a registered verb has a page");
+            assert_eq!(text.lines().last(), Some(want.as_str()), "{verb}");
+        }
+    }
+
+    #[test]
     fn a_verb_page_is_at_most_30_lines_and_the_overview_at_most_21() {
         for (name, text) in every_page() {
             let most = if name == "overview" { 21 } else { 30 };
