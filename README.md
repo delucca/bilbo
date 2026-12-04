@@ -50,7 +50,7 @@ A real Claude Code session, recorded as it ran. The project and the earlier sess
   <img src="docs/assets/see-it-work.gif" width="100%" alt="A Claude Code session is asked about a test that failed only on CI. The agent loads bilbo's recall skill, runs bilbo recall, and answers with the cause and the fix from the earlier session.">
 </p>
 
-Asked about the fix, the agent loads the plugin's `recall` skill, runs `bilbo recall` and answers from the session it finds. [What your agent gets](#what-your-agent-gets) shows that search as text.
+Asked about the fix, the agent loads the plugin's `recall` skill, runs `bilbo recall` and answers from the session it finds. [What your agent gets](#what-your-agent-gets) says what that search hands back.
 
 ## Install and set up
 
@@ -94,40 +94,10 @@ Run `bilbo setup` again after you upgrade bilbo. `bilbo setup --remove` undoes s
 
 ## What your agent gets
 
-**A search.** This is the search the agent ran in the recording, typed at a prompt on the same store. The hit is the earlier session: what was asked, what was run and how it ended. The output is in the plain form, which is what your agent gets. At your own terminal bilbo draws the same result for a person, with marks and colour.
+Plain text it can read and act on, at two moments:
 
-```console
-$ bilbo recall -- 'test failed only on CI'
-bilbo: searched 35 entries
-=== KT84X39XF7#r1-6	18 lines
-Session started 2026-11-12 14:21 UTC:
-user: test_planting_window fails on CI but passes on my machine. Find out why and fix it.
-assistant: I'll run the test here first.
-tool_use Bash:
-command: pytest tests/test_planner.py -k planting_window
-description: Run the failing test
-tool_result Bash:
-1 passed in 0.12s
-assistant: It passes here. I'll look at where the planner gets today's date.
-tool_use Bash:
-command: grep -n today planner/window.py
-description: Find where the date comes from
-tool_result Bash:
-14:    today = date.today()
-assistant: Fixed. planting_window called date.today(), which is the machine's local date.
-CI runs in UTC, so late in the evening the two dates differ and the last frost lands a day off.
-The function now takes the date as an argument, and the test passes a fixed one.
-If it fails on CI again, look for another date.today().
-```
-
-**Pointers at the first prompt.** At a session's first prompt the plugin's hook runs `bilbo digest`, and Claude Code, Codex or Antigravity can add what it prints to what your agent reads with the prompt. For the first prompt "Order the greenhouse glass before the supplier closes for the winter", over a made-up garden of notes, it printed this:
-
-```text
-files: 1 may bear on this prompt; bilbo read <ref> outlines it
-7H2D4F6GRN	file:/home/me/vault/projects/greenhouse/order.md	Greenhouse order
-```
-
-The row is a ref, the file's label and its title, and the agent can read the file with `bilbo read`. A first prompt gets a list only when something scores high enough. In the recording nothing did, so the hook printed nothing, and the agent searched when it was asked.
+- **When it searches.** `bilbo recall` hands back the passages that match best, each with a ref. For a session, a passage is the exchange itself: what was asked, what the agent ran and how it ended. An answer is bounded, to 6,500 tokens by default, and your agent reads further from a ref with `bilbo read`. [Search with recall](docs/guides/recall.md#read-a-hit) shows a search and how to read a hit.
+- **At a session's first prompt.** The plugin's hook runs `bilbo digest`, and Claude Code, Codex or Antigravity can add what it prints to what your agent reads with the prompt: a short list of the files, sessions and notes that bear on it, a line each with its ref. A list comes only when something scores high enough, so a prompt that nothing bears on adds nothing. [The first prompt of a session](docs/guides/agents.md#the-first-prompt-of-a-session) shows the lists.
 
 ## What it keeps and what it sends
 
@@ -139,22 +109,27 @@ The row is a ref, the file's label and its title, and the agent can read the fil
 
 ## How well it finds things
 
-bilbo has a retrieval eval of its own, in [evals/retrieval](evals/retrieval/README.md). It asks 143 questions whose answers are in 403 real coding sessions from 22 projects and not in the projects' files. Each search gets 4,000 tokens of context, and an LLM judge counts how many of a question's facts are in it.
+bilbo is measured against nine other memory strategies, in a [retrieval eval](evals/retrieval/README.md) you can run yourself. It asks 143 questions whose answers are in 403 real coding sessions from 22 projects and not in the projects' files. Every strategy searches the question's project and gets the same 4,000 tokens of context, more than most of the tools return by default, and an LLM judge counts how many of a question's facts are in it.
 
-| Search | Facts found |
+| Strategy | Facts found |
 |---|---:|
-| bilbo with AI notes, in the question's project (`--in`) | 73.4% |
-| bilbo with AI notes, across all 22 projects | 69.6% |
-| bilbo, in the question's project (`--in`) | 64.9% |
-| bilbo, across all 22 projects | 62.2% |
-| A plain BM25 index of the question's project, for comparison | 61.1% |
+| **bilbo with AI notes** | **73.4%** |
+| **bilbo** | **64.9%** |
+| Hindsight | 61.5% |
+| Plain BM25 index | 61.1% |
+| Embedding search | 46.9% |
+| ai-memory | 42.8% |
+| mem0 | 39.2% |
+| MemPalace | 38.1% |
+| Graphiti | 38.1% |
+| claude-mem | 30.9% |
+| Claude Code's memory files | 11.9% |
 
-- **With no AI notes**, searching all 22 projects at once, bilbo is not told apart from plain BM25 searching one project: the difference is 1.1 points, with a 95% interval of -2.3 to 4.9. In the question's project it is ahead by 3.8 points (0.9 to 7.1).
-- **AI notes are the larger gain**: 8.5 points over BM25 (3.8 to 13.5) across all projects, and 12.4 (7.6 to 17.4) in the question's project. They are off by default, and they send session text to a provider.
-- **These are an agent's queries.** The figures score the search an agent writes, which is the eval's headline. It also scores a developer's own prompt used as the query, and there bilbo is ahead of BM25 only with AI notes in the question's project (10.7 points, 6.0 to 15.4).
-- **Read it as the project's own eval.** The judge is an LLM, and the judge alone moves a score by about a point. The rows were judged on 2026-12-01 and 2026-12-02, bilbo's with the binary built at commit `2f1ce86` of this branch. The eval's own tables label bilbo's rows `bilbo 1.0.0`, and there is no such release yet.
+- **With AI notes, bilbo finds the most of the ten.** It is about 12 points above the next two, Hindsight and plain BM25.
+- **With no model at all, it keeps up with the best of the others.** bilbo's own search needs no LLM and no embedder. It is 3.8 points above plain BM25 (95% interval 0.9 to 7.1) and 18 points or more above seven of the others, four of which need an LLM to build their store.
+- **Read it as the project's own eval.** The judge is an LLM, and every row but bilbo's and plain BM25's was judged in an earlier judge setup: the judge alone moves a score by about a point. Searching all 22 projects at once, bilbo finds 69.6% with AI notes and 62.2% without, and the eval cannot tell the second from plain BM25. AI notes are off by default, and they send session text to a provider.
 
-[The eval's results](evals/retrieval/README.md#results) have the scoreboard, with eight other memory strategies, and link to which gaps hold and what each row can and cannot show.
+[The eval](evals/retrieval/README.md) says how a score is made and how to run it. Its reference has [the scores by kind of question](evals/retrieval/reference.md#scoreboard), [which gaps hold](evals/retrieval/reference.md#paired-differences) and [what each row can and cannot show](evals/retrieval/reference.md#caveats).
 
 ## Commands
 
@@ -180,7 +155,7 @@ bilbo setup --ask        # change an answer you gave at setup
 - [Commands](docs/reference/commands.md) and [Configuration](docs/reference/configuration.md): every verb and every key
 - [Troubleshooting](docs/troubleshooting.md): find a message, then its cause and what to do
 
-[docs/README.md](docs/README.md) is the index of the docs. Read the docs on this branch: until this bilbo is released, the wiki shows the pages of bilbo 0.20.
+[docs/README.md](docs/README.md) is the index of the docs.
 
 ## Contributing
 
