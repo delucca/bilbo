@@ -20,6 +20,14 @@ nix run github:delucca/bilbo/next -- --version
 
 It prints `bilbo <version>`.
 
+## Install into your profile
+
+```sh
+nix profile install github:delucca/bilbo/next
+```
+
+That puts `bilbo` on your `PATH`, with the plugin beside the program. Newer Nix calls this verb `add`; 2.34 still takes `install`, with a warning. Then run `bilbo setup`.
+
 ## Install with a flake
 
 Add the flake as an input, then put its package among your home-manager packages. Without the second step nothing is on your `PATH`.
@@ -75,7 +83,7 @@ The result holds the plugin beside the program, which is where setup looks for i
 
 Get the new package, then run `bilbo setup` again. A unit runs this bilbo by its own path, so a new package needs a new `bilbo setup`, and a step that is as it should be is `kept`.
 
-With home-manager the activation runs it for you.
+From a profile, `nix profile upgrade bilbo` gets the new package. With home-manager the activation runs setup for you.
 
 ## Coming from 0.20
 
@@ -120,7 +128,7 @@ derive-timer	removed	bilbo-derive.timer
 api-key	removed	anthropic, openai
 ```
 
-[Removing it](reference/commands.md#removing-it) says what each row can say. For the `api-key` row, "On Linux a locked keyring looks empty to it." Then remove the package the way you installed it.
+[Removing it](reference/commands.md#removing-it) says what each row can say. For the `api-key` row, "On Linux a locked keyring looks empty to it." Then remove the package the way you installed it: from a profile, `nix profile remove bilbo`.
 
 ## See also
 
