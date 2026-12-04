@@ -147,6 +147,54 @@ pub const VALUES: &[(&str, &[&str])] = &[
             "/home/me/notes/garden",
         ],
     ),
+    (
+        "remember-page-kept",
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+            "tag:garden",
+        ],
+    ),
+    (
+        "remember-page-again",
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+        ],
+    ),
+    (
+        "remember-page-refused",
+        &["https://example.org/garden/atlas"],
+    ),
+    ("remember-page-failed", &["https://example.org/garden/gone"]),
+    (
+        "remember-lines-kept",
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+        ],
+    ),
+    ("remember-lines-old", &["https://example.org/garden/beds"]),
+    (
+        "remember-capture-bare",
+        &[
+            "/home/me/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture",
+        ],
+    ),
+    (
+        "remember-look-warnings",
+        &[
+            "~/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture",
+            "The Manifest",
+        ],
+    ),
+    (
+        "remember-look",
+        &[
+            "~/.local/state/bilbo/.looks/97ec7eb9e9d5672ad163d5aa32c30bef-8ca344ca2da48dcb9507c66d8fb848c3.capture",
+            "Soil",
+        ],
+    ),
     ("remember-prompt-done", &["~/garden.md"]),
     ("remember-prompt-path", &["~/garden.md"]),
     ("remember-prompt-refused", &["~/x"]),

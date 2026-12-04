@@ -2,6 +2,7 @@ mod cite;
 mod fakes;
 mod forget;
 mod forgotten;
+mod made;
 mod read;
 mod tag;
 

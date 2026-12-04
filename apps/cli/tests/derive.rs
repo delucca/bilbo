@@ -1421,6 +1421,11 @@ fn poisoned_remember(sandbox: &Sandbox, folder: &str) {
         tags: Vec::new(),
         follow: false,
         edit: false,
+        look: false,
+        lines: None,
+        origin: None,
+        title: None,
+        columns: false,
     };
     let note = bilbo_cli::notes();
     let written = bilbo_cli::remember::note::Written {
@@ -1438,6 +1443,7 @@ fn poisoned_remember(sandbox: &Sandbox, folder: &str) {
         &bilbo_cli::remember::Handed {
             written: &written,
             labelled: &bilbo_cli::labelled,
+            page: &bilbo_cli::pages(&settings),
         },
     )
     .expect("the remember");

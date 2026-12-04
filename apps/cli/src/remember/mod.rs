@@ -2,15 +2,18 @@ pub mod disk;
 pub mod edit;
 pub mod follows;
 pub mod index;
+pub mod looks;
 pub mod messages;
 pub mod note;
+pub mod page;
 pub mod prompt;
 pub mod save;
 pub mod view;
 
 use std::collections::BTreeSet;
 use std::io::BufRead;
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 
 use bilbo_entries::follows::Follow;
 use bilbo_entries::forget::Labelled;
@@ -30,17 +33,15 @@ use crate::console::message::{Message, Piece, not_a_tag, notice_message, sanitiz
 use crate::console::outcome::{Exit, Failure, Outcome};
 use crate::console::settings::{EDITOR, Settings};
 use crate::console::theme::Mark;
+use bilbo_entries::files::{Files, Node};
 use disk::Disk;
 use messages::{again, moves, passed, refusals, stopped, tagged, withdrawals};
 
-const SUMMARY: &str = "Keep files or a note as entries; a later run keeps what changed";
+const SUMMARY: &str = "Keep files, a page or a note as entries, and what changed since";
 const ABOUT: &str =
-    "bilbo remember: keep files or a note as entries, and what changed in them since.";
-const USAGE: &str = "bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...
-                 [--follow]
-  bilbo remember - [--tag <tag>]...
-  bilbo remember --edit [--tag <tag>]...
-  bilbo remember";
+    "bilbo remember: keep files, a page or a note as entries, and what changed since.";
+const USAGE: &str = "bilbo remember <file|folder> | <url> | <file> --origin <origin>
+  bilbo remember [<capture> --lines <ranges> | - | --edit]";
 
 #[derive(Debug, clap::Args)]
 #[command(about = SUMMARY, before_help = ABOUT, override_usage = USAGE)]
@@ -52,7 +53,7 @@ pub struct Args {
         value_name = "kind",
         value_parser = NonEmptyStringValueParser::new(),
         requires = "target",
-        help = "Run this kind, not the one that claims the files"
+        help = "Run a kind, not the kind detected"
     )]
     pub kind: Option<String>,
     #[arg(
@@ -70,21 +71,46 @@ pub struct Args {
     pub follow: bool,
     #[arg(long, help = "Keep a note written in the editor remember.editor names")]
     pub edit: bool,
+    #[arg(
+        long,
+        value_name = "origin",
+        value_parser = NonEmptyStringValueParser::new(),
+        help = "Keep a saved file as the page of this URL or doc:<name>"
+    )]
+    pub origin: Option<String>,
+    #[arg(long, help = "Keep nothing: hold the page's text and advise its lines")]
+    pub look: bool,
+    #[arg(
+        long,
+        value_name = "ranges",
+        value_parser = NonEmptyStringValueParser::new(),
+        help = "Keep these lines of a look's capture, as 2-70,83-87"
+    )]
+    pub lines: Option<String>,
+    #[arg(
+        long,
+        value_name = "title",
+        value_parser = NonEmptyStringValueParser::new(),
+        help = "Give the page this title, not its first heading's"
+    )]
+    pub title: Option<String>,
+    #[arg(long, help = "Read a PDF column after column, not as it is laid out")]
+    pub columns: bool,
 }
 
-pub fn page(kinds: &[Box<dyn Kind>]) -> String {
+pub fn kind_row(kinds: &[Box<dyn Kind>]) -> String {
     let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
-    format!("Kinds: {}\n\n{PAGE}", names.join(", "))
+    format!("Run {}, not the kind detected", names.join(" or "))
 }
 
-const PAGE: &str = "\
+pub const PAGE: &str = "\
 Output:
   new <n>, appended <n>, new generation <n>, unchanged <n>, refused <n>
   records <n>, raw bytes <n>, stored bytes <n>
 
 Exit:
   0  success
-  1  a refused file or note, nothing to keep, a store, index or editor failure
+  1  refused, nothing to keep, or a store, index, editor, fetch or PDF failure
   2  usage or config error, no editor for --edit, a config --follow cannot write
 
 Examples:
@@ -95,6 +121,7 @@ Docs: https://github.com/delucca/bilbo/wiki/Commands#remember";
 pub struct Handed<'a> {
     pub written: &'a note::Written,
     pub labelled: &'a Labelled<'a>,
+    pub page: &'a page::Needs,
 }
 
 struct Way<'a> {
@@ -112,7 +139,21 @@ pub fn run(
     handed: &Handed<'_>,
 ) -> Result<Outcome, Failure> {
     let written = handed.written;
+    if args.edit && args.target.is_some() {
+        return Err(usage(
+            root,
+            "--edit does not stand with a target: it keeps a note written in the editor".to_owned(),
+            Some("remember"),
+        ));
+    }
     if args.target.is_none() && !args.edit {
+        if let Some(option) = first_page_option(&args) {
+            return Err(usage(
+                root,
+                format!("{option} needs a target"),
+                Some("remember"),
+            ));
+        }
         if args.tags.is_empty() && env.terminal.is_some() {
             return prompted(root, env, settings, kinds, indexing, handed);
         }
@@ -126,13 +167,6 @@ pub fn run(
                     Piece::Words(" keeps every follow"),
                 ],
             ),
-            Some("remember"),
-        ));
-    }
-    if args.edit && args.target.is_some() {
-        return Err(usage(
-            root,
-            "--edit does not stand with a target: it keeps a note written in the editor".to_owned(),
             Some("remember"),
         ));
     }
@@ -151,6 +185,75 @@ pub fn run(
         return Err(usage(
             root,
             "--follow does not stand with a note: a follow is a file or folder".to_owned(),
+            Some("remember"),
+        ));
+    }
+    let a_note = from_input || args.edit;
+    if a_note && let Some(option) = first_page_option(&args) {
+        return Err(usage(
+            root,
+            format!("{option} does not stand with a note: a note is no page"),
+            Some("remember"),
+        ));
+    }
+    let lined = !a_note && args.lines.is_some();
+    let url = !a_note && !lined && args.target.as_deref().is_some_and(is_url);
+    if !a_note
+        && !url
+        && !lined
+        && let Some(target) = &args.target
+        && let Some(held) = page::held_target(
+            settings,
+            handed,
+            target,
+            [("--origin", args.origin.is_some()), ("--look", args.look)]
+                .into_iter()
+                .find_map(|(option, given)| given.then_some(option)),
+        )
+    {
+        return held;
+    }
+    let saved = !a_note && !url && !lined && args.origin.is_some();
+    let judged = if saved || url || lined {
+        Some(page::judge(
+            root,
+            &page::Form {
+                url: args.target.as_deref().filter(|_| url).map(Path::as_os_str),
+                url_target: args.target.as_deref().is_some_and(is_url),
+                lines: args.lines.as_deref().filter(|_| lined),
+                columns: args.columns,
+                origin: args.origin.as_deref(),
+                page_kind: handed.page.kind,
+                kind: args.kind.is_some(),
+                follow: args.follow,
+                look: args.look,
+                title: args.title.as_deref(),
+                tag: !args.tags.is_empty(),
+            },
+        )?)
+    } else {
+        None
+    };
+    let (origin, lines) = match judged {
+        Some(page::Judged::Page(origin)) => (Some(origin), None),
+        Some(page::Judged::Lines(ranges)) => (None, Some(ranges)),
+        None => (None, None),
+    };
+    if !saved
+        && !url
+        && !a_note
+        && !lined
+        && let Some(option) = [
+            ("--look", args.look),
+            ("--title", args.title.is_some()),
+            ("--columns", args.columns),
+        ]
+        .into_iter()
+        .find_map(|(option, given)| given.then_some(option))
+    {
+        return Err(usage(
+            root,
+            format!("{option} needs a URL, or a file with --origin"),
             Some("remember"),
         ));
     }
@@ -183,6 +286,38 @@ pub fn run(
         let text = note::from_input(&mut env.stdin)?;
         return typed(&text, &tags, written, env, settings, kinds, indexing);
     }
+    if let Some(ranges) = lines {
+        return page::keep_lines(
+            &page::Lines {
+                capture: &target,
+                ranges: &ranges,
+                title: args.title.as_deref(),
+                tags: &tags,
+            },
+            handed,
+            env,
+            settings,
+            kinds,
+            indexing,
+        );
+    }
+    if let Some(origin) = origin {
+        let given = page::Given {
+            look: args.look,
+            source: match (&origin, url) {
+                (bilbo_pages::origin::Origin::Url(url), true) => page::Source::Url(url),
+                _ => page::Source::File(&target),
+            },
+            origin: &origin,
+            title: args.title.as_deref(),
+            columns: args.columns,
+            tags: &tags,
+        };
+        if given.look {
+            return page::look(&given, handed, settings, indexing);
+        }
+        return page::keep(&given, handed, env, settings, kinds, indexing);
+    }
     let request = Request {
         target,
         kind: args.kind,
@@ -194,6 +329,23 @@ pub fn run(
         labelled: handed.labelled,
     };
     keep_files(root, &request, &way, env, settings, kinds, indexing)
+}
+
+pub fn is_url(target: &Path) -> bool {
+    let bytes = target.as_os_str().as_bytes();
+    bilbo_pages::origin::is_url(bytes)
+}
+
+fn first_page_option(args: &Args) -> Option<&'static str> {
+    [
+        ("--origin", args.origin.is_some()),
+        ("--look", args.look),
+        ("--lines", args.lines.is_some()),
+        ("--title", args.title.is_some()),
+        ("--columns", args.columns),
+    ]
+    .into_iter()
+    .find_map(|(option, given)| given.then_some(option))
 }
 
 fn edited(
@@ -242,6 +394,7 @@ struct Chosen<'a, 'b> {
     settings: &'a Settings,
     kinds: &'a [Box<dyn Kind>],
     indexing: &'a Indexing<'b>,
+    handed: &'a Handed<'a>,
     tags: Tagging,
 }
 
@@ -271,6 +424,9 @@ impl prompt::Ways for Chosen<'_, '_> {
     }
 
     fn file(&mut self, env: &mut Env, target: PathBuf) -> Result<Outcome, Failure> {
+        if let Some(held) = page::held_target(self.settings, self.handed, &target, None) {
+            return held;
+        }
         let request = Request {
             target,
             kind: None,
@@ -308,6 +464,7 @@ fn prompted(
         settings,
         kinds,
         indexing,
+        handed,
         tags: Tagging {
             tags: BTreeSet::new(),
             cap: settings.tag_cap.value,
@@ -386,10 +543,22 @@ fn keep_files(
             }
         }
     }
-    Ok(outcome(output, notes, closing, config))
+    let one_file = output.claimed == 0
+        && output.kind.is_none()
+        && Disk
+            .canonical(&plan.target)
+            .and_then(|path| Disk.node(&path))
+            .is_ok_and(|node| node == Node::File);
+    Ok(outcome(output, notes, closing, config, one_file))
 }
 
-fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) -> Outcome {
+fn outcome(
+    output: Output,
+    notes: Vec<Message>,
+    closing: Closing,
+    config: bool,
+    one_file: bool,
+) -> Outcome {
     let mut diagnostics = refusals(std::slice::from_ref(&output));
     if !closing.failed {
         diagnostics.extend(moves(std::slice::from_ref(&output)));
@@ -404,6 +573,11 @@ fn outcome(output: Output, notes: Vec<Message>, closing: Closing, config: bool) 
             None => format!("nothing to keep: no kind claims a file under {target}"),
             Some(kind) => format!("nothing to keep: {kind} claims no file under {target}"),
         }));
+        if one_file {
+            diagnostics.push(Message::info(
+                "a saved page needs its origin: --origin <url> or --origin doc:<name>",
+            ));
+        }
     }
     let closing_bad = closing.failed || closing.refused;
     diagnostics.extend(closing.messages);
@@ -431,7 +605,7 @@ fn refused(error: &dyn std::fmt::Display) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use bilbo_entries::remember::{Item, Met, Outcome, Output};
     use bilbo_store::id::Id;
@@ -440,6 +614,23 @@ mod tests {
     use crate::console::closing::Closing;
     use crate::console::message::Message;
     use crate::console::view::View;
+
+    #[test]
+    fn a_target_is_a_url_only_by_its_first_bytes() {
+        for url in ["http://x", "https://x", "https://example.org/a b"] {
+            assert!(super::is_url(Path::new(url)), "{url}");
+        }
+        for path in [
+            "./http://x",
+            "HTTP://x",
+            "ftp://x",
+            "http:/x",
+            "notes/http://x",
+            "-",
+        ] {
+            assert!(!super::is_url(Path::new(path)), "{path}");
+        }
+    }
 
     fn refused_after_the_way_back() -> Output {
         let id = Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id");
@@ -466,7 +657,14 @@ mod tests {
     }
 
     fn lines(closing: Closing) -> Vec<String> {
-        outcome(refused_after_the_way_back(), Vec::new(), closing, false).stderr_lines(&View::PLAIN)
+        outcome(
+            refused_after_the_way_back(),
+            Vec::new(),
+            closing,
+            false,
+            false,
+        )
+        .stderr_lines(&View::PLAIN)
     }
 
     #[test]
@@ -521,7 +719,7 @@ mod tests {
             refused: false,
             ..Closing::default()
         };
-        let said = outcome(unchanged_item(), Vec::new(), synced, false);
+        let said = outcome(unchanged_item(), Vec::new(), synced, false, false);
         assert_eq!(said.exit_code(), 0);
         assert!(
             said.stdout(&View::HUMAN)
@@ -542,7 +740,7 @@ mod tests {
             refused: false,
             ..Closing::default()
         };
-        let both = outcome(refused, Vec::new(), synced, false);
+        let both = outcome(refused, Vec::new(), synced, false, false);
         assert_eq!(both.exit_code(), 1);
         assert!(both.stdout(&View::HUMAN).starts_with("\x1b[33m▲\x1b[39m  "));
         let lines = both.stderr_lines(&View::PLAIN);

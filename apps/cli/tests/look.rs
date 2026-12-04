@@ -257,6 +257,69 @@ const BASELINES: &[Baseline] = &[
         ],
     },
     listed("remember-help", Family::Records),
+    with_data(
+        "remember-page-again",
+        Family::Message,
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+        ],
+    ),
+    with_data(
+        "remember-page-failed",
+        Family::Message,
+        &["https://example.org/garden/gone"],
+    ),
+    with_data(
+        "remember-page-kept",
+        Family::Message,
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+            "tag:garden",
+        ],
+    ),
+    with_data(
+        "remember-page-refused",
+        Family::Message,
+        &["https://example.org/garden/atlas"],
+    ),
+    with_data(
+        "remember-lines-kept",
+        Family::Message,
+        &[
+            "https://example.org/garden/beds",
+            "01JC5Q3V7XKM4P8R2T6W9YB0DE",
+        ],
+    ),
+    with_data(
+        "remember-lines-old",
+        Family::Message,
+        &["https://example.org/garden/beds"],
+    ),
+    with_data(
+        "remember-capture-bare",
+        Family::Message,
+        &[
+            "/home/me/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture",
+        ],
+    ),
+    with_data(
+        "remember-look-warnings",
+        Family::Mixed,
+        &[
+            "~/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture",
+            "The Manifest",
+        ],
+    ),
+    with_data(
+        "remember-look",
+        Family::Records,
+        &[
+            "~/.local/state/bilbo/.looks/97ec7eb9e9d5672ad163d5aa32c30bef-8ca344ca2da48dcb9507c66d8fb848c3.capture",
+            "Soil",
+        ],
+    ),
     listed("remember-nothing-new", Family::Message),
     listed("remember-output", Family::Message),
     with_data("remember-prompt-done", Family::Rail, &["~/garden.md"]),
@@ -776,10 +839,17 @@ fn bilbo_commands(line: &Parsed, mask: &[bool], faults: &mut Vec<String>) {
     }
 }
 
-fn one_word(line: &Parsed, mask: &[bool]) -> bool {
+fn one_word(line: &Parsed, mask: &[bool], after_a_mark: bool) -> bool {
     let chars: Vec<char> = line.plain.chars().collect();
     let indent = leading_spaces(&line.plain);
     let mut from = indent;
+    if after_a_mark && chars.first().copied().is_some_and(is_mark) {
+        from = 1;
+        while chars.get(from) == Some(&' ') {
+            from += 1;
+        }
+        return from < chars.len() && mask[from..].iter().all(|flag| *flag);
+    }
     let mut to = chars.len();
     while to > from && matches!(chars[to - 1], '.' | ',' | ':' | ';' | ')') {
         to -= 1;
@@ -941,7 +1011,11 @@ fn message_lines(
             if rules.g6 && !exempt {
                 bilbo_commands(&line, &mask, &mut faults);
             }
-            if rules.g7 && !literal && line.cells.len() > base.width && !one_word(&line, &mask) {
+            if rules.g7
+                && !literal
+                && line.cells.len() > base.width
+                && !one_word(&line, &mask, base.name == "remember-capture-bare")
+            {
                 faults.push(format!(
                     "G7: the line is {} columns, the width {}",
                     line.cells.len(),
@@ -1912,6 +1986,37 @@ fn a_literals_line_is_let_through_whole() {
     );
     let ordinary = check(&text, &base(Family::Message));
     assert!(has(&ordinary, "G7"), "{ordinary:?}");
+    a_mark_and_one_long_word_is_let_through_only_in_the_capture_bare_baseline();
+}
+
+fn a_mark_and_one_long_word_is_let_through_only_in_the_capture_bare_baseline() {
+    let path = format!(
+        "/home/me/.local/state/bilbo/.looks/{}.capture",
+        "a".repeat(80)
+    );
+    let text = format!("{RED}■{OFF}  {path}\n   is a capture a look holds\n");
+    let named = |name: &'static str| Baseline {
+        name,
+        data: &[],
+        ..base(Family::Message)
+    };
+    let data: &'static [&'static str] =
+        Box::leak(Box::new([Box::leak(path.into_boxed_str()) as &str]));
+    let bare = Baseline {
+        data,
+        ..named("remember-capture-bare")
+    };
+    assert!(check(&text, &bare).is_empty(), "{:?}", check(&text, &bare));
+    let other = Baseline {
+        data,
+        ..named("remember-page-kept")
+    };
+    assert!(
+        has(&check(&text, &other), "G7"),
+        "{:?}",
+        check(&text, &other)
+    );
+    assert!(has(&check(&text, &named("remember-capture-bare")), "G7"));
 }
 
 #[test]
@@ -2905,7 +3010,7 @@ fn every_outside_value_a_fixture_shows_stands_in_its_baseline_whole() {
             .collect::<Vec<_>>()
             .join("\n");
         for value in *values {
-            if !stands_whole(&plain, value) {
+            if !stands_whole(&plain, value, remembers_a_page(name)) {
                 faults.push(format!("{name}: `{value}`"));
             }
         }
@@ -2917,10 +3022,15 @@ fn every_outside_value_a_fixture_shows_stands_in_its_baseline_whole() {
     );
 }
 
-fn stands_whole(plain: &str, value: &str) -> bool {
+fn remembers_a_page(name: &str) -> bool {
+    name.starts_with("remember-page") || name.starts_with("remember-lines")
+}
+
+fn stands_whole(plain: &str, value: &str, page_message: bool) -> bool {
     const ENDS: [&str; 9] = [
         " and ", " in ", " with ", " or ", " to ", " is ", " (", " ·", "  ",
     ];
+    const PAGE_ENDS: [&str; 2] = [" as ", " again:"];
     plain.lines().any(|line| {
         line.match_indices(value).any(|(at, _)| {
             let before = line[..at].chars().next_back();
@@ -2932,22 +3042,42 @@ fn stands_whole(plain: &str, value: &str) -> bool {
                     || (after.starts_with('/') && after[1..].trim_start().is_empty())
                     || (after.starts_with('.')
                         && (after.len() == 1 || after[1..].starts_with(' ')))
-                    || ENDS.iter().any(|end| after.starts_with(end)))
+                    || ENDS.iter().any(|end| after.starts_with(end))
+                    || (page_message && PAGE_ENDS.iter().any(|end| after.starts_with(end))))
         })
     })
 }
 
 #[test]
 fn a_value_is_a_whole_field_only_between_the_frames_own_separators() {
-    assert!(stands_whole("│  ◼ ~/Field Notes", "~/Field Notes"));
+    assert!(stands_whole("│  ◼ ~/Field Notes", "~/Field Notes", false));
     assert!(stands_whole(
         "Search your notes in ~/vault and ~/Field Notes, and never",
-        "~/Field Notes"
+        "~/Field Notes",
+        false
     ));
-    assert!(stands_whole("in ~/Field Notes.", "~/Field Notes"));
-    assert!(!stands_whole("│  ◼ ~/Field Notes archive", "~/Field Notes"));
-    assert!(!stands_whole("│  ◼ x~/Field Notes", "~/Field Notes"));
-    assert!(!stands_whole("│  ◼ ~/Field Notes/inner", "~/Field Notes"));
+    assert!(stands_whole("in ~/Field Notes.", "~/Field Notes", false));
+    assert!(!stands_whole(
+        "│  ◼ ~/Field Notes archive",
+        "~/Field Notes",
+        false
+    ));
+    assert!(!stands_whole("│  ◼ x~/Field Notes", "~/Field Notes", false));
+    assert!(!stands_whole(
+        "│  ◼ ~/Field Notes/inner",
+        "~/Field Notes",
+        false
+    ));
+    assert!(!stands_whole(
+        "│  ◼ ~/Field Notes as archived",
+        "~/Field Notes",
+        false
+    ));
+    assert!(stands_whole(
+        "kept ~/Field Notes as archived",
+        "~/Field Notes",
+        true
+    ));
 }
 
 #[test]

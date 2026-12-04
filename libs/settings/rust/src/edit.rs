@@ -13,8 +13,7 @@ use crate::fault::words;
 use crate::file::{self, File, Kind};
 use crate::key::{quote, segment};
 
-/// A file's bytes, read only from a regular file: a named pipe or a device would block the read.
-pub fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
+fn open_regular(path: &Path) -> io::Result<fs::File> {
     let fd = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -27,9 +26,36 @@ pub fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
             "not a regular file",
         ));
     }
+    Ok(fs::File::from(fd))
+}
+
+/// A file's bytes, read only from a regular file: a named pipe or a device would block the read.
+pub fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    fs::File::from(fd).read_to_end(&mut bytes)?;
+    open_regular(path)?.read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Within {
+    Bytes(Vec<u8>),
+    Over,
+}
+
+pub fn read_within(path: &Path, bound: u64) -> io::Result<Within> {
+    take_within(open_regular(path)?, bound)
+}
+
+pub fn take_within(reader: impl Read, bound: u64) -> io::Result<Within> {
+    let mut bytes = Vec::new();
+    reader
+        .take(bound.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(if bytes.len() as u64 > bound {
+        Within::Over
+    } else {
+        Within::Bytes(bytes)
+    })
 }
 
 /// Whether the file exists. A link (a Nix-managed config), a read-only file or another account's
@@ -778,13 +804,49 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Declared, Failed, How, Misplaced, Value, appended, declares, finish, inline, removed, set,
-        without_empty_list,
+        Declared, Failed, How, Misplaced, Value, Within, appended, declares, finish, inline,
+        removed, set, take_within, without_empty_list,
     };
 
     use crate::file::File;
 
     const PATH: &str = "/c/config.toml";
+
+    struct Endless {
+        given: usize,
+        allowed: usize,
+    }
+
+    impl io::Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.given + buf.len() > self.allowed {
+                return Err(io::Error::other("asked past the bound and one byte"));
+            }
+            buf.fill(b'x');
+            self.given += buf.len();
+            Ok(buf.len())
+        }
+    }
+
+    #[test]
+    fn the_bounded_read_stops_one_byte_past_its_bound() {
+        assert_eq!(
+            take_within(&b"abcd"[..], 4).expect("read"),
+            Within::Bytes(b"abcd".to_vec())
+        );
+        assert_eq!(take_within(&b"abcde"[..], 4).expect("read"), Within::Over);
+        assert_eq!(
+            take_within(&b""[..], 0).expect("read"),
+            Within::Bytes(Vec::new())
+        );
+        assert_eq!(take_within(&b"a"[..], 0).expect("read"), Within::Over);
+        let mut endless = Endless {
+            given: 0,
+            allowed: 101,
+        };
+        assert_eq!(take_within(&mut endless, 100).expect("read"), Within::Over);
+        assert_eq!(endless.given, 101);
+    }
 
     fn put(before: &str, key: &str, value: &str) -> String {
         let value = Value::literal(value).expect("a literal");

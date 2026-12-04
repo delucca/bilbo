@@ -1,0 +1,22 @@
+[package]
+name = "bilbo-pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Pages: what bilbo keeps of a URL, a saved file or a PDF."
+
+[dependencies]
+bilbo-settings.workspace = true
+htmd.workspace = true
+markup5ever_rcdom.workspace = true
+ring.workspace = true
+rustix = { workspace = true, features = ["process"] }
+ureq.workspace = true
+
+[dev-dependencies]
+bilbo-layout.workspace = true
+bilbo-provider.workspace = true
+
+[lints]
+workspace = true

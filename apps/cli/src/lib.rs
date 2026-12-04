@@ -77,7 +77,6 @@ pub enum Verb {
     Setup(setup::Args),
 }
 
-/// A page that only names the kinds reads no setting.
 pub(crate) fn listed() -> Vec<Box<dyn Kind>> {
     vec![
         Box::new(bilbo_entries::markdown::Markdown::default()),
@@ -241,6 +240,22 @@ pub struct Notes {
     pub write: fn(&bilbo_entries::note::record::Record) -> Vec<u8>,
     pub line: fn(&bilbo_derive::view::Paragraph) -> Vec<u8>,
     pub paragraph: fn(&[u8]) -> Option<bilbo_derive::view::Paragraph>,
+}
+
+pub fn pages(settings: &Settings) -> remember::page::Needs {
+    remember::page::Needs {
+        kind: markdown_name(),
+        clock: Box::new(std::time::SystemTime::now),
+        fetch: Box::new(bilbo_pages::ureq::Ureq::new(
+            settings.pages.fetch_bounds(),
+            env!("CARGO_PKG_VERSION"),
+        )),
+        convert: Box::new(bilbo_pages::htmd::Htmd),
+        extract: Box::new(bilbo_pages::pdftotext::Pdftotext::new(
+            settings.pages.program_bounds(),
+        )),
+        day: bilbo_entries::day::utc,
+    }
 }
 
 pub fn notes() -> Notes {
@@ -589,7 +604,7 @@ pub fn bilbo() -> Command {
     let root = Cli::command();
     verbs(&root).into_iter().fold(root, |root, name| {
         let page = match name.as_str() {
-            "remember" => Some(remember::page(&listed())),
+            "remember" => Some(remember::PAGE.to_owned()),
             "derive" => {
                 let shipped = bilbo_derive::instruction::shipped();
                 let kinds: Vec<&str> = shipped.iter().map(|(kind, _)| *kind).collect();
@@ -597,7 +612,13 @@ pub fn bilbo() -> Command {
             }
             _ => None,
         };
+        let remembers = name == "remember";
         root.mut_subcommand(name, |verb| {
+            let verb = if remembers {
+                verb.mut_arg("kind", |arg| arg.help(remember::kind_row(&listed())))
+            } else {
+                verb
+            };
             shape(match page {
                 Some(page) => verb.after_help(page),
                 None => verb,
@@ -900,6 +921,7 @@ fn dispatch(
                         record: note.record,
                         label: note.label,
                     };
+                    let page = pages(&settings);
                     let result = remember::run(
                         root,
                         args,
@@ -910,6 +932,7 @@ fn dispatch(
                         &remember::Handed {
                             written: &written,
                             labelled: &labelled,
+                            page: &page,
                         },
                     );
                     env.notice = progress.finish();
@@ -1741,11 +1764,12 @@ mod tests {
     }
 
     #[test]
-    fn the_remember_page_lists_every_kind() {
+    fn the_kind_row_names_the_kinds() {
         let page = stdout(&bilbo(), &["bilbo", "remember", "--help"]);
         let names: Vec<&str> = listed().iter().map(|kind| kind.name()).collect();
-        let line = format!("\nKinds: {}\n", names.join(", "));
-        assert!(page.contains(&line), "{line:?} missing in\n{page}");
+        let row = format!("Run {}, not the kind detected\n", names.join(" or "));
+        assert!(page.contains(&row), "{row:?} missing in\n{page}");
+        assert!(!page.contains("Kinds:"), "{page}");
     }
 
     #[test]
@@ -1772,11 +1796,8 @@ mod tests {
         assert_eq!(
             usage,
             &[
-                "usage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...",
-                "       [--follow]",
-                "       bilbo remember - [--tag <tag>]...",
-                "       bilbo remember --edit [--tag <tag>]...",
-                "       bilbo remember"
+                "usage: bilbo remember <file|folder> | <url> | <file> --origin <origin>",
+                "       bilbo remember [<capture> --lines <ranges> | - | --edit]"
             ]
         );
         assert_eq!(page, "bilbo remember --help");

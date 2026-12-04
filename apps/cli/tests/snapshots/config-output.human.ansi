@@ -13,6 +13,17 @@ store.wait                       = "10s"  [2m(default)[22m
 store.poll                       = "20ms"  [2m(default)[22m
 follow                           = [{ path = "/home/u/.claude/projects", kind = "session" }, { path = "/home/u/.codex/sessions", kind = "session" }, { path = "/home/u/.gemini/antigravity-cli/brain", kind = "session" }]  [2m(default)[22m
 remember.editor                  = ""  [2m(default)[22m
+remember.look.old_after          = "24h"  [2m(default)[22m
+pages.size                       = "16 MiB"  [2m(default)[22m
+pages.timeout                    = "1m"  [2m(default)[22m
+pages.poll                       = "5ms"  [2m(default)[22m
+pages.redirects                  = 10  [2m(default)[22m
+pages.html.depth                 = 128  [2m(default)[22m
+pages.pdf.program                = "pdftotext"  [2m(default)[22m
+pages.pdf.column_gap             = 4  [2m(default)[22m
+pages.pdf.column_share           = 0.3  [2m(default)[22m
+pages.look.headings_listed       = 10  [2m(default)[22m
+pages.look.navigation_lines      = 5  [2m(default)[22m
 read.budget                      = 7000  [2m(default)[22m
 read.outline_width               = 100  [2m(default)[22m
 read.matches_listed              = 5  [2m(default)[22m

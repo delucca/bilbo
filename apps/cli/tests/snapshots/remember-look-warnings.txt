@@ -1,0 +1,5 @@
+bilbo: navigation suspect: lines 3-11, 9 lines of links only
+capture: /home/me/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture
+read as: html
+title: The Manifest
+lines: 14-19 of 21

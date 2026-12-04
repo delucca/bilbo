@@ -35,6 +35,47 @@ fn read_regular_refuses_a_folder_and_a_device() {
 }
 
 #[test]
+fn read_within_takes_a_file_of_the_bound_and_says_when_one_byte_more_came() {
+    let scratch = Scratch::new("read-within");
+    let file = scratch.path("page.txt");
+    fs::write(&file, b"abcd").expect("write");
+    assert_eq!(
+        edit::read_within(&file, 4).expect("at the bound"),
+        edit::Within::Bytes(b"abcd".to_vec())
+    );
+    assert_eq!(
+        edit::read_within(&file, 5).expect("under the bound"),
+        edit::Within::Bytes(b"abcd".to_vec())
+    );
+    assert_eq!(
+        edit::read_within(&file, 3).expect("one byte over"),
+        edit::Within::Over
+    );
+    let link = scratch.path("link.txt");
+    symlink(&file, &link).expect("link");
+    assert_eq!(
+        edit::read_within(&link, 4).expect("link"),
+        edit::Within::Bytes(b"abcd".to_vec())
+    );
+    let missing = edit::read_within(&scratch.path("none.txt"), 4).expect_err("missing");
+    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn read_within_refuses_a_folder_and_a_device() {
+    let scratch = Scratch::new("read-within-refuses");
+    let folder = scratch.path("folder");
+    fs::create_dir(&folder).expect("folder");
+    for path in [folder, PathBuf::from("/dev/null")] {
+        let error = edit::read_within(&path, 4).expect_err("refused");
+        assert_eq!(
+            (error.kind(), error.to_string()),
+            (io::ErrorKind::InvalidInput, "not a regular file".to_owned())
+        );
+    }
+}
+
+#[test]
 fn check_finds_a_writable_file_and_no_file() {
     let scratch = Scratch::new("check-finds");
     let config = scratch.path("config.toml");

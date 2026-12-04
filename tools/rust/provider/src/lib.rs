@@ -20,6 +20,18 @@ pub enum Reply {
         body: Vec<u8>,
         release: Release,
     },
+    HeadThenHeld {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        release: Release,
+    },
+    Short {
+        status: u16,
+        headers: Vec<(String, String)>,
+        declared: usize,
+        body: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +61,26 @@ impl Reply {
         (reply, release)
     }
 
+    pub fn head_then_held(status: u16, body: &str) -> (Reply, Release) {
+        let release = Release(Arc::new(AtomicBool::new(false)));
+        let reply = Reply::HeadThenHeld {
+            status,
+            headers: Vec::new(),
+            body: body.as_bytes().to_vec(),
+            release: release.clone(),
+        };
+        (reply, release)
+    }
+
+    pub fn short(status: u16, declared: usize, body: &[u8]) -> Reply {
+        Reply::Short {
+            status,
+            headers: Vec::new(),
+            declared,
+            body: body.to_vec(),
+        }
+    }
+
     pub fn answer(status: u16, body: &str) -> Reply {
         Reply::Answer {
             status,
@@ -59,7 +91,10 @@ impl Reply {
     }
 
     pub fn with_header(mut self, name: &str, value: &str) -> Reply {
-        if let Reply::Answer { headers, .. } = &mut self {
+        if let Reply::Answer { headers, .. }
+        | Reply::HeadThenHeld { headers, .. }
+        | Reply::Short { headers, .. } = &mut self
+        {
             headers.push((name.to_owned(), value.to_owned()));
         }
         self
@@ -104,11 +139,16 @@ pub struct Provider {
 
 impl Provider {
     pub fn start(script: Vec<Reply>) -> Provider {
+        Provider::start_with(|_| script)
+    }
+
+    pub fn start_with(script: impl FnOnce(&str) -> Vec<Reply>) -> Provider {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port of this machine");
         listener
             .set_nonblocking(true)
             .expect("a listener that does not block");
         let address = listener.local_addr().expect("the listener's address");
+        let script = script(&format!("http://{address}"));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
@@ -149,20 +189,45 @@ fn serve(
     stop: &AtomicBool,
 ) {
     let mut script = script.into_iter();
-    while !stop.load(Ordering::SeqCst) {
-        let Ok((stream, _)) = listener.accept() else {
-            thread::sleep(PACE);
-            continue;
-        };
-        let Some(request) = read_request(&stream, stop) else {
-            continue;
-        };
-        seen.lock().expect("the request list").push(request);
-        let reply = script
-            .next()
-            .unwrap_or_else(|| Reply::answer(500, "no reply scripted"));
-        let _ = answer(stream, &reply, stop);
-    }
+    thread::scope(|scope| {
+        while !stop.load(Ordering::SeqCst) {
+            let Ok((stream, _)) = listener.accept() else {
+                thread::sleep(PACE);
+                continue;
+            };
+            let Some(request) = read_request(&stream, stop) else {
+                continue;
+            };
+            let tunnel = request.method == "CONNECT";
+            seen.lock().expect("the request list").push(request);
+            let mut stream = stream;
+            if tunnel {
+                if put(
+                    &mut stream,
+                    b"HTTP/1.1 200 Connection established\r\n\r\n",
+                    stop,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                let Some(next) = read_request(&stream, stop) else {
+                    continue;
+                };
+                seen.lock().expect("the request list").push(next);
+            }
+            let reply = script
+                .next()
+                .unwrap_or_else(|| Reply::answer(500, "no reply scripted"));
+            if matches!(reply, Reply::HeadThenHeld { .. }) {
+                scope.spawn(move || {
+                    let _ = answer(stream, &reply, stop);
+                });
+            } else {
+                let _ = answer(stream, &reply, stop);
+            }
+        }
+    });
 }
 
 fn read_request(stream: &TcpStream, stop: &AtomicBool) -> Option<Request> {
@@ -236,6 +301,30 @@ fn answer(mut stream: TcpStream, reply: &Reply, stop: &AtomicBool) -> io::Result
                 thread::sleep(PACE);
             }
             put(&mut stream, &head(200, &[], body.len()), stop)?;
+            put(&mut stream, body, stop)
+        }
+        Reply::HeadThenHeld {
+            status,
+            headers,
+            body,
+            release,
+        } => {
+            put(&mut stream, &head(*status, headers, body.len()), stop)?;
+            while !release.0.load(Ordering::SeqCst) {
+                if stop.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                thread::sleep(PACE);
+            }
+            put(&mut stream, body, stop)
+        }
+        Reply::Short {
+            status,
+            headers,
+            declared,
+            body,
+        } => {
+            put(&mut stream, &head(*status, headers, *declared), stop)?;
             put(&mut stream, body, stop)
         }
         Reply::Answer {

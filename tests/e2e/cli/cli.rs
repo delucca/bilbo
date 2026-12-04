@@ -9,6 +9,7 @@ mod derive;
 mod digest;
 mod forget;
 mod notes;
+mod pages;
 mod read;
 mod recall;
 mod reindex;

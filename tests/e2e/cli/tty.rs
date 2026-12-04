@@ -528,7 +528,7 @@ fn a_bare_remember_whose_standard_input_is_no_terminal_is_the_usage_error() {
     assert_eq!(seen.piped, "");
     assert_eq!(
         seen.terminal,
-        "\x1b[31m■\x1b[39m  missing <file|folder>, - or --edit; \x1b[36mbilbo refresh\x1b[39m keeps every follow\n   \x1b[2musage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...\x1b[22m\n   \x1b[2m       [--follow]\x1b[22m\n   \x1b[2m       bilbo remember - [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember --edit [--tag <tag>]...\x1b[22m\n   \x1b[2m       bilbo remember\x1b[22m\n   \x1b[2msee\x1b[22m \x1b[36mbilbo remember --help\x1b[39m\n"
+        "\x1b[31m■\x1b[39m  missing <file|folder>, - or --edit; \x1b[36mbilbo refresh\x1b[39m keeps every follow\n   \x1b[2musage: bilbo remember <file|folder> | <url> | <file> --origin <origin>\x1b[22m\n   \x1b[2m       bilbo remember [<capture> --lines <ranges> | - | --edit]\x1b[22m\n   \x1b[2msee\x1b[22m \x1b[36mbilbo remember --help\x1b[39m\n"
     );
 }
 
@@ -1547,6 +1547,78 @@ fn a_forgotten_file_named_at_the_prompt_is_brought_back() {
     assert_eq!(later.code, 0, "{}", later.stderr);
     assert!(later.stdout.contains("unchanged 1"), "{}", later.stdout);
     assert!(!later.stderr.contains("again"), "{}", later.stderr);
+}
+
+#[test]
+fn a_held_file_typed_at_the_prompt_is_refused_as_on_the_command_line() {
+    let scratch = super::scratch::Scratch::new("prompt-held");
+    std::fs::create_dir_all(scratch.dir.join("home")).expect("home");
+    let page = scratch.dir.join("home/page.html");
+    std::fs::write(&page, "<h1>Beds</h1><p>Soil.</p>").expect("a page");
+    let looked = scratch.run(&[
+        "remember",
+        page.to_str().expect("UTF-8"),
+        "--origin",
+        "https://example.org/beds",
+        "--look",
+    ]);
+    assert_eq!(looked.code, 0, "{}", looked.stderr);
+    let capture = looked
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("capture: "))
+        .expect("a capture line")
+        .to_owned();
+    let folder = std::path::Path::new(&capture)
+        .parent()
+        .expect("a folder")
+        .to_owned();
+    let outside = scratch.dir.join("home/outside.md");
+    std::fs::write(&outside, "# Outside\n\nKept nowhere.\n").expect("a file");
+    let link = folder.join("outside.md");
+    std::os::unix::fs::symlink(&outside, &link).expect("a link");
+
+    let walk = |typed: &str| {
+        at_the_prompt(
+            &scratch,
+            &[],
+            vec![
+                Step::Wait(WHAT),
+                Step::Bytes(TO_THE_PATH),
+                Step::Wait(WHICH),
+                Step::Bytes(typed.as_bytes()),
+                Step::Bytes(ENTER),
+            ],
+        )
+    };
+    let talk = walk(link.to_str().expect("UTF-8"));
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(1), None),
+        "{}",
+        talk.terminal
+    );
+    let said = one_line(&talk.terminal);
+    assert!(
+        said.contains("is no capture of a look: --lines takes the path a look printed"),
+        "{said}"
+    );
+    let later = scratch.run(&["remember", outside.to_str().expect("UTF-8")]);
+    assert_eq!(later.code, 0, "{}", later.stderr);
+    assert!(later.stdout.contains("new 1"), "{}", later.stdout);
+
+    let talk = walk(&capture);
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(1), None),
+        "{}",
+        talk.terminal
+    );
+    let said = one_line(&talk.terminal);
+    assert!(
+        said.contains("is a capture a look holds: --lines <ranges> keeps its lines"),
+        "{said}"
+    );
 }
 
 #[test]

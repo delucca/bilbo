@@ -1,0 +1,4 @@
+capture: /home/me/.local/state/bilbo/.looks/97ec7eb9e9d5672ad163d5aa32c30bef-8ca344ca2da48dcb9507c66d8fb848c3.capture
+read as: text
+title: Soil
+lines: 2-3 of 3

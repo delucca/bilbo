@@ -1,0 +1,3 @@
+bilbo: kept https://example.org/garden/beds as 01JC5Q3V7XKM4P8R2T6W9YB0DE again: its text changed; bilbo read 01JC5Q3V7XKM4P8R2T6W9YB0DE#g1 prints the outline of what it held
+new 0, appended 0, new generation 1, unchanged 0, refused 0
+records 28, raw bytes 494, stored bytes 639

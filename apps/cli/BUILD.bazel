@@ -24,6 +24,7 @@ rust_library(
         "//libs/derive:rust",
         "//libs/entries:rust",
         "//libs/llm:rust",
+        "//libs/pages:rust",
         "//libs/search:rust",
         "//libs/settings:rust",
         "//libs/setup:rust",
@@ -93,6 +94,7 @@ bilbo_rust_test(
         "//libs/derive:rust",
         "//libs/entries:rust",
         "//libs/llm:rust",
+        "//libs/pages:rust",
         "//libs/search:rust",
         "//libs/settings:rust",
         "//libs/setup:rust",
@@ -272,6 +274,27 @@ bilbo_rust_test(
         "//libs/entries:rust",
         "//libs/search:rust",
         "//libs/store:rust",
+    ] + all_crate_deps(normal_dev = True),
+)
+
+bilbo_rust_test(
+    name = "page",
+    srcs = [
+        "tests/page.rs",
+        "tests/runner/mod.rs",
+        "tests/scratch/mod.rs",
+    ],
+    compile_data = ["//libs/pages/rust:page_fixtures"],
+    crate_root = "tests/page.rs",
+    layer = "integration",
+    lint_config = ":lints",
+    deps = [
+        ":bilbo_cli",
+        "//libs/entries:rust",
+        "//libs/pages:rust",
+        "//libs/search:rust",
+        "//libs/store:rust",
+        "//tools/rust/provider",
     ] + all_crate_deps(normal_dev = True),
 )
 

@@ -419,6 +419,11 @@ impl Sandbox {
             tags: Vec::new(),
             follow: false,
             edit: false,
+            origin: None,
+            look: false,
+            lines: None,
+            title: None,
+            columns: false,
         };
         let note = bilbo_cli::notes();
         let written = bilbo_cli::remember::note::Written {
@@ -436,6 +441,7 @@ impl Sandbox {
             &bilbo_cli::remember::Handed {
                 written: &written,
                 labelled: &bilbo_cli::labelled,
+                page: &bilbo_cli::pages(&settings),
             },
         )
         .expect("the remember");

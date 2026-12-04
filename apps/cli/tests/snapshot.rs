@@ -3445,3 +3445,225 @@ fn a_store_that_fails_after_a_mention_in_both_views() {
         include_str!("snapshots/cite-stopped.human.ansi")
     );
 }
+
+const STEM: &str = "3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875";
+
+const SOIL: &str = "97ec7eb9e9d5672ad163d5aa32c30bef-8ca344ca2da48dcb9507c66d8fb848c3";
+
+#[test]
+fn a_look_in_both_views() {
+    use bilbo_cli::console::message::Message;
+    let at = View {
+        home: Some("/home/me"),
+        ..View::HUMAN
+    };
+    let path = |stem: &str| format!("/home/me/.local/state/bilbo/.looks/{stem}.capture");
+    let soil = view::look_outcome(view::Look {
+        path: path(SOIL),
+        read_as: "text".to_owned(),
+        title: "Soil".to_owned(),
+        lines: "2-3 of 3".to_owned(),
+    });
+    let manifest = view::look_outcome(view::Look {
+        path: path(STEM),
+        read_as: "html".to_owned(),
+        title: "The Manifest".to_owned(),
+        lines: "14-19 of 21".to_owned(),
+    })
+    .with_diagnostics(vec![Message::warning(
+        "navigation suspect: lines 3-11, 9 lines of links only",
+    )]);
+    let plain = View::PLAIN;
+    assert_eq!(
+        streams(&soil, &plain),
+        include_str!("snapshots/remember-look.txt")
+    );
+    assert_eq!(
+        streams(&soil, &at),
+        include_str!("snapshots/remember-look.human.ansi")
+    );
+    assert_eq!(
+        streams(&manifest, &plain),
+        include_str!("snapshots/remember-look-warnings.txt")
+    );
+    assert_eq!(
+        streams(&manifest, &at),
+        include_str!("snapshots/remember-look-warnings.human.ansi")
+    );
+}
+
+#[test]
+fn a_keep_of_lines_an_old_look_and_a_bare_capture_in_both_views() {
+    use bilbo_cli::console::closing::Closing;
+    use bilbo_cli::remember::looks::Found;
+    use bilbo_cli::remember::page::{answered, bare, row_of};
+    use bilbo_entries::remember::{MadeAnswer, Word};
+    use bilbo_pages::held::Record;
+    use bilbo_pages::media::ReadAs;
+    use bilbo_pages::origin::Origin;
+    use std::path::Path;
+    let [url, id] = outside::of("remember-lines-kept") else {
+        panic!("a url and an id");
+    };
+    let origin = Origin::parse(url).expect("a URL");
+    let kept = answered(
+        MadeAnswer::Kept {
+            id: Id::parse(id).expect("an id"),
+            word: Word::New,
+            before: None,
+            records: 16,
+            raw_bytes: 494,
+            stored_bytes: 639,
+            tagged: false,
+            taken_back: false,
+        },
+        &origin,
+        &[],
+        Closing::default(),
+        Vec::new(),
+    )
+    .expect("an outcome");
+    let [old_url] = outside::of("remember-lines-old") else {
+        panic!("a url");
+    };
+    let record = Record {
+        label: format!("url:{old_url}"),
+        digest: format!("sha256:{}", "a".repeat(64)),
+        looked: 1_000_000_000,
+        external: false,
+        file: String::new(),
+        read_as: ReadAs::Html,
+        extractor: String::new(),
+        title: Some(13),
+    };
+    let capture = "/home/me/.local/state/bilbo/.looks/3733ee91ca9b9b0559a44dbcbd7b757e-c80e3af5c6d61b19aefd236ee1c2e875.capture";
+    let Err(old) = row_of(Found::Old(record), Path::new(capture), "24h", "16 MiB") else {
+        panic!("an old look is a row");
+    };
+    let [path] = outside::of("remember-capture-bare") else {
+        panic!("a path");
+    };
+    let held = bare(path, None, 412);
+    let said = |lines: Vec<String>| both(&lines);
+    let old_lines =
+        |view: &View| said(old.iter().flat_map(|message| message.lines(view)).collect());
+    assert_eq!(
+        both(&kept.stderr_lines(&View::PLAIN)),
+        include_str!("snapshots/remember-lines-kept.txt")
+    );
+    assert_eq!(
+        both(&kept.stderr_lines(&View::HUMAN)),
+        include_str!("snapshots/remember-lines-kept.human.ansi")
+    );
+    assert_eq!(
+        old_lines(&View::PLAIN),
+        include_str!("snapshots/remember-lines-old.txt")
+    );
+    assert_eq!(
+        old_lines(&View::HUMAN),
+        include_str!("snapshots/remember-lines-old.human.ansi")
+    );
+    assert_eq!(
+        said(held.lines(&View::PLAIN)),
+        include_str!("snapshots/remember-capture-bare.txt")
+    );
+    assert_eq!(
+        said(held.lines(&View::HUMAN)),
+        include_str!("snapshots/remember-capture-bare.human.ansi")
+    );
+}
+
+#[test]
+fn a_url_kept_again_refused_and_failed_in_both_views() {
+    use bilbo_cli::console::closing::Closing;
+    use bilbo_cli::console::message::Message;
+    use bilbo_cli::remember::page::{Why, answered, fetch_failure_with, nothing_kept};
+    use bilbo_entries::remember::{Before, MadeAnswer, Word};
+    use bilbo_pages::origin::Origin;
+    let [url, id, _tag] = outside::of("remember-page-kept") else {
+        panic!("a url, an id and a tag");
+    };
+    let origin = Origin::parse(url).expect("a URL");
+    let entry = Id::parse(id).expect("an id");
+    let kept = |word: Word, before: Option<Before>, tagged: bool| MadeAnswer::Kept {
+        id: entry,
+        word,
+        before,
+        records: 28,
+        raw_bytes: 494,
+        stored_bytes: 639,
+        tagged,
+        taken_back: false,
+    };
+    let moved = || {
+        vec![Message::warning(
+            "the kept lines hold a level-1 heading, so every heading in them moved one level down",
+        )]
+    };
+    let garden = [Tag::new("garden").expect("a tag")];
+    let first = answered(
+        kept(Word::New, None, true),
+        &origin,
+        &garden,
+        Closing::default(),
+        moved(),
+    )
+    .expect("an outcome");
+    let changed = answered(
+        kept(
+            Word::NewGeneration,
+            Some(Before {
+                generation: Generation(1),
+                held_records: true,
+            }),
+            false,
+        ),
+        &origin,
+        &[],
+        Closing::default(),
+        Vec::new(),
+    )
+    .expect("an outcome");
+    let refused = nothing_kept(
+        &Origin::parse(outside::of("remember-page-refused")[0]).expect("a URL"),
+        &Why::Words("it is over pages.size (1 KiB)".to_owned()),
+    );
+    let failed = fetch_failure_with(
+        &Origin::parse(outside::of("remember-page-failed")[0]).expect("a URL"),
+        "it answered 404",
+        None,
+    );
+    let lines = streams;
+    assert_eq!(
+        lines(&first, &View::PLAIN),
+        include_str!("snapshots/remember-page-kept.txt")
+    );
+    assert_eq!(
+        lines(&first, &View::HUMAN),
+        include_str!("snapshots/remember-page-kept.human.ansi")
+    );
+    assert_eq!(
+        lines(&changed, &View::PLAIN),
+        include_str!("snapshots/remember-page-again.txt")
+    );
+    assert_eq!(
+        lines(&changed, &View::HUMAN),
+        include_str!("snapshots/remember-page-again.human.ansi")
+    );
+    assert_eq!(
+        lines(&refused, &View::PLAIN),
+        include_str!("snapshots/remember-page-refused.txt")
+    );
+    assert_eq!(
+        lines(&refused, &View::HUMAN),
+        include_str!("snapshots/remember-page-refused.human.ansi")
+    );
+    assert_eq!(
+        both(&failed.stderr_lines(&View::PLAIN)),
+        include_str!("snapshots/remember-page-failed.txt")
+    );
+    assert_eq!(
+        both(&failed.stderr_lines(&View::HUMAN)),
+        include_str!("snapshots/remember-page-failed.human.ansi")
+    );
+}

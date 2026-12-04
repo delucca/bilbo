@@ -1,19 +1,19 @@
-bilbo remember: keep files or a note as entries, and what changed in them since.
+bilbo remember: keep files, a page or a note as entries, and what changed since.
 
 Usage:
-  bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...
-                 [--follow]
-  bilbo remember - [--tag <tag>]...
-  bilbo remember --edit [--tag <tag>]...
-  bilbo remember
+  bilbo remember <file|folder> | <url> | <file> --origin <origin>
+  bilbo remember [<capture> --lines <ranges> | - | --edit]
 
 Options:
-      --kind <kind>  Run this kind, not the one that claims the files
-      --tag <tag>    Declare this tag for every entry the run keeps
-      --follow       Save the target as a follow in the config file
-      --edit         Keep a note written in the editor remember.editor names
-
-Kinds: markdown, session
+      --kind <kind>      Run markdown or session, not the kind detected
+      --tag <tag>        Declare this tag for every entry the run keeps
+      --follow           Save the target as a follow in the config file
+      --edit             Keep a note written in the editor remember.editor names
+      --origin <origin>  Keep a saved file as the page of this URL or doc:<name>
+      --look             Keep nothing: hold the page's text and advise its lines
+      --lines <ranges>   Keep these lines of a look's capture, as 2-70,83-87
+      --title <title>    Give the page this title, not its first heading's
+      --columns          Read a PDF column after column, not as it is laid out
 
 Output:
   new <n>, appended <n>, new generation <n>, unchanged <n>, refused <n>
@@ -21,7 +21,7 @@ Output:
 
 Exit:
   0  success
-  1  a refused file or note, nothing to keep, a store, index or editor failure
+  1  refused, nothing to keep, or a store, index, editor, fetch or PDF failure
   2  usage or config error, no editor for --edit, a config --follow cannot write
 
 Examples:

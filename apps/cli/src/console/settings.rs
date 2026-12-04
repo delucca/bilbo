@@ -116,6 +116,18 @@ pub const EDITOR: Key<OsString> = Key {
     show: |text| quote(&text.to_string_lossy()),
 };
 
+pub const LOOK_OLD_AFTER: Key<Duration> = Key {
+    about: About {
+        name: "remember.look.old_after",
+        variable: Some("BILBO_REMEMBER_LOOK_OLD_AFTER"),
+        default: Default::Toml(r#""24h""#),
+        allowed: "between 1m and 30d",
+        doc: "The age of a look, counted from when its bytes were got, after which bilbo remember refuses its capture and a later run removes it.",
+    },
+    parse: |value| within(value, MINUTE..=30 * DAY),
+    show: |age| duration::show(*age),
+};
+
 pub const FOLLOW: Key<Vec<Follow>> = Key {
     about: About {
         name: "follow",
@@ -403,9 +415,9 @@ pub fn keys(kind: &[&'static KindKey], groups: &[&'static Group]) -> Vec<&'stati
     PATHS
         .into_iter()
         .chain(keys::ABOUT)
+        .chain([&FOLLOW.about, &EDITOR.about, &LOOK_OLD_AFTER.about])
+        .chain(bilbo_pages::keys::ABOUT)
         .chain([
-            &FOLLOW.about,
-            &EDITOR.about,
             &read::BUDGET.about,
             &read::OUTLINE_WIDTH.about,
             &read::MATCHES_LISTED.about,
@@ -824,6 +836,8 @@ pub struct Settings {
     pub store: keys::Section,
     pub follow: Resolved<Vec<Follow>>,
     pub remember_editor: Resolved<OsString>,
+    pub remember_look_old_after: Resolved<Duration>,
+    pub pages: bilbo_pages::keys::Section,
     pub read_budget: Resolved<read::Budget>,
     pub read_outline_width: Resolved<usize>,
     pub read_matches_listed: Resolved<usize>,
@@ -882,6 +896,8 @@ impl Settings {
         shown.extend(self.store.shown());
         shown.push(FOLLOW.shown(&self.follow));
         shown.push(EDITOR.shown(&self.remember_editor));
+        shown.push(LOOK_OLD_AFTER.shown(&self.remember_look_old_after));
+        shown.extend(self.pages.shown());
         shown.push(read::BUDGET.shown(&self.read_budget));
         shown.push(read::OUTLINE_WIDTH.shown(&self.read_outline_width));
         shown.push(read::MATCHES_LISTED.shown(&self.read_matches_listed));
@@ -1003,6 +1019,8 @@ pub fn load(
         store: keys::section(&source)?,
         follow: FOLLOW.resolve(&source)?,
         remember_editor: EDITOR.resolve(&source)?,
+        remember_look_old_after: LOOK_OLD_AFTER.resolve(&source)?,
+        pages: bilbo_pages::keys::section(&source)?,
         read_budget: read::BUDGET.resolve(&source)?,
         read_outline_width: read::OUTLINE_WIDTH.resolve(&source)?,
         read_matches_listed: read::MATCHES_LISTED.resolve(&source)?,
@@ -1224,6 +1242,17 @@ mod tests {
                 "store.poll",
                 "follow",
                 "remember.editor",
+                "remember.look.old_after",
+                "pages.size",
+                "pages.timeout",
+                "pages.poll",
+                "pages.redirects",
+                "pages.html.depth",
+                "pages.pdf.program",
+                "pages.pdf.column_gap",
+                "pages.pdf.column_share",
+                "pages.look.headings_listed",
+                "pages.look.navigation_lines",
                 "read.budget",
                 "read.outline_width",
                 "read.matches_listed",
@@ -1524,7 +1553,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
+                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, remember.look.old_after, pages.size, pages.timeout, pages.poll, pages.redirects, pages.html.depth, pages.pdf.program, pages.pdf.column_gap, pages.pdf.column_share, pages.look.headings_listed, pages.look.navigation_lines, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
                     .to_owned()
             )
         );
@@ -1977,6 +2006,16 @@ mod tests {
                 "BILBO_LLM_RESPONSE",
                 "BILBO_LLM_TIMEOUT",
                 "BILBO_MARKDOWN_HEADING_WIDTH",
+                "BILBO_PAGES_HTML_DEPTH",
+                "BILBO_PAGES_LOOK_HEADINGS_LISTED",
+                "BILBO_PAGES_LOOK_NAVIGATION_LINES",
+                "BILBO_PAGES_PDF_COLUMN_GAP",
+                "BILBO_PAGES_PDF_COLUMN_SHARE",
+                "BILBO_PAGES_PDF_PROGRAM",
+                "BILBO_PAGES_POLL",
+                "BILBO_PAGES_REDIRECTS",
+                "BILBO_PAGES_SIZE",
+                "BILBO_PAGES_TIMEOUT",
                 "BILBO_READ_BUDGET",
                 "BILBO_READ_MATCHES_LISTED",
                 "BILBO_READ_OUTLINE_WIDTH",
@@ -1996,6 +2035,7 @@ mod tests {
                 "BILBO_RECALL_TYPO_TERMS",
                 "BILBO_RECALL_TYPO_TWO_EDITS",
                 "BILBO_REMEMBER_EDITOR",
+                "BILBO_REMEMBER_LOOK_OLD_AFTER",
                 "BILBO_SEARCH_CHUNK_OVERLAP",
                 "BILBO_SEARCH_CHUNK_TOKENS",
                 "BILBO_SEARCH_ENTRY_TRIES",
@@ -2358,6 +2398,52 @@ mod tests {
         assert!((set.markdown_floor.value - 2.5).abs() < f64::EPSILON);
         assert!((set.session_floor.value - 4.0).abs() < f64::EPSILON);
         assert!((set.note_floor.value - 9.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_registry_lists_the_eleven_keys_after_remember_editor() {
+        let names: Vec<&str> = keys(&kind(), &crate::provider_keys())
+            .iter()
+            .map(|about| about.name)
+            .collect();
+        let at = names
+            .iter()
+            .position(|name| *name == "remember.editor")
+            .expect("the editor key");
+        assert_eq!(
+            names[at + 1..at + 13],
+            [
+                "remember.look.old_after",
+                "pages.size",
+                "pages.timeout",
+                "pages.poll",
+                "pages.redirects",
+                "pages.html.depth",
+                "pages.pdf.program",
+                "pages.pdf.column_gap",
+                "pages.pdf.column_share",
+                "pages.look.headings_listed",
+                "pages.look.navigation_lines",
+                "read.budget"
+            ]
+        );
+        let settings = editor_with(&[], None).expect("the defaults");
+        assert_eq!(
+            settings.remember_look_old_after.value,
+            std::time::Duration::from_secs(24 * 3600)
+        );
+        taken_and_refused(
+            "remember.look.old_after",
+            "BILBO_REMEMBER_LOOK_OLD_AFTER",
+            "between 1m and 30d",
+            &["\"1m\"", "\"30d\"", "\"90m\""],
+            &["\"59s\"", "\"31d\"", "\"0\""],
+        );
+        let set = editor_with(&[("BILBO_REMEMBER_LOOK_OLD_AFTER", "2h")], None).expect("a value");
+        assert_eq!(
+            set.remember_look_old_after.value,
+            std::time::Duration::from_secs(2 * 3600)
+        );
     }
 
     fn at_line_one() -> Origin {

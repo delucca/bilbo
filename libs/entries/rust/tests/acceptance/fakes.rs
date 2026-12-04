@@ -212,6 +212,7 @@ pub enum Script {
     Unchanged,
     IdHeld(Option<CaptureLabel>),
     Records(String),
+    TooLarge,
     Failure,
     Answered(Captured),
 }
@@ -255,6 +256,8 @@ pub struct FakeEntries {
     pub fail_capture_of: Option<String>,
     pub lookup_fails: bool,
     pub resolving: bool,
+    pub reading: bool,
+    pub kept: HashMap<(Id, Generation), Vec<Vec<u8>>>,
 }
 
 impl FakeEntries {
@@ -278,6 +281,59 @@ impl FakeEntries {
     pub fn resolving(mut self) -> FakeEntries {
         self.resolving = true;
         self
+    }
+
+    #[must_use]
+    pub fn reading(mut self) -> FakeEntries {
+        self.reading = true;
+        self
+    }
+
+    #[must_use]
+    pub fn holding(
+        mut self,
+        label: &CaptureLabel,
+        id: Id,
+        kind: &str,
+        generation: u32,
+        records: &[&[u8]],
+        tags: Tags,
+    ) -> FakeEntries {
+        self = self.held(id, kind, tags);
+        if let Some(meta) = self.metas.get_mut(&id) {
+            meta.labels.capture = Some(label.clone());
+        }
+        self.heads.insert(
+            label.to_string(),
+            Head {
+                id,
+                generation: Generation(generation),
+                records: records.len() as u64,
+                mark: Mark { end: 0, hash: 0 },
+                stamp: None,
+            },
+        );
+        self.kept.insert(
+            (id, Generation(generation)),
+            records.iter().map(|record| record.to_vec()).collect(),
+        );
+        self
+    }
+
+    pub fn state(&self) -> String {
+        let mut lines: Vec<String> = self
+            .heads
+            .iter()
+            .map(|(label, head)| format!("head {label} {head:?}"))
+            .chain(self.metas.values().map(|meta| format!("meta {meta:?}")))
+            .chain(
+                self.kept
+                    .iter()
+                    .map(|(key, records)| format!("kept {key:?} {records:?}")),
+            )
+            .collect();
+        lines.sort();
+        lines.join("\n")
     }
 
     #[must_use]
@@ -348,10 +404,35 @@ impl Entries for FakeEntries {
         let n = u8::try_from(self.seen.len()).unwrap_or(u8::MAX);
         let held = self.heads.get(input.label.as_str()).map(|head| head.id);
         let current = self.heads.get(input.label.as_str()).copied();
+        let held_records: Vec<Vec<u8>> = current
+            .and_then(|head| self.kept.get(&(head.id, head.generation)))
+            .cloned()
+            .unwrap_or_default();
+        let held_bytes = held_records.concat();
+        let decided = current
+            .filter(|head| self.reading && head.generation.0 > 0)
+            .map(|head| {
+                let boundary = held_bytes.is_empty()
+                    || input.ends.iter().position(|&end| end == held_bytes.len())
+                        == Some(held_records.len() - 1);
+                if input.bytes.starts_with(&held_bytes)
+                    && boundary
+                    && held_records.len() as u64 == head.records
+                {
+                    if held_bytes.len() == input.bytes.len() {
+                        Script::Unchanged
+                    } else {
+                        Script::Appended
+                    }
+                } else {
+                    Script::NewGeneration
+                }
+            });
         let script = self
             .script
             .get(input.label.as_str())
             .cloned()
+            .or_else(|| decided.clone())
             .unwrap_or(match current {
                 Some(head) if input.ends.is_empty() && head.generation.0 > 0 => {
                     if head.records == 0 {
@@ -362,6 +443,18 @@ impl Entries for FakeEntries {
                 }
                 _ => Script::New,
             });
+        if let Some(decided) = &decided
+            && matches!(
+                script,
+                Script::Appended | Script::NewGeneration | Script::Unchanged
+            )
+        {
+            assert_eq!(
+                std::mem::discriminant(&script),
+                std::mem::discriminant(decided),
+                "the store decides by the records held: appended where they open the bytes and one end stands where they end, a new generation otherwise"
+            );
+        }
         let generation = match (&script, self.heads.get(input.label.as_str())) {
             (Script::NewGeneration, Some(head)) => Generation(
                 head.generation
@@ -369,17 +462,24 @@ impl Entries for FakeEntries {
                     .checked_add(1)
                     .ok_or(CaptureError::Store(StoreError::TooManyGenerations(head.id)))?,
             ),
+            (Script::Appended, Some(head)) if self.reading => head.generation,
             _ => Generation(1),
         };
+        let after = if self.reading && matches!(script, Script::Appended) {
+            held_records.len()
+        } else {
+            0
+        };
+        let added = input.bytes.len() - if after > 0 { held_bytes.len() } else { 0 };
         let kept = Kept {
             id: held.or(input.id).unwrap_or_else(|| id(n)),
             generation,
             records: RecordRange {
-                first: 1,
-                count: input.ends.len() as u64,
+                first: after as u64 + 1,
+                count: (input.ends.len() - after) as u64,
             },
-            raw_bytes: input.bytes.len() as u64,
-            stored_bytes: input.bytes.len() as u64 + 100,
+            raw_bytes: added as u64,
+            stored_bytes: added as u64 + 100,
         };
         if matches!(
             script,
@@ -403,7 +503,7 @@ impl Entries for FakeEntries {
                 _ => Head {
                     id: kept.id,
                     generation: kept.generation,
-                    records: kept.records.count,
+                    records: kept.records.count + after as u64,
                     mark: if input.ends.is_empty() {
                         Mark::of(b"")
                     } else {
@@ -413,6 +513,14 @@ impl Entries for FakeEntries {
                 },
             };
             self.heads.insert(input.label.to_string(), head);
+            if self.reading && !matches!(script, Script::Unchanged) {
+                let mut start = if after > 0 { held_bytes.len() } else { 0 };
+                let records = self.kept.entry((kept.id, kept.generation)).or_default();
+                for end in &input.ends[after..] {
+                    records.push(input.bytes[start..*end].to_vec());
+                    start = *end;
+                }
+            }
         }
         match script {
             Script::New => Ok(Captured::New(kept)),
@@ -421,6 +529,7 @@ impl Entries for FakeEntries {
             Script::Unchanged => Ok(Captured::Unchanged(kept.id)),
             Script::IdHeld(by) => Err(CaptureError::IdHeld { id: kept.id, by }),
             Script::Records(what) => Err(CaptureError::Records(what)),
+            Script::TooLarge => Err(CaptureError::TooLarge),
             Script::Failure => Err(CaptureError::Store(StoreError::Stopped("Appended".into()))),
             Script::Answered(answer) => Ok(answer),
         }
@@ -452,11 +561,37 @@ impl Entries for FakeEntries {
 
     fn read(
         &self,
-        _id: Id,
-        _generation: Generation,
-        _records: RecordRange,
+        id: Id,
+        generation: Generation,
+        records: RecordRange,
     ) -> Result<Vec<Vec<u8>>, StoreError> {
-        panic!("remember must not call read")
+        assert!(self.reading, "remember must not call read");
+        if !self.metas.contains_key(&id) {
+            return Err(StoreError::Missing(format!("no entry {id}")));
+        }
+        let Some(held) = self.kept.get(&(id, generation)) else {
+            return Err(StoreError::Missing(format!(
+                "entry {id} has no generation {}",
+                generation.0
+            )));
+        };
+        if records.count == 0 {
+            return Ok(Vec::new());
+        }
+        let total = held.len() as u64;
+        match records.first.checked_add(records.count - 1) {
+            Some(last) if records.first >= 1 && last <= total => {
+                let first = usize::try_from(records.first - 1).unwrap_or(usize::MAX);
+                let count = usize::try_from(records.count).unwrap_or(usize::MAX);
+                Ok(held.iter().skip(first).take(count).cloned().collect())
+            }
+            _ => Err(StoreError::Missing(format!(
+                "entry {id} generation {} has {total} records, not {}-{}",
+                generation.0,
+                records.first,
+                records.first.saturating_add(records.count - 1)
+            ))),
+        }
     }
 
     fn meta(&self, id: Id) -> Result<Option<Meta>, StoreError> {
@@ -484,10 +619,21 @@ impl Entries for FakeEntries {
 
     fn extent(
         &self,
-        _id: Id,
-        _generation: Option<Generation>,
+        id: Id,
+        generation: Option<Generation>,
     ) -> Result<Option<(Generation, u64)>, StoreError> {
-        panic!("remember must not call extent")
+        assert!(self.reading, "remember must not call extent");
+        let newest = self
+            .kept
+            .keys()
+            .filter(|(held, _)| *held == id)
+            .map(|(_, generation)| *generation)
+            .max();
+        Ok(generation.or(newest).and_then(|generation| {
+            self.kept
+                .get(&(id, generation))
+                .map(|records| (generation, records.len() as u64))
+        }))
     }
 
     fn captures_with(&self, part: &str) -> Result<Vec<(Id, CaptureLabel)>, StoreError> {

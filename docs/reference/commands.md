@@ -17,9 +17,9 @@ When a stream is a terminal and no agent runs bilbo, bilbo writes that stream fo
 | `○` | nothing there |
 | `●` | a note |
 
-A command to type is cyan. `bilbo remember <file|folder>`, `refresh`, `reindex` and `derive` show one line of what they are doing once they have worked for `terminal.spin_after`. They show it only to a person at the terminal: standard input and standard error are the same terminal, `TERM` names one that can draw, and no agent runs bilbo. `remember -`, `remember --edit` and the other verbs show none. A `bilbo setup` that asks its questions shows what it is doing at once, with no wait; steps that belong together can share a line. The line goes when the run ends. A Ctrl-C ends the run first: its last frame and `^C` stay on the line, and where the shell's prompt starts is the shell's to say. bilbo draws a frame and asks in sentences only in `bilbo setup` and a bare `bilbo remember`.
+A command to type is cyan. `bilbo remember <file|folder>`, a page, `refresh`, `reindex` and `derive` show one line of what they are doing once they have worked for `terminal.spin_after`. They show it only to a person at the terminal: standard input and standard error are the same terminal, `TERM` names one that can draw, and no agent runs bilbo. `remember -`, `remember --edit` and the other verbs show none. A `bilbo setup` that asks its questions shows what it is doing at once, with no wait; steps that belong together can share a line. The line goes when the run ends. A Ctrl-C ends the run first: its last frame and `^C` stay on the line, and where the shell's prompt starts is the shell's to say. bilbo draws a frame and asks in sentences only in `bilbo setup` and a bare `bilbo remember`.
 
-For example, the line reads `indexing: 1,204 chunks` or `asking the model: 3 calls made`. A file or folder chosen at the bare `remember` prompt starts its line after the rail has closed, so the time spent answering does not count toward the wait. `derive --dry-run` shows only `planning`. A notice said meanwhile stands above the line. [Output](../output.md) says the rules in full, and its limits.
+For example, the line reads `indexing: 1,204 chunks` or `asking the model: 3 calls made`. A page shows two lines more: `fetching <url>` while a URL is fetched, and `reading the PDF` while the program reads one; a look and the keep of a saved page show the second, and a keep of a capture's lines shows the index's line alone. A file or folder chosen at the bare `remember` prompt starts its line after the rail has closed, so the time spent answering does not count toward the wait. `derive --dry-run` shows only `planning`. A notice said meanwhile stands above the line. [Output](../output.md) says the rules in full, and its limits.
 
 ### What stderr holds
 
@@ -60,6 +60,17 @@ store.tear_budget = 4 (default)
 store.wait = "10s" (default)
 follow = [{ path = "/home/me/.claude/projects", kind = "session" }, { path = "/home/me/.codex/sessions", kind = "session" }, { path = "/home/me/.gemini/antigravity-cli/brain", kind = "session" }] (default)
 remember.editor = "" (default)
+remember.look.old_after = "24h" (default)
+pages.size = "16 MiB" (default)
+pages.timeout = "1m" (default)
+pages.poll = "5ms" (default)
+pages.redirects = 10 (default)
+pages.html.depth = 128 (default)
+pages.pdf.program = "pdftotext" (default)
+pages.pdf.column_gap = 4 (default)
+pages.pdf.column_share = 0.3 (default)
+pages.look.headings_listed = 10 (default)
+pages.look.navigation_lines = 5 (default)
 read.budget = 7000 (default)
 ```
 
@@ -105,13 +116,18 @@ The line number is the first line of what the clause names. A file that did not 
 ## remember
 
 ```text
+bilbo remember <url> --look [--columns]
+bilbo remember <url> [--title <title>] [--columns] [--tag <tag>]...
+bilbo remember <file> --origin <origin> --look [--columns]
+bilbo remember <file> --origin <origin> [--title <title>] [--columns] [--tag <tag>]...
+bilbo remember <capture> --lines <ranges> [--title <title>] [--tag <tag>]...
 bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]... [--follow]
-bilbo remember - [--tag <tag>]...
-bilbo remember --edit [--tag <tag>]...
-bilbo remember
+bilbo remember - | --edit | (nothing)
 ```
 
-Keeps files as entries in the store. An entry is a sequence of records, numbered from 1 per generation. Run it again on a file or folder and it keeps only what is new; a note with no file is a new entry each time. It keeps the file or folder it is given; [`bilbo refresh`](#refresh) keeps every follow. A lone `-` keeps a note from standard input, and `--edit` one written in an editor ([A note with no file](#a-note-with-no-file)). With no argument, on a terminal, it asks what to keep ([The prompt](#the-prompt)).
+`bilbo remember --help` shows the forms in two lines and says in each option's row what it goes with.
+
+Keeps files, pages and notes as entries in the store. An entry is a sequence of records, numbered from 1 per generation. Run it again on a file or folder and it keeps only what is new; a note with no file is a new entry each time. It keeps the file or folder it is given; [`bilbo refresh`](#refresh) keeps every follow. A URL, or a saved file with `--origin`, is kept as a page ([A page](#a-page)); `--look` keeps nothing and advises which lines to keep ([A look](#a-look)), and `<capture> --lines <ranges>` keeps those lines ([The lines of a capture](#the-lines-of-a-capture)). A lone `-` keeps a note from standard input, and `--edit` one written in an editor ([A note with no file](#a-note-with-no-file)). With no argument, on a terminal, it asks what to keep ([The prompt](#the-prompt)).
 
 ### Kinds
 
@@ -176,6 +192,230 @@ A run that keeps a note prints the two lines of [Output](#output) with `new 1`, 
 
 A note kept this way cannot be changed: [`bilbo forget <id>`](#forget) takes it out of `recall`. A note you will want to edit is a Markdown file in a followed folder, which `remember` and `refresh` keep up with.
 
+### A page
+
+A page is the text of a web page, a saved file or a PDF, kept as one entry of the kind `markdown` that bilbo itself got, converted and kept word for word. It is named in one of three ways:
+
+- `bilbo remember <url>`: bilbo fetches it. A target is a URL when its first bytes are exactly `http://` or `https://`; `HTTP://x` and `ftp://x` are paths, and a file under a folder named `http:` is given as `./http:/...`.
+- `bilbo remember <file> --origin <url>`: a saved file, with the URL it came from. bilbo sends no request.
+- `bilbo remember <file> --origin doc:<name>`: a saved file that has no URL, under a name of one line with no `"` and no `\`.
+
+The origin is the text as typed: `https://example.org/garden/beds` and `https://example.org/garden/beds/` are two origins, and a redirect never changes it. The entry's capture label is `url:<url>` or `doc:<name>`, so the same origin kept again is the same entry ([The same page again](#the-same-page-again)). Both forms are formats: stores hold them, and `bilbo read` and `bilbo tag` print them. Neither is a path, so no follow withdraws such an entry and no session id names it.
+
+A run keeps the whole page. To keep part of it, look first ([A look](#a-look)).
+
+**What a command line may say.** A command line has one outcome, and a usage error (exit 2) is told before any request, any read of a file, any program and the store. Once the parser's own errors and the form are past, a target in bilbo's own `.looks` folder is a held file. Named with `--lines` it is the third form, which keeps those lines when the capture passes ([The lines of a capture](#the-lines-of-a-capture)); it takes `--title` and `--tag`, and any other option, or a `--lines` that is no ranges, is a usage error (exit 2). Named without `--lines`, with any other option (`--origin`, `--look`, `--kind`, `--tag`) or with none, the capture is judged first, which reads its two files and can remove an old pair, and the run ends with a line of the capture's table and exit 1, never with a usage error. The folder itself is no capture: `<folder> is no capture of a look: --lines takes the path a look printed`, exit 1. The first thing that fails is the one error said, in this order: the parser's own errors; the form; what stands together; each value.
+
+- A page option alone never opens the prompt: `--origin`, `--look`, `--lines`, `--title` or `--columns` with no target is `<option> needs a target`.
+- A note takes no page option: `<option> does not stand with a note: a note is no page`.
+- `--lines` takes the capture a look printed and nothing else: with a URL it is `--lines keeps lines of a capture a look printed, not of a URL: look first, then name the path the look prints`, and with `--kind`, `--follow`, `--origin`, `--look` or `--columns` it is `<option> does not stand with --lines: --lines takes the capture a look printed, alone, which holds what the look read`.
+- A URL is its own origin: `--origin does not stand with a URL: the URL is the origin`.
+- A page is always kept as `markdown`, and is no follow: `--kind does not stand with a page: a page is kept as markdown` and `--follow does not stand with a page: a follow is a file or folder`.
+- A look keeps nothing: `--title` and `--tag` give `<option> does not stand with --look: a look keeps nothing`.
+- A file or folder with no `--origin` takes none of `--look`, `--title` and `--columns`: `<option> needs a URL, or a file with --origin`.
+
+A value is refused, each with its own sentence:
+
+| Value | Refused when | Error |
+|---|---|---|
+| a URL, or a URL given to `--origin` | nothing stands between `://` and the first `/`, `?` or `#`, or what stands after a bracketed host's `]` is neither empty nor a port | `the URL '<url>' names no host` |
+| | an `@` stands there | `the URL '<url>' holds a user name or a password: give it without them` |
+| | what follows a host's `:` is not 1 to 5 digits making a number from 1 to 65535 | `the URL '<url>' names a port that is not a number from 1 to 65535` |
+| | it holds a `#` | `the URL '<url>' holds the fragment '#<fragment>': give the page's URL without it` |
+| | it holds white space, a control character, `"` or `\` | `the URL '<url>' holds white space, a control character, '"' or '\'` |
+| `--origin` | it begins with none of `http://`, `https://` and `doc:` | `--origin '<value>' is neither an http or https URL nor doc:<name>` |
+| | it begins `doc:` and what follows is blank, or holds a line feed, a control character, `"` or `\` | `--origin 'doc:<name>' needs a name of one line with no '"' and no '\'` |
+| `--title` | it is blank, or holds a line feed or another control character | `--title must be one line that is not blank, with no control character` |
+
+**What bilbo takes.** The bytes are told once, by these rules in order, and the first that holds decides.
+
+| From | Rule | Read as |
+|---|---|---|
+| a URL | the answer's media type, in lower case and without its parameters: `text/html` or `application/xhtml+xml` | `html` |
+| | `application/pdf` | `pdf` |
+| | any other `text/*` | `text` |
+| | no media type, or `application/octet-stream`: the bytes begin `%PDF-` | `pdf` |
+| | the same: after a byte order mark and white space the bytes begin `<!doctype html` or `<html`, in any case | `html` |
+| | the same: anything else | `text` |
+| | any other media type | refused |
+| a saved file | the bytes begin `%PDF-` | `pdf` |
+| | the name ends `.html`, `.htm` or `.xhtml`, in any case | `html` |
+| | the name ends `.md`, `.markdown` or `.txt`, in any case | `text` |
+| | any other name: the bytes begin as HTML does above | `html` |
+| | anything else | `text` |
+
+- **`html`** must be UTF-8 after one byte order mark. It is converted to Markdown by the rules `bilbo` 0.20's library used, except that a page is refused when its Markdown would pass `pages.size`, which is judged before the table that would pass it is laid out, and when its elements nest deeper than `pages.html.depth` (`html` counts as 1), and that a code block's language that holds a backtick is left out, so the fence bilbo writes is one it reads back as a fence. The nesting is judged after the page is parsed, over every element of it, the six elements the converter drops among them, before anything is rendered. A conversion that leaves only white space is refused.
+- **`text`**, Markdown and plain text alike, must be UTF-8 after one byte order mark. It is kept as it comes, with each CRLF and CR turned into LF and a final line feed added where there is none. Only white space is refused.
+- **`pdf`** is read by the program `pages.pdf.program` names, which the machine must have: the Nix package does not bring one. bilbo starts it twice, with `-v` for its version and then for the text, with `-layout -enc UTF-8 -eol unix -nopgbrk - -` and the PDF on standard input. `--columns` leaves `-layout` out, which is the program's own reading order. The text is then treated as `text`; a PDF with no text, a scan, is refused. Nothing the program prints on standard error is shown. A PDF's extractor is recorded in the entry ([A page's text](#a-pages-text)).
+- Anything else is refused, and nothing is kept or held.
+
+A saved file is read from the opened regular file, at most `pages.size` and one byte more: a file of exactly that size is taken and one a byte over is refused before any conversion or program. A target that is no regular file is `cannot read <path>: <reason>`.
+
+**The fetch** is a `GET` of the URL, and of each URL a redirect leads to. It sends `accept`, `accept-encoding: identity` and `user-agent: bilbo/<version>` and no other header but `host`. It reads at most `pages.size` and one byte of body, and it ends after `pages.timeout` whatever it is doing: the one wait spans the lookup, the connection, every redirect and the body. `https` is verified against the system's certificates; plain `http` is fetched too. The proxy is decided once, for the URL as typed: none when its host is a literal loopback address, else the one the HTTP crate reads from the environment. bilbo asks through an http or https proxy alone. Where the environment names a proxy of another kind, a SOCKS one among them, and its bypass list does not exempt the host about to be asked, nothing is asked and the fetch ends with a line of its own.
+
+bilbo follows a redirect itself, one ask at a time, at most `pages.redirects` times. An answer of the 300s that names a `Location` is a redirect: its body is never read, its `Location` is resolved against the URL that gave it as RFC 3986 section 5.2 says, the fragment is dropped, and the URL it leads to is judged as a typed one is (the scheme in any case, a host, no user name or password, a port that is a number from 1 to 65535, no white space, control character, `"` or `\`) before anything is asked of it. A page kept under an origin is therefore what that origin's own chain of redirects gives, and a redirect to a URL that fails that judgement ends the fetch with a reason of its own, which never shows the target, since it can hold a password. With `pages.redirects` at 0 no `Location` is read, and a redirect's answer is the answer. Every field of an answer's head counts: each `content-encoding` field, comma lists included, and each `content-type` field, read from its bytes before the first `;`.
+
+When a redirect was followed, stderr says `redirected <url>: the answer came from <final url>`; the origin and the label stay the URL as typed.
+
+**What fails the fetch,** the first row that holds. `<url>` is the URL as typed, and every value from outside in a line (a path, a heading, a media type, a coding, the final URL, a system's or a connection's words) is written escaped, so none ends a line or starts another.
+
+| When | Line |
+|---|---|
+| the HTTP crate cannot read the URL | `cannot fetch <url>: it is not a URL bilbo can fetch` |
+| the environment names a proxy that is neither `http` nor `https`, and its bypass list does not exempt the host | `cannot fetch <url>: the environment names a proxy that is neither http nor https, and bilbo uses no other` |
+| a lookup gave no address | `cannot fetch <url>: the host was not found` |
+| at a hop whose URL is `https`, the handshake failed | `cannot fetch <url>: the secure connection failed: <the error's words>` |
+| any other error of the system before an answer | `cannot fetch <url>: the connection failed: <the system's words>`, or `the connection failed` when the crate gives no error of the system |
+| a redirect is answered when `pages.redirects` were already followed: its `Location` is not read | `cannot fetch <url>: it needed more than <n> redirects` |
+| a redirect names a `Location` that is no text, or more than one | `cannot fetch <url>: it answered <status> with a Location bilbo cannot read` |
+| its target is neither `http` nor `https`, names no host, holds a user name or a password, has a port that is no port, holds white space, a control character, `"` or `\`, or the crate cannot read it as a URL | `cannot fetch <url>: it redirects to a URL that is neither http nor https`, `... that names no host`, `... that holds a user name or a password`, `... whose port is not a number from 1 to 65535`, `... that holds white space, a control character, '"' or '\'`, `... bilbo cannot fetch` |
+| `pages.timeout` ran out | `cannot fetch <url>: it did not answer within <pages.timeout>` |
+| the status is not 200 to 299 (a 300s status with no `Location`, or with `pages.redirects` at 0, is said so) | `cannot fetch <url>: it answered <status>` |
+| a `content-encoding` that is not `identity`, in any case | `refused <url>: it answered with the content coding <coding>, which bilbo does not undo` |
+| a `content-encoding` field that is no text | `refused <url>: it answered a content coding bilbo cannot read` |
+| a media type bilbo does not take | `refused <url>: it answered <media type>; bilbo takes HTML, Markdown, plain text and PDF` |
+| a media type that is no text, or two `content-type` fields of different types | `refused <url>: it answered a media type bilbo cannot read` |
+| more than `pages.size` bytes came, also when the body then broke off | `refused <url>: it is over pages.size (<size>)` |
+| the body broke off | `cannot fetch <url>: the answer broke off: <the system's words>` |
+| anything else the crate reports | `cannot fetch <url>: the request failed` |
+
+A failure is told by the hop it happened at: a handshake that fails at an `https` hop is the secure connection's, also when the typed URL was `http`. A failure after a redirect says its line for the URL as typed. A `cannot` line exits 1 and keeps and holds nothing; a `refused` line is a refusal of the run and exits 1: a keep prints the two lines with `refused 1` on standard output, and a look prints nothing there.
+
+**The PDF program** never ends a keep by its version run: a version is read only from a first line of standard error that begins `pdftotext version ` and goes on with 1 to 32 characters, each a letter, a digit, `.`, `-`, `+` or `_`, up to white space; anything else gives no version. The text run's end is judged in this order, each after `cannot read <origin>: it is a PDF and `:
+
+| When | Line |
+|---|---|
+| it could not be started | `<name> could not be started: <the system's words>; pages.pdf.program names the program` |
+| the system failed while its output was read or its end waited for | `<name> could not be run to its end: <the system's words>` |
+| either stream passed `pages.size` | `<name> printed more than pages.size (<size>)` |
+| `pages.timeout` ran out | `<name> did not finish within <pages.timeout>` |
+| a signal ended it | `<name> was ended by a signal` |
+| it exited with another code than 0 | `<name> exited with code <n>` |
+
+`<name>` is what follows the last `/` of `pages.pdf.program`. On every end the program's process group is stopped. `--columns` on bytes that are no PDF changes nothing and is said: `--columns changed nothing: <origin> is not a PDF`.
+
+**What bilbo refuses to keep,** `refused <origin>: <reason>`. A keep prints the two count lines with `refused 1` on standard output, and a look prints nothing there:
+
+| Reason | When |
+|---|---|
+| `it is over pages.size (<size>)` | a body, a saved file, or a text that passes the size by the final line feed it lacks |
+| `its Markdown would be over pages.size (<size>)` | the converter's bound |
+| `its elements nest deeper than pages.html.depth (<n>)` | the nesting bound |
+| `not UTF-8 (byte <n>)` | the bytes are not UTF-8, counted from the first byte as it came |
+| `it converted to no text`, `it holds only white space`, `<name> found no text in it` | `html`, `text`, `pdf` |
+| `the kept lines hold no text` | the lines chosen hold nothing but white space |
+| `its entry would carry more than tag.cap tags (<n>)` | `--tag` would pass the cap |
+| `the store would keep only a placeholder for line <n> of its text, which it takes for encoded data` | the opaque rule ([Opaque strings](#opaque-strings)) |
+
+A file with no kind to claim it is `nothing to keep`: without `--origin`, a saved page is no markdown file, and stderr adds `a saved page needs its origin: --origin <url> or --origin doc:<name>` after `nothing to keep: no kind claims a file under <path>`, when the target is one regular file.
+
+### A look
+
+`--look` fetches or reads, converts and keeps nothing: it opens no store and takes no lock of it. It checks the folders as the store does first, so a state folder inside the store's root is the config error it is for every verb. It holds the converted text and prints four facts on standard output:
+
+```text
+capture: /home/me/.local/state/bilbo/.looks/<o>-<d>.capture
+read as: html
+title: Raised beds
+lines: 15-388 of 412
+```
+
+- `capture:` is the held text, whole, a line of the page a line of the file, so a line's number there is its number for `--lines`. The path is printed as it is and never escaped; to a person it is shortened at the home folder.
+- `read as:` is `html`, `text` or `pdf`.
+- `title:` is the text of the heading a keep would take its title from, or `-`.
+- `lines:` is the lines a keep is advised to take, then `of` and the capture's count of lines, never grouped by thousands: they are copied into `--lines`. With no title and no content it runs from the first line that is not blank to the last; where the start would fall past the end, it is the whole, `1-412 of 412`.
+
+**The advice** is the converter's. The content is the page's only `<main>`; with no `<main>` at all, its only `<article>`; two `<main>` elements give none, whatever the articles. The advised lines end at the last line that is not blank, of the content when there is one, else of the capture. They start at the line after the title's when there is no content or the title's line stands inside it; else at the content's first line; else at the capture's first line that is not blank. The title's line is the first level-1 heading in the content, else in the capture; a heading whose line holds a control character is passed over.
+
+**Warnings** go on standard error, `▲` to a person, and a look that raises them still exits 0:
+
+| Line | Raised by |
+|---|---|
+| `unclosed fence: the code fence on line <n> is never closed` | a fence with no closing fence |
+| `navigation suspect: lines <a>-<b>, <n> lines of links only` | each run of `pages.look.navigation_lines` lines or more, outside fences, that hold nothing but links or images |
+| `heading lost: <h<level>> '<text>' is not a heading in the capture` | `html`: a page heading with no heading line of the same letters and digits in the capture; the first `pages.look.headings_listed` of them |
+| `heading lost: <k> more` | the rest of them |
+| `columns suspect: a gap of <g> spaces or more inside <n> of <m> lines; --columns reads a PDF column after column` | `pdf` without `--columns`: at least the share `pages.pdf.column_share` of the lines with text hold an inner gap of `pages.pdf.column_gap` spaces |
+
+The first four are the converter's own. The columns advice's two defaults were read off three PDFs, which is a small sample; the converter's five gaps stand as they were in 0.20: it demotes a sixth-level heading to seven marks, writes MathML twice, flattens nested lists, drops struck text and drops links in headings.
+
+**What is held,** in `<state>/.looks/`, a hidden folder of mode 0700 that bilbo makes, so no follow claims a file there and none ends in `.md`:
+
+- `<o>-<d>.capture`, the capture; `<o>` is the first 32 hex digits of the SHA-256 of the origin's label and `<d>` the first 32 of the capture's own SHA-256. The name says the origin and the text, so a path names one text.
+- `<o>-<d>.look`, the capture's record of nine lines (`look: 1`, `label`, `digest`, `looked`, `external`, `file`, `read`, `extractor`, `title`), published after the capture. A look that gives the same text of the same origin prints the same path and replaces the record; a look that gives other text holds a second pair, and the first stays keepable until it is kept or old.
+- `.lock`, which every reading, publishing and removing of a held file is done under. Nothing else is done while it is held: no request, no program, no store.
+
+Each file is of mode 0600 and is opened as the state folder's private files are: a link, a second name, another user's file or another mode is refused. A look whose path cannot be printed as it is, or whose record would be over `pages.size`, holds nothing: `cannot hold the look in <folder>: <reason>` (`■`, exit 1).
+
+**For how long.** A look is old when `remember.look.old_after` or more has passed since its bytes were got, the limit itself included; a look from the future is too old. Every run with a URL, a saved file or a capture sweeps the folder after its own outcome is decided: each record that is old goes with its capture, and so does each capture with no record, and each unfinished name, when its file was last written that long ago. The pair the run just published and the pair a run with a capture named is working on are never swept. The sweep never changes the run's answer, and takes only a name the look's grammar gives whose file passes the same judgement a record's read uses; it leaves what it cannot open. A pair goes record first, and its capture only once the record is gone.
+
+`.looks` is bilbo's own folder, and it is held to that judgement and to this rule, and to no more: a name that answers under another case on a volume that folds case, a race a person runs against their own run inside the folder, and a file this user cannot open are not planned for.
+
+### The lines of a capture
+
+`bilbo remember <capture> --lines <ranges>` keeps those lines of the capture a look printed, as `2-70,83-87`. A range is a line number or two joined by a hyphen, with no sign, no space and no leading zero, of at most nine digits; ranges ascend and each starts after the one before it ends, and ranges that touch are one. It sends no request and starts no program: the origin, the day, whether the bytes were external and the PDF's line come from the capture's record. `--title` and `--tag` stand with it; nothing else of a page does.
+
+The command names the capture and nothing else of its source, so the text the lines are cut from is the one the look printed, also after a second look of the same origin. It is judged in this order, and each line says what to do next. None falls back to another capture of the same origin:
+
+| What the run finds | Line | Removed |
+|---|---|---|
+| the path's last part is no `<o>-<d>.capture`, or its folder is not this run's `.looks` | `<path> is no capture of a look: --lines takes the path a look printed` | nothing |
+| `.lock`, the capture or its record is the config file | `<that path> is the config file` | nothing |
+| neither the capture nor its record is there | `no look holds <path>: its lines were kept already, or its look is older than remember.look.old_after (<value>); look again and choose the lines again` | nothing |
+| `.lock`, the capture or its record is a link, has a second name, is another user's or is not of mode 0600 | the words for such a file, then `; look again` | nothing |
+| the capture is there and its record is not | `no record holds <path>: its look did not finish; look again, and when the look prints this path the lines stand` | nothing |
+| the record is no record of a look, or is over `pages.size` | `<record's path> is no record of a look; look again` | nothing |
+| the look is old | `the look of <origin> is older than remember.look.old_after (<value>)<again>` | the pair |
+| the record is there and its capture is not | `the capture <path> is gone<again>` | the record |
+| the capture is over `pages.size`: the key was made smaller since the look | `the capture <path> is over pages.size (<size>)` | nothing |
+| the capture's SHA-256 is not the record's | `the text at <path> is not the text the look wrote<again>` | the pair |
+| the record's `title` names a line that is no level-1 heading the look could take | `<record's path> is no record of a look; look again` | nothing |
+| `--lines` ends past the last line | `--lines goes to line <b>: the capture holds <n> lines` | nothing |
+
+`<again>` is `; bilbo remember <url> --look looks again`, or `; bilbo remember <file> --origin <origin> --look looks again`, each with `--columns` after `--look` where the look read a PDF column after column, or `; look again` where the look's saved file is not known or a value would not show as written. An error of the system on one of these files is `cannot read the look in <folder>: <the system's words>` and removes nothing.
+
+**What a keep removes.** A keep that ends kept removes the pair, record first, when the record is still, byte for byte, the one the keep judged. A record of other bytes was written by a later look of the same text or the same origin, and it stays with its capture, since that look is not the keep's. A pair that could not be removed is said, `could not remove <path>: <the system's words>` (`▲`), and the keep's lines and exit code stay. A keep that is refused, or that fails before or at the store, leaves the pair, so the lines can be chosen again. A keep that ended kept removes it also when the close then refuses or fails.
+
+**A capture named without `--lines`** is never kept as a file, and no follow claims it: after the table above passes it is refused, `<path> is a capture a look holds: --lines <ranges> keeps its lines, and --lines 1-<n> keeps it whole`, or, when `--origin` or `--look` was given, `<path> is a capture a look holds, and its origin was given at the look: leave <option> out and give --lines`. That holds for a path typed at the prompt of a bare `remember` too. It exits 1, keeps nothing and leaves the pair.
+
+### A page's text
+
+A page's entry is one text: a frontmatter, then the body.
+
+```markdown
+---
+id: 01JC5Q3V7XKM4P8R2T6W9YB0DE
+fetched: 2026-12-03
+origin: "url: https://example.org/garden/beds"
+digest: sha256:<64 hex digits>
+kept: 15-70,83-388
+capture: external
+extractor: pdftotext 26.11.0 -layout
+---
+# Raised beds
+
+<the kept lines, each ending in a line feed>
+```
+
+- `fetched` is the UTC day of the instant bilbo got the bytes: the file's read, the answer's arrival, or the look's for a capture kept later. A PDF read before midnight and converted after it is of the earlier day.
+- `origin` is `"url: <url>"` or `"doc: <name>"`.
+- `digest` is `sha256:` and the SHA-256, in lower-case hex, of the body: every byte after the line that closes the frontmatter.
+- `kept` is left out exactly when the lines kept are the whole capture. Otherwise it lists the lines the body holds, each range as `<a>-<b>`, one line as `7-7`.
+- `capture: external` is there only when bilbo did not fetch the bytes: a saved file.
+- `extractor` is there only for a PDF: the program's name, then the version when the version run gave one, then ` -layout` when that argument was given.
+- The body is `# <title>`, an empty line, then the kept lines. The title is `--title`, as typed; else the text of the heading on the title's line; else the origin, and the run warns `no level-1 heading gives a title: the title is the origin; --title gives one`. When the title came from the title's line and that line is among the kept lines, it stands as the title line and is not kept twice.
+- When a kept line outside the fences of the kept lines begins `# `, every heading line outside those fences gets one mark more, and the run warns `the kept lines hold a level-1 heading, so every heading in them moved one level down`. A sixth-level heading becomes seven marks and is no heading any more.
+
+### The same page again
+
+A page is found again by its capture label. A run that keeps an origin already kept is one of three:
+
+- **The same text.** The body's digest is the one the newest generation carries: nothing is written but a tag the run adds, and the entry keeps its `fetched`. stderr says `<origin> is already kept as <id>: its text is the same`, and the count is `unchanged 1`, on any later day.
+- **Another text.** The store answers as it does for any entry, as a rule a new generation: `kept <origin> as <id> again: its text changed; bilbo read <id>#g<n> prints the outline of what it held`, `<n>` the generation before. The older generation stays readable and citable.
+- **A forgotten entry.** The run is the way back, as `bilbo remember <file>` is for a forgotten file: `kept <origin> again: its entry <id> was forgotten`. The count is whatever the store answered.
+
+A page kept for the first time says `kept <origin> as <id>`. `<origin>` is the URL or `doc:<name>` as typed, and is never shortened or wrapped.
+
 ### The prompt
 
 `bilbo remember` with no argument asks what to keep when a person is at the terminal: standard input and stderr are the same terminal, its `TERM` can draw, and none of the agent markers (`AI_AGENT`, `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI`, `ANTIGRAVITY_AGENT`) is set to a non-empty value, so a person who has `AI_AGENT=1` at a terminal is not asked. It asks on the rail setup uses: you move with the arrow keys and choose with Enter between a note typed there (ended with Ctrl-D on a line of its own), a note written in the editor, and a file or folder, which you type as a line (a leading `~/` is your home folder). Esc clears a typed path and cancels on an empty one, and Ctrl-C cancels. A path bilbo cannot take, or a line that got a key it does not know, is refused where you typed it. The question is closed, and the terminal put back as it was found, before anything is kept or read, so the line that says what comes next (`Type the note, then Ctrl-D on a line of its own.`, `Opening the editor.`, `Keeping <path>.`) is written after that. Keys the prompt had already read when a question was answered are dropped: type the note after the line that asks for it. The note then ends at Ctrl-D as the line says, which is the terminal's own end-of-input key: a person who set another key ends it with that. The prompt then does what `bilbo remember -`, `--edit` or `<file|folder>` does. Esc with a path typed clears the path and leaves the question open. A cancel keeps nothing, says `Nothing kept.` and exits 0: Esc on an empty path, Ctrl-C, or an empty path. At the end of input the run also exits 0 and writes nothing to the store, and `Nothing kept.` is said only where the terminal can still take it. The wait after an Escape byte is `terminal.escape`. Anywhere else a bare `bilbo remember` is a usage error: it never runs the follows, which is [`bilbo refresh`](#refresh).
@@ -186,7 +426,7 @@ Codex packs a rollout it has not written for a week into `<name>.jsonl.zst`, and
 
 ### Opaque strings
 
-Before a record is stored, every JSON string value in it of 256 or more base64 or base64url characters, after an optional `data:` prefix (`data:<type>/<subtype>;base64,`, with `;<name>=<value>` parameters or no media type), becomes a placeholder that keeps its length and an XXH3 digest of the string: `[opaque: 41234 chars, xxh3 9f86d081884c7d65]`, or `[opaque image/png: 41234 chars, xxh3 9f86d081884c7d65]` for a data URI. Padding does not count, and a string of hex digits only, such as a commit SHA, is kept whatever its length. Object keys are kept as they are, whatever their length. The line keeps its place, so record numbers hold. A record that is not JSON is kept as it is. Raw bytes count the input; stored bytes count what the store grew by.
+Before a record is stored, every JSON string value in it of 256 or more base64 or base64url characters, after an optional `data:` prefix (`data:<type>/<subtype>;base64,`, with `;<name>=<value>` parameters or no media type), becomes a placeholder that keeps its length and an XXH3 digest of the string: `[opaque: 41234 chars, xxh3 9f86d081884c7d65]`, or `[opaque image/png: 41234 chars, xxh3 9f86d081884c7d65]` for a data URI. Padding does not count, and a string of hex digits only, such as a commit SHA, is kept whatever its length. Object keys are kept as they are, whatever their length. The line keeps its place, so record numbers hold. A record that is not JSON is kept as it is. A page is refused when the store would keep only a placeholder for a line of its text: `refused <origin>: the store would keep only a placeholder for line <n> of its text, which it takes for encoded data`. Raw bytes count the input; stored bytes count what the store grew by.
 
 ### Follows
 
@@ -227,17 +467,19 @@ new <n>, appended <n>, new generation <n>, unchanged <n>, refused <n>
 records <n>, raw bytes <n>, stored bytes <n>
 ```
 
-Raw bytes are the input bytes kept; stored bytes are what the store grew by. On a terminal the same counts come as a summary. Its first line is the first of these that is so: `remembered <n> entries` (an entry was kept), `updated <n> entries` (none kept, and some moved, were taken back, tagged or given the entry they belong to, each file once), `nothing new to remember` (the target claimed files and none changed), `nothing to keep` (a pass claimed none). Its mark is `▲` when a file was refused or anything failed or the close was refused or failed, else `◆` after a change, `◇` after a look that changed nothing, `○` for a pass that claimed nothing. Under it come `<n> new, <n> appended, <n> new generation, <n> unchanged, <n> refused` with the zeros left out, and `<n> records, <size> raw, <size> stored`. The measure line `<n> records, <size> raw, <size> stored` is there only when the run kept records, and then it is whole: a size of zero reads `0 bytes`. A keep that changed nothing has none. Trouble is judged before the mark that says nothing was there: a pass that claimed nothing because a plan failed says `▲  nothing to keep`. A run by hand that claimed nothing prints no summary: its line on stderr says so. A run that also ran the follows again for another bilbo says what that pass kept in one line on stderr. The index adds lines on stderr only when it rebuilds, leaves an entry out or fails; stdout does not change. A cancel at [the prompt](#the-prompt) (Esc, Ctrl-C, an empty path, the end of input) prints nothing on standard output, keeps nothing, says `Nothing kept.` and exits 0. When the terminal has hung up, the run also exits 0 and writes nothing to the store, and `Nothing kept.` is shown only where the terminal can still take it. Choosing the typed note and ending it with no text is not a cancel: it says `nothing to keep: the note is empty` and exits 1.
+Raw bytes are the input bytes kept; stored bytes are what the store grew by. On a terminal the same counts come as a summary. Its first line is the first of these that is so: `remembered <n> entries` (an entry was kept), `updated <n> entries` (none kept, and some moved, were taken back, tagged or given the entry they belong to, each file once), `nothing new to remember` (the target claimed files and none changed), `nothing to keep` (a pass claimed none). Its mark is `▲` when a file was refused or anything failed or the close was refused or failed, else `◆` after a change, `◇` after a run that looked at files and changed nothing, `○` for a pass that claimed nothing. Under it come `<n> new, <n> appended, <n> new generation, <n> unchanged, <n> refused` with the zeros left out, and `<n> records, <size> raw, <size> stored`. The measure line `<n> records, <size> raw, <size> stored` is there only when the run kept records, and then it is whole: a size of zero reads `0 bytes`. A keep that changed nothing has none. Trouble is judged before the mark that says nothing was there: a pass that claimed nothing because a plan failed says `▲  nothing to keep`. A run by hand that claimed nothing prints no summary: its line on stderr says so. A run that also ran the follows again for another bilbo says what that pass kept in one line on stderr. The index adds lines on stderr only when it rebuilds, leaves an entry out or fails; stdout does not change. A look prints no count line: standard output holds its four facts ([A look](#a-look)), which a person sees as a list of keys, each dim, with the capture's path shortened at the home folder and the title shown escaped, and the warnings follow the facts. To a pipe the warnings come first. A page's keep prints the two count lines, and on stderr, in this order: the redirect's note and the `--columns` note, the warning about the title, the warning about the headings, the line that says the page was kept (a note, `●`, in [The same page again](#the-same-page-again)), `tagged 1 entry` and `tag:<name> is new`, the close's lines, and a pair that could not be removed. A page a keep refused prints the two lines with `refused 1` and, on stderr, `refused <origin>: <reason>`; a look that refuses prints that line alone and nothing on standard output. A cancel at [the prompt](#the-prompt) (Esc, Ctrl-C, an empty path, the end of input) prints nothing on standard output, keeps nothing, says `Nothing kept.` and exits 0. When the terminal has hung up, the run also exits 0 and writes nothing to the store, and `Nothing kept.` is shown only where the terminal can still take it. Choosing the typed note and ending it with no text is not a cancel: it says `nothing to keep: the note is empty` and exits 1.
 
 A second `remember` with a target waits for the first one to finish writing the store, and says so on stderr.
+
+A look opens no store and waits for nothing, so it runs beside a writer. A keep of a page fetches or reads and converts before the store is opened: it sends its request, and starts the PDF program, while no lock is held, and holds the store, and waits for another writer or for [`reindex`](#reindex), only from the keep to its close. A keep of a capture's lines sends nothing and holds the store the same way.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | success, also an empty answer at the prompt, which keeps nothing |
-| 1 | a file was refused, nothing was claimed under the target, a note was refused or empty, the editor failed, standard input or an answer at the prompt could not be read, a pass run again for another bilbo refused a file or could not run a follow, the search index could not be updated or an entry could not be indexed, or the target or the store could not be read |
-| 2 | usage or config error, `--edit` with no editor named, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, or a config file `--follow` cannot write |
+| 1 | a file was refused, nothing was claimed under the target, a note was refused or empty, a page was refused, could not be fetched or read, or its PDF program failed, a capture could not be kept, the editor failed, standard input or an answer at the prompt could not be read, a pass run again for another bilbo refused a file or could not run a follow, the search index could not be updated or an entry could not be indexed, or the target or the store could not be read |
+| 2 | usage or config error, a command line that mixes a page's options in a way [A page](#a-page) lists, `--edit` with no editor named, a store root that holds bilbo 0.20's `notes/` or `library/`, a state or cache folder inside the root, or a config file `--follow` cannot write |
 
 ## refresh
 
@@ -816,7 +1058,7 @@ The catalog remembers the size and time of each file `remember` kept, so a later
 
 ### While another bilbo runs
 
-`reindex` holds the store's lock from start to end, as a `bilbo remember` does, and waits for one that is writing, saying so on stderr. A `bilbo remember` waits for `reindex`. A `bilbo refresh` that finds `reindex` running exits 0 and asks for one more pass, as it asks any writer ([Two runs at once](#two-runs-at-once)). `reindex` closes as `remember` does: once it has committed the index it serves that request by running the follows, grows the index from the cursor it committed after each pass, and seals when a seal is due. Its lines for a pass are `remember`'s, on stderr; stdout counts only its own rebuild; the exit code is 1 also when a pass failed or refused a file. A `reindex` whose own rebuild fails releases the store as it is: it runs no close loop, does not seal and leaves another bilbo's request for the next writer. Only a failure inside its close loop follows `remember`'s rule that the run tries the index no more.
+`reindex` holds the store's lock from start to end, as a `bilbo remember` of a file, a folder or a note does, and waits for one that is writing, saying so on stderr. A `bilbo remember` that keeps something waits for `reindex`; a look opens no store and waits for nothing, and a keep of a page fetches first and waits only from then to its close. A `bilbo refresh` that finds `reindex` running exits 0 and asks for one more pass, as it asks any writer ([Two runs at once](#two-runs-at-once)). `reindex` closes as `remember` does: once it has committed the index it serves that request by running the follows, grows the index from the cursor it committed after each pass, and seals when a seal is due. Its lines for a pass are `remember`'s, on stderr; stdout counts only its own rebuild; the exit code is 1 also when a pass failed or refused a file. A `reindex` whose own rebuild fails releases the store as it is: it runs no close loop, does not seal and leaves another bilbo's request for the next writer. Only a failure inside its close loop follows `remember`'s rule that the run tries the index no more.
 
 ### When it is needed
 

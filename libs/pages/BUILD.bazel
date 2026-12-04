@@ -1,0 +1,5 @@
+alias(
+    name = "rust",
+    actual = "//libs/pages/rust",
+    visibility = ["//apps/cli:__pkg__"],
+)

@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use bilbo_settings::fault::{self, Fault};
 use bilbo_store::entries::{
-    Capture, CaptureError, Captured, Entries, Generation, Head, Meta, Stamp, StoreError,
+    Capture, CaptureError, Captured, Entries, Generation, Head, Meta, RecordRange, Stamp,
+    StoreError,
 };
 use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, StoredLabels, Tag, Tags};
@@ -720,24 +721,14 @@ fn back(
     let Some(meta) = entries.meta(id)? else {
         return Err(StoreError::Missing(format!("no entry {id}")).into());
     };
-    let names = match entry.labelled {
-        Some(labelled) => {
-            let former = listed(entry.forgotten, &*entries)?;
-            forget::give_back(entries, former, id, labelled)?
-        }
-        None => 0,
-    };
-    let bytes = names
-        + entries.set_meta(
-            id,
-            &Meta {
-                labels: StoredLabels {
-                    capture: Some(entry.label.clone()),
-                    ..meta.labels.clone()
-                },
-                ..meta
-            },
-        )?;
+    let bytes = restore(
+        id,
+        meta,
+        entry.label,
+        entry.forgotten,
+        entry.labelled,
+        entries,
+    )?;
     trail.forgotten = Some(Met::Again { id, bytes });
     trail.cap = None;
     listed(entry.forgotten, entries)?.retain(|listed| listed.id != id);
@@ -745,6 +736,34 @@ fn back(
         Some(head) => Ok(Ok((head, first))),
         None => Err(StoreError::Missing(format!("no entry {id} under {}", entry.label)).into()),
     }
+}
+
+fn restore(
+    id: Id,
+    meta: Meta,
+    label: &CaptureLabel,
+    forgotten: &mut Option<Vec<Forgotten>>,
+    labelled: Option<&forget::Labelled<'_>>,
+    entries: &mut dyn Entries,
+) -> Result<u64, Error> {
+    let names = match labelled {
+        Some(labelled) => {
+            let former = listed(forgotten, &*entries)?;
+            forget::give_back(entries, former, id, labelled)?
+        }
+        None => 0,
+    };
+    Ok(names
+        + entries.set_meta(
+            id,
+            &Meta {
+                labels: StoredLabels {
+                    capture: Some(label.clone()),
+                    ..meta.labels.clone()
+                },
+                ..meta
+            },
+        )?)
 }
 
 fn passed_over(
@@ -1134,6 +1153,202 @@ pub fn keep_written(entries: &mut dyn Entries, written: &Written<'_>) -> Written
         },
         Err(error) => WrittenAnswer::Refused(error.to_string()),
     }
+}
+
+pub type Text<'a> = dyn Fn(Id, Option<&[u8]>) -> Vec<u8> + 'a;
+
+pub struct Made<'a> {
+    pub kind: &'a dyn Kind,
+    pub label: &'a CaptureLabel,
+    pub id: Id,
+    pub tags: &'a Tagging,
+    pub text: &'a Text<'a>,
+    pub labelled: Option<&'a forget::Labelled<'a>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word {
+    New,
+    Appended,
+    NewGeneration,
+    Unchanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Before {
+    pub generation: Generation,
+    pub held_records: bool,
+}
+
+#[derive(Debug)]
+pub enum MadeAnswer {
+    Kept {
+        id: Id,
+        word: Word,
+        before: Option<Before>,
+        records: u64,
+        raw_bytes: u64,
+        stored_bytes: u64,
+        tagged: bool,
+        taken_back: bool,
+    },
+    Refused(String),
+    BeforeCapture(Error),
+    AtCapture {
+        id: Id,
+        error: StoreError,
+    },
+    AtTags {
+        id: Id,
+        error: Error,
+    },
+}
+
+pub fn keep_made(entries: &mut dyn Entries, made: &Made<'_>) -> MadeAnswer {
+    match make(entries, made) {
+        Ok(answer) => answer,
+        Err(error) => MadeAnswer::BeforeCapture(error),
+    }
+}
+
+fn make(entries: &mut dyn Entries, made: &Made<'_>) -> Result<MadeAnswer, Error> {
+    let mut slot = None;
+    let mut taken_back = false;
+    let mut existing = entries.by_capture(made.label)?.map(|head| (head.id, head));
+    let mut forgotten = None;
+    if existing.is_none() {
+        let mut candidates = listed(&mut slot, &*entries)?
+            .iter()
+            .filter(|candidate| candidate.had == *made.label)
+            .cloned()
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.id));
+        for candidate in candidates {
+            let Some(meta) = entries.meta(candidate.id)? else {
+                continue;
+            };
+            if meta.kind != made.kind.name() {
+                continue;
+            }
+            let Some(head) = entries.by_capture(&candidate.label())? else {
+                return Err(StoreError::Missing(format!("no entry {}", candidate.id)).into());
+            };
+            existing = Some((candidate.id, head));
+            forgotten = Some(meta);
+            break;
+        }
+    }
+    let first = match fits(made.tags, existing.map(|(id, _)| id), entries)? {
+        Ok(first) => first,
+        Err(reason) => return Ok(MadeAnswer::Refused(reason)),
+    };
+    let earlier = match existing {
+        Some((id, head)) if head.records > 0 => Some(
+            entries
+                .read(
+                    id,
+                    head.generation,
+                    RecordRange {
+                        first: 1,
+                        count: head.records,
+                    },
+                )?
+                .concat(),
+        ),
+        _ => None,
+    };
+    let id = existing.map_or(made.id, |(id, _)| id);
+    let bytes = (made.text)(id, earlier.as_deref());
+    let ends = match made.kind.split(&bytes) {
+        Ok(ends) => ends,
+        Err(refusal) => return Ok(MadeAnswer::Refused(refusal.to_string())),
+    };
+    let rising = ends
+        .iter()
+        .scan(0, |before, end| {
+            let rises = *end > *before;
+            *before = *end;
+            Some(rises)
+        })
+        .all(|rises| rises);
+    if ends.last() != Some(&bytes.len()) || !rising {
+        return Ok(MadeAnswer::Refused(
+            "its records do not cover it".to_owned(),
+        ));
+    }
+    let mut start = 0;
+    for (line, end) in ends.iter().enumerate() {
+        let record = &bytes[start..*end];
+        if opaque::filter(record).as_ref() != record {
+            return Ok(MadeAnswer::Refused(format!(
+                "the store would keep only a placeholder for line {} of its text, which it takes for encoded data",
+                line + 1
+            )));
+        }
+        start = *end;
+    }
+    let mut stored_bytes = 0;
+    if let Some(meta) = forgotten {
+        stored_bytes += restore(id, meta, made.label, &mut slot, made.labelled, entries)?;
+        listed(&mut slot, &*entries)?.retain(|listed| listed.id != id);
+        taken_back = true;
+        let Some(head) = entries.by_capture(made.label)? else {
+            return Err(StoreError::Missing(format!("no entry {id} under {}", made.label)).into());
+        };
+        existing = Some((id, head));
+    }
+    let input = Capture {
+        label: made.label,
+        kind: made.kind.name(),
+        id: if existing.is_some() {
+            None
+        } else {
+            Some(made.id)
+        },
+        id_label: None,
+        stamp: None,
+        bytes: &bytes,
+        ends: &ends,
+        tags: &first,
+    };
+    let captured = match entries.capture(&input) {
+        Ok(captured) => captured,
+        Err(CaptureError::Store(error)) => return Ok(MadeAnswer::AtCapture { id, error }),
+        Err(error) => return Ok(MadeAnswer::Refused(error.to_string())),
+    };
+    let (word, kept) = match captured {
+        Captured::New(kept) => (Word::New, Some(kept)),
+        Captured::Appended(kept) => (Word::Appended, Some(kept)),
+        Captured::NewGeneration(kept) => (Word::NewGeneration, Some(kept)),
+        Captured::Unchanged(_) => (Word::Unchanged, None),
+    };
+    let mut tagged = existing.is_none() && !made.tags.tags.is_empty();
+    if existing.is_some() {
+        match declared(made.tags, id, entries) {
+            Ok(Ok((wrote, bytes))) => {
+                tagged = wrote;
+                stored_bytes += bytes;
+            }
+            Ok(Err(reason)) => return Ok(MadeAnswer::Refused(reason)),
+            Err(error) => return Ok(MadeAnswer::AtTags { id, error }),
+        }
+    }
+    if let Some(kept) = kept {
+        stored_bytes += kept.stored_bytes;
+    }
+    Ok(MadeAnswer::Kept {
+        id,
+        word,
+        before: existing.map(|(_, head)| Before {
+            generation: head.generation,
+            held_records: head.records > 0,
+        }),
+        records: kept.map_or(0, |kept| kept.records.count),
+        raw_bytes: kept.map_or(0, |kept| kept.raw_bytes),
+        stored_bytes,
+        tagged,
+        taken_back,
+    })
 }
 
 /// A failed lookup gives no id: the capture that follows reads the same catalog and reports it.

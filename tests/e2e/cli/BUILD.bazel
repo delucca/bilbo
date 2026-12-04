@@ -11,6 +11,7 @@ bilbo_rust_test(
         "digest.rs",
         "forget.rs",
         "notes.rs",
+        "pages.rs",
         "read.rs",
         "recall.rs",
         "reindex.rs",
@@ -23,6 +24,8 @@ bilbo_rust_test(
     ],
     compile_data = [
         "//libs/entries/rust:markdown_fixtures",
+        "//libs/pages/rust:page_fixtures",
+        "//libs/pages/rust:program_fixtures",
         "//libs/entries/rust:session_fixtures",
     ],
     crate_root = "cli.rs",

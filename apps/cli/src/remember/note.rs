@@ -130,7 +130,7 @@ pub fn keep(
     answered(answer, &fresh, closing, draft)
 }
 
-fn open_store(
+pub fn open_store(
     tags: &Tagging,
     settings: &Settings,
     env: &mut Env,
@@ -234,7 +234,7 @@ pub fn answered(
     }
 }
 
-fn outcome(totals: &Totals, diagnostics: Vec<Message>, exit: Exit) -> Outcome {
+pub fn outcome(totals: &Totals, diagnostics: Vec<Message>, exit: Exit) -> Outcome {
     let human = totals.clone();
     let run = Run {
         by_hand: true,

@@ -17,6 +17,7 @@ rust_library(
     visibility = [
         "//apps/cli:__pkg__",
         "//libs/llm/rust:__pkg__",
+        "//libs/pages/rust:__pkg__",
         "//tests/e2e/cli:__pkg__",
     ],
 )
@@ -26,4 +27,12 @@ bilbo_rust_test(
     crate = ":provider",
     layer = "unit",
     lint_config = ":lints",
+)
+
+bilbo_rust_test(
+    name = "integration",
+    srcs = ["tests/integration.rs"],
+    layer = "integration",
+    lint_config = ":lints",
+    deps = [":provider"],
 )

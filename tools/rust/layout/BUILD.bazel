@@ -19,6 +19,7 @@ rust_library(
         "//libs/derive/rust:__pkg__",
         "//libs/entries/rust:__pkg__",
         "//libs/llm/rust:__pkg__",
+        "//libs/pages/rust:__pkg__",
         "//libs/search/rust:__pkg__",
         "//libs/setup/rust:__pkg__",
     ],

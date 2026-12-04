@@ -1,8 +1,9 @@
 use bilbo_entries::remember::{Item, Met, Outcome, Output, Tally};
 
-use crate::console::message::Message;
+use crate::console::facts;
+use crate::console::message::{Message, line};
 use crate::console::summary::Summary;
-use crate::console::text::{count, size};
+use crate::console::text::{count, home_path, size};
 use crate::console::theme::Mark;
 use crate::console::view::View;
 
@@ -129,6 +130,57 @@ pub fn human_totals(totals: &Totals, run: &Run, view: &View) -> String {
     let mut text = summary.message().human_lines(view).join("\n");
     text.push('\n');
     text
+}
+
+pub struct Look {
+    pub path: String,
+    pub read_as: String,
+    pub title: String,
+    pub lines: String,
+}
+
+impl Look {
+    fn rows(&self) -> [(&'static str, &str); 4] {
+        [
+            ("capture", &self.path),
+            ("read as", &self.read_as),
+            ("title", &self.title),
+            ("lines", &self.lines),
+        ]
+    }
+}
+
+pub fn look_outcome(look: Look) -> crate::console::outcome::Outcome {
+    crate::console::outcome::Outcome::new(look_plain(&look))
+        .with_human(move |shown| look_human(&look, shown))
+        .on_every_terminal()
+}
+
+pub fn look_plain(look: &Look) -> String {
+    look.rows()
+        .iter()
+        .map(|(key, value)| format!("{key}: {value}\n"))
+        .collect()
+}
+
+pub fn look_human(look: &Look, view: &View) -> String {
+    let rows: Vec<(&str, String)> = look
+        .rows()
+        .iter()
+        .map(|(key, value)| {
+            let value = match *key {
+                "capture" if view.human => home_path(value, view.home),
+                "capture" => (*value).to_owned(),
+                "title" => line(view, value),
+                _ => (*value).to_owned(),
+            };
+            (*key, value)
+        })
+        .collect();
+    facts::lines(view, &rows)
+        .into_iter()
+        .map(|fact| fact + "\n")
+        .collect()
 }
 
 #[cfg(test)]
@@ -328,5 +380,58 @@ mod tests {
             plain_totals(&Totals::of(&[])),
             plain_totals(&Totals::default())
         );
+    }
+
+    #[test]
+    fn a_looks_title_is_escaped_on_every_terminal() {
+        use super::{Look, look_plain};
+        let look = || Look {
+            path: "/home/me/state/.looks/a-b.capture".to_owned(),
+            read_as: "html".to_owned(),
+            title: "Beds \u{202e}evil".to_owned(),
+            lines: "1-2 of 2".to_owned(),
+        };
+        let agent = View {
+            terminal: true,
+            human: false,
+            paint: false,
+            ..View::HUMAN
+        };
+        let outcome = super::look_outcome(look());
+        for view in [&View::HUMAN, &agent] {
+            let shown = outcome.stdout(view);
+            assert!(
+                shown.contains("title: Beds \\u{202e}evil") || shown.contains("Beds \\u{202e}evil"),
+                "{shown:?}"
+            );
+            assert!(!shown.contains('\u{202e}'), "{shown:?}");
+        }
+        let pipe = outcome.stdout(&View::PLAIN);
+        assert!(pipe.contains('\u{202e}'), "{pipe:?}");
+        assert_eq!(pipe, look_plain(&look()));
+    }
+
+    #[test]
+    fn a_looks_path_is_shortened_only_at_the_home_folder_itself() {
+        use super::{Look, look_human};
+        let at = View {
+            home: Some("/home/me"),
+            ..View::HUMAN
+        };
+        let show = |path: &str| {
+            look_human(
+                &Look {
+                    path: path.to_owned(),
+                    read_as: "text".to_owned(),
+                    title: "-".to_owned(),
+                    lines: "1-1 of 1".to_owned(),
+                },
+                &at,
+            )
+        };
+        assert!(
+            show("/home/me backup/state/.looks/a-b.capture").contains(" /home/me backup/state/")
+        );
+        assert!(show("/home/me/state/.looks/a-b.capture").contains(" ~/state/"));
     }
 }

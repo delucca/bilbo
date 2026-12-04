@@ -1,0 +1,6 @@
+bilbo: the kept lines hold a level-1 heading, so every heading in them moved one level down
+bilbo: kept https://example.org/garden/beds as 01JC5Q3V7XKM4P8R2T6W9YB0DE
+bilbo: tagged 1 entry
+bilbo: tag:garden is new
+new 1, appended 0, new generation 0, unchanged 0, refused 0
+records 28, raw bytes 494, stored bytes 639

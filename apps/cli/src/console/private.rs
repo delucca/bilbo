@@ -21,34 +21,42 @@ pub enum How {
 }
 
 #[derive(Debug)]
-struct Refused(String);
+struct Refused {
+    path: String,
+    words: &'static str,
+}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        write!(f, "{} {}", self.path, self.words)
     }
 }
 
 impl std::error::Error for Refused {}
 
 pub fn refused(path: &Path) -> io::Error {
-    io::Error::other(Refused(format!(
-        "{} is not a private file of this user in a folder of this user",
-        path.display()
-    )))
+    io::Error::other(Refused {
+        path: path.display().to_string(),
+        words: "is not a private file of this user in a folder of this user",
+    })
 }
 
 fn refused_folder(path: &Path) -> io::Error {
-    io::Error::other(Refused(format!(
-        "{} is not a private folder of this user",
-        path.display()
-    )))
+    io::Error::other(Refused {
+        path: path.display().to_string(),
+        words: "is not a private folder of this user",
+    })
 }
 
 pub fn is_refusal(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|inner| inner.downcast_ref::<Refused>().is_some())
+}
+
+pub fn refusal_parts(error: &io::Error) -> Option<(&str, &str)> {
+    let refused = error.get_ref()?.downcast_ref::<Refused>()?;
+    Some((&refused.path, refused.words))
 }
 
 fn ordinary(meta: &fs::Metadata) -> bool {

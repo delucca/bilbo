@@ -1826,10 +1826,14 @@ fn a_named_link_is_claimed_by_the_resolved_file_not_the_name_given() {
     assert_eq!(run.counts(), counts(0, 0, 0, 0, 0));
     assert_eq!(
         run.stderr,
-        [format!(
-            "bilbo: nothing to keep: no kind claims a file under {}",
-            text(&plain)
-        )]
+        [
+            format!(
+                "bilbo: nothing to keep: no kind claims a file under {}",
+                text(&plain)
+            ),
+            "bilbo: a saved page needs its origin: --origin <url> or --origin doc:<name>"
+                .to_owned()
+        ]
     );
 }
 
@@ -1989,12 +1993,9 @@ fn a_root_that_holds_0_20s_notes_exits_2_and_writes_nothing_even_with_nothing_to
     }
 }
 
-const USAGE_LINES: [&str; 6] = [
-    "bilbo: usage: bilbo remember <file|folder> [--kind <kind>] [--tag <tag>]...",
-    "bilbo:        [--follow]",
-    "bilbo:        bilbo remember - [--tag <tag>]...",
-    "bilbo:        bilbo remember --edit [--tag <tag>]...",
-    "bilbo:        bilbo remember",
+const USAGE_LINES: [&str; 3] = [
+    "bilbo: usage: bilbo remember <file|folder> | <url> | <file> --origin <origin>",
+    "bilbo:        bilbo remember [<capture> --lines <ranges> | - | --edit]",
     "bilbo: see 'bilbo remember --help'",
 ];
 
