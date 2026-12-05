@@ -41,6 +41,7 @@
           ./plugins
           ./.claude-plugin/marketplace.json
           ./.agents/plugins/marketplace.json
+          ./.github/workflows/audit.yml
           ./.github/workflows/ci.yml
           ./.github/workflows/release.yml
           ./.github/workflows/wiki.yml

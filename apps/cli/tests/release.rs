@@ -4,6 +4,7 @@ const MODULE: &str = include_str!("../../../MODULE.bazel");
 const WORKFLOW: &str = include_str!("../../../.github/workflows/release.yml");
 const CI: &str = include_str!("../../../.github/workflows/ci.yml");
 const WIKI: &str = include_str!("../../../.github/workflows/wiki.yml");
+const AUDIT: &str = include_str!("../../../.github/workflows/audit.yml");
 const CARGO: &str = include_str!("../../../Cargo.toml");
 const VERSION_BZL: &str = include_str!("../../../tools/bazel/version.bzl");
 
@@ -23,6 +24,7 @@ fn every_action_of_every_workflow_is_a_commit() {
         ("release.yml", WORKFLOW),
         ("ci.yml", CI),
         ("wiki.yml", WIKI),
+        ("audit.yml", AUDIT),
     ] {
         let mut seen = 0;
         for line in workflow.lines().filter(|line| line.contains("uses:")) {

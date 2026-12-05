@@ -454,6 +454,7 @@ bilbo_rust_test(
     name = "release",
     srcs = ["tests/release.rs"],
     compile_data = [
+        "//:.github/workflows/audit.yml",
         "//:.github/workflows/ci.yml",
         "//:.github/workflows/release.yml",
         "//:.github/workflows/wiki.yml",

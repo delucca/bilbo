@@ -1,0 +1,8 @@
+[advisories]
+# paste is unmaintained and has no fixed release; tokenizers brings it, a macro that runs at build time only.
+ignore = ["RUSTSEC-2024-0436"]
+
+[output]
+deny = ["unmaintained", "unsound", "yanked"]
+# cargo-audit refuses an [output] table without quiet; quiet, or a json or sarif format, also hides the index warnings audit.yml fails on.
+quiet = false
