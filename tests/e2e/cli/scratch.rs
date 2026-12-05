@@ -174,6 +174,10 @@ impl Scratch {
         self.piped(args, input, Some(folder), false)
     }
 
+    pub(crate) fn run_leaving_input_unread(&self, args: &[&str], input: &[u8]) -> Run {
+        self.piped(args, input, None, true)
+    }
+
     pub(crate) fn run_leaving_input_unread_in(
         &self,
         args: &[&str],

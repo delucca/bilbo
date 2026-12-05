@@ -113,7 +113,7 @@ fn an_unknown_option_and_a_config_error_exit_0() {
     scratch.config(&closed("digest.nonsense = 1\n"));
     let recall = scratch.run(&["recall", "garden"]);
     assert_eq!(recall.code, 2);
-    let run = scratch.run_with_input(&["digest"], &claude(OTHER, PROMPT));
+    let run = scratch.run_leaving_input_unread(&["digest"], &claude(OTHER, PROMPT));
     assert_eq!((run.code, run.stdout.as_str()), (0, ""));
     assert_eq!(run.stderr, recall.stderr);
 }
