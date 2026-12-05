@@ -1,6 +1,6 @@
 {
   "name": "bilbo",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0",
   "description": "Search what bilbo keeps of earlier agent sessions and notes, answer from the sources of its library with citations it checks, add a page or a PDF to that library as a source, and write the notes later sessions find, through the bilbo CLI.",
   "author": {
     "name": "delucca"
