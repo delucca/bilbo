@@ -212,7 +212,7 @@
 
 ## Nix
 
-- `nix build` builds the package and `nix flake check` its tests and the module's check, for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`. Run both on a tree git knows whole: a flake in a checkout sees only what git tracks, so a new file that is not yet added is not built. The flake builds from a `lib.fileset`: a new file the build or the tests read joins it, or `nix flake check` fails while Cargo and Bazel pass.
+- `nix build` builds the package and `nix flake check` the package and the module's check, for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`, and the package's tests for `aarch64-darwin` alone: Linux's sandbox gives `/` a mode others can write, which bilbo refuses in an ancestor of its folders, so CI's `verify` runs the tests on Linux. Run both on a tree git knows whole: a flake in a checkout sees only what git tracks, so a new file that is not yet added is not built. The flake builds from a `lib.fileset`: a new file the build or the tests read joins it, or `nix flake check` fails while Cargo and Bazel pass.
 - The package clears the two variables nixpkgs' cargo hook sets for zstd and SQLite, so it builds the bundled sources Cargo and Bazel build. A bump of the nixpkgs pin can add another such variable: the build then asks for `pkg-config`.
 - A test the Nix sandbox cannot run is named in the one list of the flake's `checks.tests`, with what the sandbox lacks said once over the list. A test that fails there for another reason is fixed.
 - The Codex manifest's `version` is the workspace's; `apps/cli/tests/plugin.rs` holds it. Claude Code's manifests set none on purpose.

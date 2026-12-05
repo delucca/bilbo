@@ -51,15 +51,10 @@
         ];
       };
 
-      # The sandbox has no /usr/bin/plutil. Linux's refuses a setgid bit, and its / can be written by others, which
-      # the key's file refuses in an ancestor of the state folder.
+      # The sandbox has no /usr/bin/plutil.
       skippedInTheSandbox = [
         "the_launchd_job_is_a_property_list_plutil_accepts"
         "the_derive_launchd_job_is_a_property_list_plutil_accepts"
-        "a_folder_made_under_a_setgid_parent_is_judged_by_its_permission_bits"
-        "a_keys_folder_made_under_a_setgid_state_folder_is_kept_read_and_removed"
-        "a_state_folder_that_is_a_file_says_the_systems_error"
-        "the_key_file_is_this_users_alone_and_never_the_config"
       ];
 
       build =
@@ -423,11 +418,16 @@
         default = bilbo;
       });
 
-      checks = forAll (pkgs: {
-        bilbo = build pkgs false;
-        tests = build pkgs true;
-        home-manager-module = moduleCheck pkgs;
-      });
+      # Linux's sandbox gives / a mode others can write, which bilbo refuses in an ancestor of its folders: there CI's
+      # verify job runs the tests.
+      checks = forAll (
+        pkgs:
+        {
+          bilbo = build pkgs false;
+          home-manager-module = moduleCheck pkgs;
+        }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin { tests = build pkgs true; }
+      );
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShellNoCC {
