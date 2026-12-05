@@ -51,10 +51,15 @@
         ];
       };
 
-      # The sandbox has no /usr/bin/plutil.
+      # The sandbox has no /usr/bin/plutil. Linux's refuses a setgid bit, and its / can be written by others, which
+      # the key's file refuses in an ancestor of the state folder.
       skippedInTheSandbox = [
         "the_launchd_job_is_a_property_list_plutil_accepts"
         "the_derive_launchd_job_is_a_property_list_plutil_accepts"
+        "a_folder_made_under_a_setgid_parent_is_judged_by_its_permission_bits"
+        "a_keys_folder_made_under_a_setgid_state_folder_is_kept_read_and_removed"
+        "a_state_folder_that_is_a_file_says_the_systems_error"
+        "the_key_file_is_this_users_alone_and_never_the_config"
       ];
 
       build =
@@ -78,6 +83,7 @@
           cargoTestFlags = [
             "--locked"
             "--workspace"
+            "--no-fail-fast"
           ];
           checkFlags = map (name: "--skip=${name}") skippedInTheSandbox;
           __darwinAllowLocalNetworking = withTests;
