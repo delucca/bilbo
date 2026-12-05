@@ -1,0 +1,4 @@
+exports_files(
+    ["version.bzl"],
+    visibility = ["//apps/cli:__pkg__"],
+)

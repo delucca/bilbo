@@ -47,6 +47,22 @@ The converter prints nothing and exits 0 when every page converts, and `ls` list
 
 After touching `plugins/`, run `claude plugin validate . && claude plugin validate plugins/bilbo`. Each prints one warning, for the version Claude's manifests leave out on purpose. Never pass `--strict`.
 
+## Releases
+
+A version lives in three files: `workspace.package.version` in `Cargo.toml`, `BILBO_VERSION` in `tools/bazel/version.bzl` and `version` in `plugins/bilbo/.codex-plugin/plugin.json`. The prerelease tag is also named in `README.md` and `docs/install.md`, and no test reads those two. After you change the version, run `cargo update --workspace`, then repin Bazel as AGENTS.md says. `apps/cli/tests/release.rs` checks the first two against each other.
+
+`.github/workflows/release.yml` comes from dist and is never edited by hand. Regenerate it after a change to `dist-workspace.toml`:
+
+```sh
+nix shell --inputs-from . nixpkgs#cargo-dist nixpkgs#cargo -c dist generate
+```
+
+Push only `v<version>` tags, and from `next` only tags with a prerelease suffix, such as `v1.0.0-rc.1`. GitHub's latest release skips prereleases. A tag with no suffix becomes the latest release and moves everyone who installs from `releases/latest`.
+
+Run `cargo test --locked` through the wrapper before a tag: dist builds without `--locked`, so a stale `Cargo.lock` would pass its build.
+
+To bump dist, change `cargo-dist-version` and the flake's nixpkgs pin together, check each commit that `[dist.github-action-commits]` names with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, then generate again.
+
 ## License
 
 bilbo is licensed under Apache-2.0, as [LICENSE](LICENSE) says.

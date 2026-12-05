@@ -41,6 +41,11 @@
           ./plugins
           ./.claude-plugin/marketplace.json
           ./.agents/plugins/marketplace.json
+          ./.github/workflows/release.yml
+          ./MODULE.bazel
+          ./dist-workspace.toml
+          ./rust-toolchain.toml
+          ./tools/bazel/version.bzl
         ];
       };
 

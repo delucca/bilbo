@@ -451,6 +451,22 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
+    name = "release",
+    srcs = ["tests/release.rs"],
+    compile_data = [
+        "//:.github/workflows/release.yml",
+        "//:Cargo.toml",
+        "//:MODULE.bazel",
+        "//:dist-workspace.toml",
+        "//:rust-toolchain.toml",
+        "//tools/bazel:version.bzl",
+    ],
+    layer = "integration",
+    lint_config = ":lints",
+    version = BILBO_VERSION,
+)
+
+bilbo_rust_test(
     name = "timer",
     srcs = ["tests/timer.rs"],
     compile_data = [

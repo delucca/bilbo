@@ -1,9 +1,10 @@
 exports_files(
     [
         ".claude-plugin/marketplace.json",
+        ".github/workflows/release.yml",
         "Cargo.toml",
         "clippy.toml",
-        "flake.nix",
+        "dist-workspace.toml",
         "docs/reference/commands.md",
         "docs/reference/configuration.md",
         "docs/reference/timer/bilbo-derive.service",
@@ -12,6 +13,9 @@ exports_files(
         "docs/reference/timer/bilbo-refresh.timer",
         "docs/reference/timer/io.github.delucca.bilbo.derive.plist",
         "docs/reference/timer/io.github.delucca.bilbo.refresh.plist",
+        "flake.nix",
+        "MODULE.bazel",
+        "rust-toolchain.toml",
         "rustfmt.toml",
     ],
     visibility = ["//visibility:public"],

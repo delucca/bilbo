@@ -3,6 +3,7 @@ name = "bilbo-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository = "https://github.com/delucca/bilbo"
 publish.workspace = true
 description = "The bilbo command line."
 
