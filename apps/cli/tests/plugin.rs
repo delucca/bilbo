@@ -126,6 +126,27 @@ fn the_plugin_holds_its_files_and_no_other() {
 }
 
 #[test]
+fn the_binary_carries_every_file_of_the_plugin() {
+    let base = root();
+    let mut found = BTreeSet::new();
+    for folder in ["plugins", ".claude-plugin", ".agents/plugins"] {
+        walk(&base, &base.join(folder), &mut found, &mut BTreeSet::new());
+    }
+    let on_disk: Vec<(String, String)> = found
+        .into_iter()
+        .map(|name| {
+            let text = read(&name);
+            (name, text)
+        })
+        .collect();
+    let carried: Vec<(String, String)> = bilbo_cli::setup::carried::FILES
+        .iter()
+        .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+        .collect();
+    assert_eq!(carried, on_disk);
+}
+
+#[test]
 fn both_marketplaces_name_bilbo_and_point_at_the_plugin() {
     let claude = json(".claude-plugin/marketplace.json");
     assert_eq!(claude["name"], "bilbo");

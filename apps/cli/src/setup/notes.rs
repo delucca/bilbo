@@ -62,7 +62,10 @@ pub(super) fn canonical_of(path: &Path) -> PathBuf {
     }
 }
 
-fn cannot(action: &str, folder: &Path, error: &std::io::Error) -> String {
+pub(super) fn cannot(action: &str, folder: &Path, error: &std::io::Error) -> String {
+    if crate::console::private::is_refusal(error) {
+        return error.to_string();
+    }
     format!(
         "cannot {action} {}: {}",
         folder.display(),

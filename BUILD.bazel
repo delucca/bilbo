@@ -24,5 +24,8 @@ filegroup(
         ".claude-plugin/**",
         "plugins/**",
     ]),
-    visibility = ["//apps/cli:__pkg__"],
+    visibility = [
+        "//apps/cli:__pkg__",
+        "//tests/e2e/cli:__pkg__",
+    ],
 )

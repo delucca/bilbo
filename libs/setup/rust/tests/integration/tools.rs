@@ -16,7 +16,7 @@ use bilbo_setup::report::{Line, Status};
 
 use super::{scratch, serial};
 
-const VERSION: &str = "1.2.3";
+const VERSION: &str = bilbo_programs::FIXTURE_VERSION;
 
 fn bounds() -> Bounds {
     Bounds {

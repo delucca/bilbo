@@ -282,6 +282,19 @@ fn with_nothing_on_path_the_tools_are_skipped_and_nothing_is_started() {
 }
 
 #[test]
+fn with_no_tool_found_no_plugin_folder_is_written_by_a_setup_or_a_removal() {
+    let sandbox = Sandbox::new("setup-no-carried-copy");
+    sandbox.put("");
+    let state = sandbox.dir.join("state/bilbo");
+    let code = u8::from(cfg!(target_os = "macos"));
+    for args in [&["setup"][..], &["setup", "--remove"]] {
+        let run = bilbo(sandbox.vars(), args);
+        assert_eq!(run.code, code, "{args:?}: {:?}", run.stderr);
+        assert!(!state.join("plugin").exists(), "{args:?}");
+    }
+}
+
+#[test]
 fn a_logs_folder_or_a_units_folder_inside_the_root_is_a_config_error() {
     if !has_a_scheduler() {
         return;

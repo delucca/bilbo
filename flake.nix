@@ -74,12 +74,6 @@
           ];
           checkFlags = map (name: "--skip=${name}") skippedInTheSandbox;
           __darwinAllowLocalNetworking = withTests;
-          postInstall = ''
-            mkdir -p $out/share/bilbo/.claude-plugin $out/share/bilbo/.agents/plugins
-            cp -r plugins $out/share/bilbo/plugins
-            cp .claude-plugin/marketplace.json $out/share/bilbo/.claude-plugin/
-            cp .agents/plugins/marketplace.json $out/share/bilbo/.agents/plugins/
-          '';
           meta = {
             description = "Durable memory for coding agents";
             homepage = "https://github.com/delucca/bilbo";
@@ -190,6 +184,7 @@
                 ++ flag "codex"
                 ++ flag "agy"
                 ++ flag "notes"
+                ++ flag "plugin"
               ))
               "</dev/null"
               "|| warnEcho \"bilbo setup left a step undone: its lines above say which; activate again to try it again, since a bilbo setup run by hand has not this activation's tools, folders and PATH\""
@@ -208,6 +203,7 @@
             codex = option (program "codex");
             agy = option (program "agy");
             notes = option "The notes folder bilbo setup makes and follows; null leaves the folder to setup.notes in the config file.";
+            plugin = option "A folder that holds another plugin than the one bilbo carries, given to bilbo setup as --plugin; null leaves it to setup.plugin in the config file, whose default is the plugin bilbo carries.";
             tools = lib.genAttrs kept (name: lib.mkOption (tool name));
           };
 
@@ -252,6 +248,7 @@
             codex = "/opt/codex/bin/codex";
             agy = "/opt/agy/bin/agy";
             notes = "/data/my notes";
+            plugin = "/opt/plugin";
             tools.codex = false;
           };
           dashed = plain {
@@ -286,12 +283,12 @@
                 && lib.hasInfix "--claude=/opt/claude/bin/claude" text;
             }
             {
-              name = "no --codex, --agy or --notes when those are null";
-              ok = !(lib.hasInfix "--codex" text || lib.hasInfix "--agy" text || lib.hasInfix "--notes" text);
+              name = "no --codex, --agy, --notes or --plugin when those are null";
+              ok = !(lib.hasInfix "--codex" text || lib.hasInfix "--agy" text || lib.hasInfix "--notes" text || lib.hasInfix "--plugin" text);
             }
             {
-              name = "the three programs and the notes folder, when named, each as one word";
-              ok = lib.hasInfix "--codex=/opt/codex/bin/codex --agy=/opt/agy/bin/agy --notes='/data/my notes'" (line named);
+              name = "the three programs, the notes folder and the plugin folder, when named, each as one word";
+              ok = lib.hasInfix "--codex=/opt/codex/bin/codex --agy=/opt/agy/bin/agy --notes='/data/my notes' --plugin=/opt/plugin" (line named);
             }
             {
               name = "a program that begins with a dash is one word with its flag";

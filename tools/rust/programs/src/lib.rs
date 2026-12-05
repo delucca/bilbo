@@ -27,6 +27,8 @@ pub const MARKETPLACE_CLAUDE: &str = ".claude-plugin/marketplace.json";
 pub const MARKETPLACE_CODEX: &str = ".agents/plugins/marketplace.json";
 pub const MANIFEST_AGY: &str = "plugins/bilbo/.antigravity-plugin/plugin.json";
 pub const HOOKS_FILE: &str = "plugins/bilbo/hooks/hooks.json";
+pub const MANIFEST_CODEX: &str = "plugins/bilbo/.codex-plugin/plugin.json";
+pub const FIXTURE_VERSION: &str = "1.2.3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fail<'a> {
@@ -322,7 +324,7 @@ fn json_text(text: &str) -> String {
 }
 
 pub fn plugin_folder(folder: &Path) -> io::Result<()> {
-    let files: [(&str, String); 5] = [
+    let files: [(&str, String); 6] = [
         (
             MARKETPLACE_CLAUDE,
             "{\n  \"name\": \"bilbo\",\n  \"plugins\": [\n    {\n      \"name\": \"bilbo\",\n      \"source\": \"./plugins/bilbo\"\n    }\n  ]\n}\n"
@@ -334,6 +336,10 @@ pub fn plugin_folder(folder: &Path) -> io::Result<()> {
                 .to_owned(),
         ),
         (MANIFEST_AGY, "{\n  \"name\": \"bilbo\"\n}\n".to_owned()),
+        (
+            MANIFEST_CODEX,
+            format!("{{\n  \"name\": \"bilbo\",\n  \"version\": \"{FIXTURE_VERSION}\"\n}}\n"),
+        ),
         (HOOKS_FILE, hooks_file()),
         ("plugins/bilbo/skills/recall/SKILL.md", SKILL.to_owned()),
     ];

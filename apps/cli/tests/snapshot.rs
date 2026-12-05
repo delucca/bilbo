@@ -475,12 +475,12 @@ fn a_report_as_setup_prints_it() {
         (
             "claude",
             Status::Installed,
-            "bilbo@bilbo from /opt/bilbo/share/bilbo",
+            "bilbo@bilbo from /home/me/.local/state/bilbo/plugin/claude/6c296ac01b6fcd16",
         ),
         (
             "codex",
             Status::Installed,
-            "bilbo@bilbo from /opt/bilbo/share/bilbo",
+            "bilbo@bilbo from /home/me/.local/state/bilbo/plugin/codex/6c296ac01b6fcd16",
         ),
         (
             "codex-hooks",
@@ -490,7 +490,7 @@ fn a_report_as_setup_prints_it() {
         (
             "agy",
             Status::Installed,
-            "bilbo from /opt/bilbo/share/bilbo",
+            "bilbo from /home/me/.local/state/bilbo/plugin/agy/6c296ac01b6fcd16",
         ),
         (
             "refresh-timer",

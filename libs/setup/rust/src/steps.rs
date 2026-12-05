@@ -9,8 +9,6 @@ use crate::secret::{Holder, Removal, Slot, Trouble, removal};
 use crate::timer::{self, Job, Scheduler};
 
 pub struct Request {
-    pub plugin: Option<PathBuf>,
-    pub plugin_key: &'static str,
     pub program: Option<PathBuf>,
     pub logs: PathBuf,
     pub variables: Vec<(String, OsString)>,
@@ -57,6 +55,7 @@ pub struct Ports<'a> {
     pub tools: [Tool; 3],
     pub scheduler: Timing,
     pub starting: &'a dyn Fn(&'static str),
+    pub plugin: &'a dyn Fn(&'static str) -> Result<PathBuf, String>,
 }
 
 fn line(step: &'static str, status: Status, detail: String) -> Line {
@@ -67,15 +66,15 @@ fn line(step: &'static str, status: Status, detail: String) -> Line {
     }
 }
 
-fn unavailable(tool: &Tool) -> Option<Line> {
+fn found(tool: &Tool) -> Result<&dyn Agent, Line> {
     let step = tool.step;
     match &tool.way {
-        Way::Off => Some(line(
+        Way::Off => Err(line(
             step,
             Status::Skipped,
             format!("{} is false", tool.switch),
         )),
-        Way::Missing { value, default } => Some(if *default {
+        Way::Missing { value, default } => Err(if *default {
             line(step, Status::Skipped, format!("{step} is not on PATH"))
         } else if value.contains('/') {
             line(
@@ -93,57 +92,39 @@ fn unavailable(tool: &Tool) -> Option<Line> {
                 format!("{}: {value} is not on PATH", tool.program_key),
             )
         }),
-        Way::Found { .. } => None,
+        Way::Found { agent, .. } => Ok(agent.as_ref()),
     }
 }
 
-fn tool_line(request: &Request, tool: &Tool) -> Line {
-    if let Some(row) = unavailable(tool) {
-        return row;
-    }
-    match (&tool.way, &request.plugin) {
-        (Way::Found { agent, .. }, Some(folder)) => plugin::step(agent.as_ref(), folder),
-        _ => line(
-            tool.step,
-            Status::Failed,
-            format!(
-                "cannot find this bilbo's package; set {} to the folder that holds the plugin",
-                request.plugin_key
-            ),
-        ),
-    }
-}
-
-fn hooks_line(
-    request: &Request,
-    tool: &Tool,
-    hooks: &'static str,
-    tool_row: &Line,
-    starting: &dyn Fn(&'static str),
-) -> Option<Line> {
-    let step = tool.step;
-    match (tool_row.status, &tool.way, &request.plugin) {
-        (
-            Status::Installed | Status::Updated | Status::Kept,
-            Way::Found { agent, .. },
-            Some(folder),
-        ) => {
-            starting(hooks);
+fn tool_lines(tool: &Tool, ports: &Ports<'_>) -> (Line, Option<Line>) {
+    let agent = match found(tool) {
+        Ok(agent) => agent,
+        Err(row) => {
+            let hooks = tool
+                .hooks
+                .map(|hooks| skipped_hooks(tool, hooks, row.status == Status::Failed));
+            return (row, hooks);
+        }
+    };
+    (ports.starting)(tool.step);
+    let folder = match (ports.plugin)(tool.step) {
+        Ok(folder) => folder,
+        Err(sentence) => {
+            let hooks = tool.hooks.map(|hooks| skipped_hooks(tool, hooks, true));
+            return (line(tool.step, Status::Failed, sentence), hooks);
+        }
+    };
+    let row = plugin::step(agent, &folder);
+    let hooks = tool.hooks.and_then(|hooks| match row.status {
+        Status::Installed | Status::Updated | Status::Kept => {
+            (ports.starting)(hooks);
             agent
-                .hooks(folder)
+                .hooks(&folder)
                 .map(|mut trusting| plugin::trust(hooks, trusting.hooks.as_mut()))
         }
-        (Status::Failed, _, _) => Some(line(
-            hooks,
-            Status::Skipped,
-            format!("the {step} step failed"),
-        )),
-        _ => Some(line(
-            hooks,
-            Status::Skipped,
-            format!("the {step} step was skipped"),
-        )),
-    }
+        _ => Some(skipped_hooks(tool, hooks, true)),
+    });
+    (row, hooks)
 }
 
 fn job(
@@ -182,13 +163,7 @@ pub fn run(request: &Request, ports: &Ports<'_>) -> Report {
     report.lines.push(ports.notes.see_to());
     let mut folders = Vec::new();
     for tool in &ports.tools {
-        if unavailable(tool).is_none() {
-            (ports.starting)(tool.step);
-        }
-        let row = tool_line(request, tool);
-        let hooks = tool
-            .hooks
-            .and_then(|hooks| hooks_line(request, tool, hooks, &row, ports.starting));
+        let (row, hooks) = tool_lines(tool, ports);
         report.lines.push(row);
         report.lines.extend(hooks);
         if let Way::Found { folder, .. } = &tool.way {
@@ -314,19 +289,19 @@ fn skipped_hooks(tool: &Tool, hooks: &'static str, failed: bool) -> Line {
 pub fn remove(taking: &Taking) -> Report {
     let mut report = Report::default();
     for tool in &taking.tools {
-        if let Some(row) = unavailable(tool) {
-            if let Some(hooks) = tool.hooks {
-                report
-                    .lines
-                    .push(skipped_hooks(tool, hooks, row.status == Status::Failed));
+        let agent = match found(tool) {
+            Ok(agent) => agent,
+            Err(row) => {
+                if let Some(hooks) = tool.hooks {
+                    report
+                        .lines
+                        .push(skipped_hooks(tool, hooks, row.status == Status::Failed));
+                }
+                report.lines.push(row);
+                continue;
             }
-            report.lines.push(row);
-            continue;
-        }
-        let Way::Found { agent, .. } = &tool.way else {
-            continue;
         };
-        let held = match plugin::glance(agent.as_ref()) {
+        let held = match plugin::glance(agent) {
             Ok(held) => held,
             Err(row) => {
                 if let Some(hooks) = tool.hooks {
@@ -342,7 +317,7 @@ pub fn remove(taking: &Taking) -> Report {
                 None => skipped_hooks(tool, hooks, false),
             });
         }
-        report.lines.push(plugin::removal(agent.as_ref(), &held));
+        report.lines.push(plugin::removal(agent, &held));
     }
     for (step, verb) in [("refresh-timer", "refresh"), ("derive-timer", "derive")] {
         let job = taking_job(step, verb);

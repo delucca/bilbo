@@ -17,6 +17,7 @@ rust_library(
         ["src/**/*.rs"],
         exclude = ["src/main.rs"],
     ),
+    compile_data = ["//:plugin"],
     crate_root = "src/lib.rs",
     lint_config = ":lints",
     version = BILBO_VERSION,
@@ -435,6 +436,17 @@ bilbo_rust_test(
     deps = [
         ":bilbo_cli",
         "@crates//:serde_json",
+    ] + all_crate_deps(normal_dev = True),
+)
+
+bilbo_rust_test(
+    name = "carried",
+    srcs = ["tests/carried.rs"],
+    layer = "integration",
+    lint_config = ":lints",
+    deps = [
+        ":bilbo_cli",
+        "//libs/store:rust",
     ] + all_crate_deps(normal_dev = True),
 )
 

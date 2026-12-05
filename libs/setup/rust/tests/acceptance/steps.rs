@@ -246,8 +246,6 @@ fn request(config: &str, clause: Option<&str>) -> Request {
     let file = File::parse(Path::new("/c/config.toml"), config.as_bytes()).expect("toml");
     let var = |_: &str| None::<OsString>;
     Request {
-        plugin: Some(PathBuf::from("/pkg")),
-        plugin_key: "setup.plugin",
         program: Some(PathBuf::from("/opt/bilbo/bin/bilbo")),
         logs: PathBuf::from("/l"),
         variables: vec![("HOME".to_owned(), OsString::from("/home/me"))],
@@ -372,11 +370,20 @@ impl Notes for Folder {
 }
 
 fn ports(tools: [Tool; 3], scheduler: Timing) -> Ports<'static> {
+    ports_with(tools, scheduler, &|_| Ok(PathBuf::from("/pkg")))
+}
+
+fn ports_with<'a>(
+    tools: [Tool; 3],
+    scheduler: Timing,
+    plugin: &'a dyn Fn(&'static str) -> Result<PathBuf, String>,
+) -> Ports<'a> {
     Ports {
         notes: Box::new(Folder { log: None }),
         tools,
         scheduler,
         starting: &|_| {},
+        plugin,
     }
 }
 
@@ -388,6 +395,7 @@ fn ports_logged(tools: [Tool; 3], scheduler: Timing, log: &Log) -> Ports<'static
         tools,
         scheduler,
         starting: &|_| {},
+        plugin: &|_| Ok(PathBuf::from("/pkg")),
     }
 }
 
@@ -658,46 +666,112 @@ fn a_tool_that_is_kept_out_is_skipped_and_never_asked() {
 #[test]
 fn the_hooks_row_says_what_setup_knows_of_its_tool() {
     let log = Log::default();
-    let hooks_of = |codex: Tool, plugin: Option<&str>| {
+    let hooks_of = |codex: Tool, cannot: bool| {
         let log = Log::default();
-        let mut asked = request("", None);
-        asked.plugin = plugin.map(PathBuf::from);
-        let report = run(
-            &asked,
-            &ports(
-                [
-                    kept("claude", &log, "/bin"),
-                    codex,
-                    kept("agy", &log, "/bin"),
-                ],
-                Timing::Absent,
-            ),
+        let ask = |_: &'static str| {
+            if cannot {
+                Err("cannot write /s".to_owned())
+            } else {
+                Ok(PathBuf::from("/pkg"))
+            }
+        };
+        let ports = ports_with(
+            [
+                kept("claude", &log, "/bin"),
+                codex,
+                kept("agy", &log, "/bin"),
+            ],
+            Timing::Absent,
+            &ask,
         );
-        report.lines[3].clone()
+        report_of(&ports).lines[3].clone()
     };
-    for (codex, plugin, sentence) in [
-        (
-            tool("codex", Way::Off),
-            Some("/pkg"),
-            "the codex step was skipped",
-        ),
+    for (codex, cannot, sentence) in [
+        (tool("codex", Way::Off), false, "the codex step was skipped"),
         (
             tool("codex", missing("codex", true)),
-            Some("/pkg"),
+            false,
             "the codex step was skipped",
         ),
         (
             tool("codex", missing("mine", false)),
-            Some("/pkg"),
+            false,
             "the codex step failed",
         ),
-        (broken("codex", &log), Some("/pkg"), "the codex step failed"),
-        (kept("codex", &log, "/bin"), None, "the codex step failed"),
+        (broken("codex", &log), false, "the codex step failed"),
+        (kept("codex", &log, "/bin"), true, "the codex step failed"),
     ] {
-        let line = hooks_of(codex, plugin);
+        let line = hooks_of(codex, cannot);
         assert_eq!(line.status, Status::Skipped);
         assert_eq!(line.detail, sentence);
     }
+}
+
+fn report_of(ports: &Ports<'_>) -> bilbo_setup::report::Report {
+    run(&request("", None), ports)
+}
+
+#[test]
+fn the_plugin_folder_is_asked_once_for_each_found_tool_and_never_for_another() {
+    let log = Log::default();
+    let asked = RefCell::new(Vec::new());
+    let ask = |step: &'static str| {
+        asked.borrow_mut().push(step);
+        Ok(PathBuf::from("/pkg"))
+    };
+    let ports = ports_with(
+        [
+            kept("claude", &log, "/bin"),
+            tool("codex", Way::Off),
+            tool("agy", missing("agy", true)),
+        ],
+        Timing::Absent,
+        &ask,
+    );
+    let report = report_of(&ports);
+    assert_eq!(*asked.borrow(), ["claude"]);
+    assert_eq!(report.lines[1].status, Status::Kept);
+}
+
+#[test]
+fn a_tool_whose_folder_cannot_be_written_fails_with_the_sentence_and_the_others_go_on() {
+    let log = Log::default();
+    let ask = |step: &'static str| match step {
+        "codex" => Err("cannot write /s/plugin/codex/x: denied".to_owned()),
+        _ => Ok(PathBuf::from("/pkg")),
+    };
+    let ports = ports_with(
+        [
+            kept("claude", &log, "/bin"),
+            found("codex", Some("codex-hooks"), None, Ok(()), "/bin", &log),
+            kept("agy", &log, "/bin"),
+        ],
+        Timing::Absent,
+        &ask,
+    );
+    let report = report_of(&ports);
+    assert_eq!(
+        shown(&report.lines[1..5]),
+        [
+            ("claude", Status::Kept, report.lines[1].detail.clone()),
+            (
+                "codex",
+                Status::Failed,
+                "cannot write /s/plugin/codex/x: denied".to_owned()
+            ),
+            (
+                "codex-hooks",
+                Status::Skipped,
+                "the codex step failed".to_owned()
+            ),
+            ("agy", Status::Kept, report.lines[4].detail.clone()),
+        ]
+    );
+    assert!(
+        log.borrow().iter().all(|entry| !entry.starts_with("codex")),
+        "{:?}",
+        log.borrow()
+    );
 }
 
 #[test]

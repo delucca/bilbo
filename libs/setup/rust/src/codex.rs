@@ -15,6 +15,7 @@ use crate::talk::{Calls, Fault, Talk};
 
 pub const FILE: &str = ".agents/plugins/marketplace.json";
 pub const HOOKS_FILE: &str = "plugins/bilbo/hooks/hooks.json";
+pub const MANIFEST: &str = "plugins/bilbo/.codex-plugin/plugin.json";
 
 fn system_canon(path: &Path) -> Option<PathBuf> {
     fs::canonicalize(path).ok()
@@ -228,6 +229,33 @@ pub fn read_manifest(bytes: &[u8], folder: &Path) -> Result<(), String> {
     }
 }
 
+pub fn read_version(bytes: &[u8], folder: &Path) -> Result<String, String> {
+    let no = |why: &str| format!("no plugin at {}: {MANIFEST} {why}", folder.display());
+    let Ok(Value::Object(file)) = serde_json::from_slice::<Value>(bytes) else {
+        return Err(no("is not the manifest bilbo reads"));
+    };
+    match file.get("version").and_then(Value::as_str) {
+        Some(version) if !version.is_empty() => Ok(version.to_owned()),
+        _ => Err(no("names no version")),
+    }
+}
+
+fn folder_version(folder: &Path) -> Result<String, String> {
+    let path = folder.join(MANIFEST);
+    match read_regular(&path) {
+        Ok(bytes) => read_version(&bytes, folder),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(format!(
+            "no plugin at {}: it holds no {MANIFEST}",
+            folder.display()
+        )),
+        Err(error) => Err(format!(
+            "cannot read {}: {}",
+            path.display(),
+            bilbo_settings::fault::words(&error)
+        )),
+    }
+}
+
 impl Agent for Codex {
     fn step(&self) -> &'static str {
         "codex"
@@ -264,12 +292,13 @@ impl Agent for Codex {
         const MARKETS: [&str; 4] = ["plugin", "marketplace", "list", "--json"];
         const PLUGINS: [&str; 3] = ["plugin", "list", "--json"];
         let package = resolve(folder)?;
+        let version = folder_version(folder)?;
         let words = |args: &[&str]| format!("codex {}", args.join(" "));
         let market = self.listed(&MARKETS)?;
         let marketplace = read_marketplaces(&market, &package.folder, &system_canon)
             .ok_or_else(|| unreadable(&words(&MARKETS), NOT_JSON))?;
         let plugins = self.listed(&PLUGINS)?;
-        let (plugin, other) = read_plugins(&plugins, &package.plugin, &self.version, &system_canon)
+        let (plugin, other) = read_plugins(&plugins, &package.plugin, &version, &system_canon)
             .ok_or_else(|| unreadable(&words(&PLUGINS), NOT_JSON))?;
         Ok(Seen {
             marketplace,
@@ -826,7 +855,7 @@ mod tests {
 
     use super::{
         Over, fault_sentence, held_marketplace, held_plugins, read_hooks, read_keys, read_manifest,
-        read_marketplaces, read_plugins,
+        read_marketplaces, read_plugins, read_version,
     };
     use crate::plugin::{
         Hook, Hooks, Installed, Marketplace, Other, Stale, Standing, forget, trust,
@@ -1093,6 +1122,27 @@ mod tests {
                 said(text),
                 no("takes the plugin bilbo from another folder than ./plugins/bilbo")
             );
+        }
+    }
+
+    #[test]
+    fn the_version_a_tool_lists_is_the_one_the_folders_own_manifest_names() {
+        let folder = Path::new(PKG);
+        let said = |text: &str| read_version(text.as_bytes(), folder);
+        assert_eq!(
+            said(r#"{"name":"bilbo","version":"1.0.0-rc.1"}"#),
+            Ok("1.0.0-rc.1".to_owned())
+        );
+        let file = "plugins/bilbo/.codex-plugin/plugin.json";
+        let no = |why: &str| Err(format!("no plugin at {PKG}: {file} {why}"));
+        assert_eq!(said("nope"), no("is not the manifest bilbo reads"));
+        assert_eq!(said(r#"[]"#), no("is not the manifest bilbo reads"));
+        for text in [
+            r#"{"name":"bilbo"}"#,
+            r#"{"version":3}"#,
+            r#"{"version":""}"#,
+        ] {
+            assert_eq!(said(text), no("names no version"), "{text}");
         }
     }
 

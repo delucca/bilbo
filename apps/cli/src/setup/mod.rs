@@ -1,4 +1,5 @@
 pub mod answers;
+pub mod carried;
 pub mod draw;
 pub mod drive;
 pub mod folders;
@@ -356,15 +357,28 @@ fn taken_out(
         keys,
         service,
     });
+    let layout = settings.layout();
+    let mut said = Vec::new();
+    for line in &report.lines {
+        if texts::TOOLS.contains(&line.step)
+            && matches!(line.status, Status::Removed | Status::Absent)
+            && let Err(sentence) = carried::clear(&layout, line.step)
+        {
+            said.push(Message::warning(&sentence));
+        }
+    }
     let failed = view::failed(&report, true);
     let rows = report.clone();
     let mut outcome = Outcome::new(view::rows(&report, &crate::console::view::View::PLAIN))
         .with_human(move |view| view::rows(&rows, view))
         .on_every_terminal();
-    if let Some(message) = failed {
-        outcome = outcome
-            .with_diagnostics(vec![message])
-            .with_exit(Exit::Refused);
+    let refused = failed.is_some();
+    said.extend(failed);
+    if !said.is_empty() {
+        outcome = outcome.with_diagnostics(said);
+    }
+    if refused {
+        outcome = outcome.with_exit(Exit::Refused);
     }
     outcome
 }
@@ -612,15 +626,6 @@ fn steps_of(
         .program
         .as_ref()
         .and_then(|program| fs::canonicalize(program).ok());
-    let package = match &plugin.value {
-        Some(folder) => Some(canonical_or_given(folder.clone())),
-        None => own
-            .as_deref()
-            .and_then(Path::parent)
-            .and_then(Path::parent)
-            .map(|prefix| canonical_or_given(prefix.join("share/bilbo"))),
-    };
-
     let section = settings.setup_timer.clone();
     let tools = tools_of(
         found,
@@ -639,8 +644,6 @@ fn steps_of(
     };
 
     let request = Request {
-        plugin: package,
-        plugin_key: SETUP_PLUGIN.about.name,
         program: own,
         logs,
         variables: carried.clone(),
@@ -657,11 +660,18 @@ fn steps_of(
         said: Rc::clone(&said),
         made,
     };
+    let layout = settings.layout();
+    let chosen = plugin.value.clone().map(canonical_or_given);
+    let placed = |step: &'static str| match &chosen {
+        Some(folder) => Ok(folder.clone()),
+        None => carried::place(&layout, step),
+    };
     let ports = Ports {
         notes: Box::new(keeper),
         tools,
         scheduler,
         starting,
+        plugin: &placed,
     };
     let report = steps::run(&request, &ports);
     drop(ports);

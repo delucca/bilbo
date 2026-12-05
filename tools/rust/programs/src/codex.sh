@@ -312,6 +312,17 @@ elif [ "$1 $2 $3" = "plugin add bilbo@bilbo" ] && [ "$4" = "--json" ] && [ $# -e
   if [ -z "$v" ]; then refused 'plugin bilbo@bilbo not found: no marketplace bilbo'; fi
   put installed on
   put from "$v/plugins/bilbo"
+  mf="$v/plugins/bilbo/.codex-plugin/plugin.json"
+  if [ -f "$mf" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in
+        *'"version"'*:*)
+          t=${line#*'"version"'}; t=${t#*:}; t=${t#*\"}
+          put version "${t%%\"*}"
+          break;;
+      esac
+    done < "$mf"
+  fi
   if has bring; then val bring; put also "$v"; fi
   val version; if [ -z "$v" ]; then v=0.0.0; fi
   after add

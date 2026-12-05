@@ -29,9 +29,14 @@ bilbo_rust_test(
         "//libs/entries/rust:session_fixtures",
     ],
     crate_root = "cli.rs",
-    data = ["//apps/cli:bilbo"],
+    data = [
+        "//:.claude-plugin/marketplace.json",
+        "//:plugin",
+        "//apps/cli:bilbo",
+    ],
     env = {
         "BILBO": "$(rlocationpath //apps/cli:bilbo)",
+        "PLUGIN_ANCHOR": "$(rlocationpath //:.claude-plugin/marketplace.json)",
     },
     layer = "e2e",
     lint_config = "//apps/cli:lints",

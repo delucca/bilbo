@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -165,12 +166,22 @@ impl World {
         fs::hard_link(&real, &program)
             .or_else(|_| fs::copy(&real, &program).map(|_| ()))
             .expect("a copy of the binary");
-        plugin_folder(&folder.join("share/bilbo")).expect("a plugin folder");
         program
     }
 
-    fn share(&self, label: &str) -> PathBuf {
-        self.scratch.dir.join(label).join("share/bilbo")
+    fn plugin(&self, label: &str) -> PathBuf {
+        let folder = self.scratch.dir.join(label);
+        plugin_folder(&folder).expect("a plugin folder");
+        folder
+    }
+
+    fn copies(&self) -> PathBuf {
+        self.scratch.dir.join("state/bilbo/plugin")
+    }
+
+    fn setup_plugin(&self, program: &Path, folder: &Path) -> Run {
+        let folder = folder.display().to_string();
+        self.run_with(program, &["setup", "--plugin", &folder], &[])
     }
 
     fn run_with(&self, program: &Path, args: &[&str], extra: &[(&str, &str)]) -> Run {
@@ -560,19 +571,17 @@ fn list_of(world: &World, tool: &str, args: &[&str]) -> String {
 }
 
 #[test]
-fn a_run_from_another_package_updates_the_plugins_and_the_timers() {
-    let world = World::new("setup-another-package");
-    let first = world.package("one");
-    let second = world.package("two");
-    let skill = world
-        .share("two")
-        .join("plugins/bilbo/skills/recall/SKILL.md");
+fn another_plugin_folder_updates_the_plugins_and_leaves_the_timers() {
+    let world = World::new("setup-another-plugin-folder");
+    let program = world.bin.clone();
+    let two = world.plugin("two");
+    let skill = two.join("plugins/bilbo/skills/recall/SKILL.md");
     let text = fs::read_to_string(&skill).expect("a skill");
     fs::write(&skill, format!("{text}One more line.\n")).expect("a changed skill");
-    assert_eq!(world.setup(&first).code, 0);
-    let run = world.setup(&second);
+    assert_eq!(world.setup(&program).code, 0);
+    let one = world.fixture.clone();
+    let run = world.setup_plugin(&program, &two);
     assert_eq!(run.code, 0, "{}", run.stderr);
-    let (one, two) = (world.share("one"), world.share("two"));
     assert_eq!(
         statuses(&run),
         [
@@ -581,8 +590,8 @@ fn a_run_from_another_package_updates_the_plugins_and_the_timers() {
             ("codex".to_owned(), "updated".to_owned()),
             ("codex-hooks".to_owned(), "kept".to_owned()),
             ("agy".to_owned(), "updated".to_owned()),
-            ("refresh-timer".to_owned(), "updated".to_owned()),
-            ("derive-timer".to_owned(), "updated".to_owned()),
+            ("refresh-timer".to_owned(), "kept".to_owned()),
+            ("derive-timer".to_owned(), "kept".to_owned()),
         ]
     );
     let details: Vec<String> = rows(&run)
@@ -602,12 +611,6 @@ fn a_run_from_another_package_updates_the_plugins_and_the_timers() {
         "{}",
         details[4]
     );
-    assert!(details[5].contains("; its unit differed"), "{}", details[5]);
-    for verb in ["refresh", "derive"] {
-        let text = world.unit_text(verb);
-        assert!(text.contains(&second.display().to_string()), "{verb}");
-        assert!(!text.contains(&first.display().to_string()), "{verb}");
-    }
     let plugin = two.join("plugins/bilbo").display().to_string();
     let decoded = |tool: &str, args: &[&str]| -> serde_json::Value {
         serde_json::from_str(&list_of(&world, tool, args)).expect("a list that is JSON")
@@ -662,6 +665,391 @@ fn a_run_from_another_package_updates_the_plugins_and_the_timers() {
     assert_eq!(ours.len(), 1, "{agy}");
     assert_eq!(ours[0]["path"], plugin.as_str(), "{agy}");
     assert_eq!(agy.as_array().expect("a list").len(), 1, "{agy}");
+}
+
+#[test]
+fn a_run_from_another_package_moves_the_timers_and_keeps_the_copies() {
+    let world = World::new("setup-another-package");
+    let first = world.package("one");
+    let second = world.package("two");
+    assert_eq!(world.setup(&first).code, 0);
+    let before = ["claude", "codex", "agy"].map(|tool| world.copy_of(tool));
+    let run = world.setup(&second);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        statuses(&run),
+        [
+            ("notes".to_owned(), "kept".to_owned()),
+            ("claude".to_owned(), "kept".to_owned()),
+            ("codex".to_owned(), "kept".to_owned()),
+            ("codex-hooks".to_owned(), "kept".to_owned()),
+            ("agy".to_owned(), "kept".to_owned()),
+            ("refresh-timer".to_owned(), "updated".to_owned()),
+            ("derive-timer".to_owned(), "updated".to_owned()),
+        ]
+    );
+    let details: Vec<String> = rows(&run)
+        .into_iter()
+        .map(|(_, _, detail)| detail)
+        .collect();
+    assert!(details[5].contains("; its unit differed"), "{}", details[5]);
+    for verb in ["refresh", "derive"] {
+        let text = world.unit_text(verb);
+        assert!(text.contains(&second.display().to_string()), "{verb}");
+        assert!(!text.contains(&first.display().to_string()), "{verb}");
+    }
+    let after = ["claude", "codex", "agy"].map(|tool| world.copy_of(tool));
+    assert_eq!(before, after);
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Bazel names the plugin's anchor file through PLUGIN_ANCHOR"
+)]
+fn repo_root() -> PathBuf {
+    match std::env::var("PLUGIN_ANCHOR") {
+        Ok(anchor) => {
+            let runfiles = runfiles::Runfiles::create().expect("runfiles");
+            runfiles
+                .rlocation(anchor)
+                .expect("the anchor is in the runfiles")
+                .parent()
+                .and_then(Path::parent)
+                .expect("the repo's root")
+                .to_path_buf()
+        }
+        Err(_) => Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    }
+}
+
+fn files_under(base: &Path, at: &Path, found: &mut Vec<(String, Vec<u8>)>) {
+    let mut entries: Vec<_> = fs::read_dir(base.join(at))
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            files_under(
+                base,
+                path.strip_prefix(base).expect("under the base"),
+                found,
+            );
+        } else {
+            let name = path.strip_prefix(base).expect("under the base");
+            found.push((
+                name.to_string_lossy().into_owned(),
+                fs::read(&path).expect("a file"),
+            ));
+        }
+    }
+}
+
+fn plugin_files(base: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    for folder in [".agents/plugins", ".claude-plugin", "plugins"] {
+        files_under(base, Path::new(folder), &mut found);
+    }
+    found.sort();
+    found
+}
+
+impl World {
+    fn alone(&self) -> PathBuf {
+        let folder = scratch_folder(self, "alone");
+        let program = folder.join("bilbo");
+        let real = fs::canonicalize(binary()).expect("the binary");
+        fs::copy(real, &program).expect("a copy of the binary");
+        program
+    }
+
+    fn copy_of(&self, tool: &str) -> PathBuf {
+        let held: Vec<PathBuf> = fs::read_dir(self.copies().join(tool))
+            .expect("a tool's folder")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        assert_eq!(held.len(), 1, "{held:?}");
+        held.into_iter().next().expect("a copy")
+    }
+}
+
+#[test]
+fn a_binary_alone_installs_the_plugin_it_carries_and_a_second_run_keeps_it() {
+    let world = World::new("setup-carried");
+    let program = world.alone();
+    let run = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        statuses(&run),
+        STEPS
+            .iter()
+            .map(|step| ((*step).to_owned(), "installed".to_owned()))
+            .collect::<Vec<_>>()
+    );
+    let details: Vec<String> = rows(&run)
+        .into_iter()
+        .map(|(_, _, detail)| detail)
+        .collect();
+    let (claude, codex, agy) = (
+        world.copy_of("claude"),
+        world.copy_of("codex"),
+        world.copy_of("agy"),
+    );
+    for (tool, folder) in [("claude", &claude), ("codex", &codex), ("agy", &agy)] {
+        let id = folder.file_name().expect("an id").to_string_lossy();
+        assert_eq!(id.len(), 16, "{tool}");
+        assert!(id.bytes().all(|byte| byte.is_ascii_hexdigit()), "{tool}");
+        assert_eq!(folder.parent(), Some(world.copies().join(tool).as_path()));
+        assert_eq!(plugin_files(folder), plugin_files(&repo_root()), "{tool}");
+    }
+    assert_eq!(
+        details[1],
+        format!("{MARKETPLACE_ID} from {}", claude.display())
+    );
+    assert_eq!(
+        details[2],
+        format!("{MARKETPLACE_ID} from {}", codex.display())
+    );
+    assert_eq!(details[4], format!("bilbo from {}", agy.display()));
+    let listed = list_of(
+        &world,
+        "claude",
+        &["plugin", "marketplace", "list", "--json"],
+    );
+    assert!(listed.contains(&claude.display().to_string()), "{listed}");
+    let listed = list_of(
+        &world,
+        "codex",
+        &["plugin", "marketplace", "list", "--json"],
+    );
+    assert!(listed.contains(&codex.display().to_string()), "{listed}");
+    let listed = list_of(&world, "agy", &["plugin", "list", "--json"]);
+    assert!(listed.contains(&agy.display().to_string()), "{listed}");
+
+    let inodes = |folders: [&Path; 3]| -> Vec<u64> {
+        folders
+            .iter()
+            .map(|folder| fs::metadata(folder).expect("a copy").ino())
+            .collect()
+    };
+    let before = inodes([&claude, &codex, &agy]);
+    let again = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert_eq!(
+        statuses(&again),
+        STEPS
+            .iter()
+            .map(|step| ((*step).to_owned(), "kept".to_owned()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(inodes([&claude, &codex, &agy]), before);
+}
+
+#[test]
+fn setup_deletes_no_copy_after_a_kept_an_updated_or_a_failed_row() {
+    let world = World::new("setup-older-copies");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let current = ["claude", "codex", "agy"].map(|tool| world.copy_of(tool));
+    let older = ["claude", "codex", "agy"].map(|tool| {
+        let older = world.copies().join(tool).join("0123456789abcdef");
+        fs::create_dir_all(older.join("inside")).expect("an older copy");
+        older
+    });
+    let held = || {
+        for folder in current.iter().chain(&older) {
+            assert!(folder.is_dir(), "{} is gone", folder.display());
+        }
+    };
+    let kept = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(found_status(&kept, "claude"), "kept");
+    held();
+    world
+        .programs
+        .set("claude", "plugin", "off")
+        .expect("turned off");
+    world
+        .programs
+        .fail("claude", "install", Fail::Exit("boom"), false)
+        .expect("marked");
+    let failed = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(failed.code, 1);
+    assert_eq!(found_status(&failed, "claude"), "failed");
+    held();
+    world.programs.unfail("claude", "install").expect("lifted");
+    let updated = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(updated.code, 0, "{}", updated.stderr);
+    assert_eq!(found_status(&updated, "claude"), "installed");
+    held();
+}
+
+#[test]
+fn a_chosen_plugin_folder_after_a_carried_install_touches_no_copy() {
+    let world = World::new("setup-chosen-after-carried");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let copies = ["claude", "codex", "agy"].map(|tool| world.copy_of(tool));
+    let run = world.setup_plugin(&program, &world.fixture);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    for tool in ["claude", "codex", "agy"] {
+        assert_eq!(found_status(&run, tool), "updated", "{tool}");
+    }
+    assert!(copies.iter().all(|copy| copy.is_dir()));
+}
+
+#[test]
+fn a_chosen_folder_that_is_a_copy_setup_wrote_is_read_and_stays() {
+    let world = World::new("setup-chosen-is-a-copy");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let claude = world.copy_of("claude");
+    let run = world.setup_plugin(&program, &claude);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(claude.join(".claude-plugin/marketplace.json").is_file());
+    let listed = list_of(
+        &world,
+        "claude",
+        &["plugin", "marketplace", "list", "--json"],
+    );
+    assert!(listed.contains(&claude.display().to_string()), "{listed}");
+    let again = world.setup_plugin(&program, &claude);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert!(claude.is_dir());
+}
+
+#[test]
+fn a_chosen_plugin_folder_writes_no_copy() {
+    let world = World::new("setup-chosen-no-copy");
+    let run = world.setup(&world.bin.clone());
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!world.copies().exists());
+}
+
+#[test]
+fn a_removal_takes_the_copies_of_removed_tools_and_keeps_a_tool_kept_off() {
+    let world = World::new("setup-remove-copies");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let agy = world.copy_of("agy");
+    let run = world.run_with(
+        &program,
+        &["setup", "--remove"],
+        &[("BILBO_SETUP_AGY_ENABLED", "false")],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!world.copies().join("claude").exists());
+    assert!(!world.copies().join("codex").exists());
+    assert!(agy.is_dir(), "a tool kept off keeps its copy");
+    let run = world.run_with(&program, &["setup", "--remove"], &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(!world.copies().exists());
+}
+
+#[test]
+fn a_removal_that_fails_a_tool_keeps_its_copy() {
+    let world = World::new("setup-remove-failed");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let codex = world.copy_of("codex");
+    world
+        .programs
+        .fail("codex", "remove", Fail::Exit("boom"), false)
+        .expect("marked");
+    let run = world.run_with(&program, &["setup", "--remove"], &[]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert_eq!(found_status(&run, "codex"), "failed");
+    assert!(codex.is_dir(), "the copy Codex still lists stays");
+    assert!(!world.copies().join("claude").exists());
+    assert!(!world.copies().join("agy").exists());
+}
+
+#[test]
+fn a_removal_that_finds_nothing_to_remove_still_deletes_a_copy_left_behind() {
+    let world = World::new("setup-remove-absent");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    assert_eq!(
+        world.run_with(&program, &["setup", "--remove"], &[]).code,
+        0
+    );
+    assert!(!world.copies().exists());
+    let left = world.copies().join("claude/0123456789abcdef");
+    fs::create_dir_all(&left).expect("a copy left behind");
+    for private in [world.copies(), world.copies().join("claude")] {
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("a mode");
+    }
+    let run = world.run_with(&program, &["setup", "--remove"], &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(found_status(&run, "claude"), "absent");
+    assert!(!world.copies().exists());
+}
+
+#[test]
+fn a_link_where_a_copy_goes_fails_the_row_and_the_removal_warns_and_touches_nothing_behind_it() {
+    let world = World::new("setup-link-at-copy");
+    let program = world.alone();
+    assert_eq!(world.run_with(&program, &["setup"], &[]).code, 0);
+    let outside = world.scratch.dir.join("outside");
+    fs::create_dir_all(outside.join("keep")).expect("outside");
+    fs::write(outside.join("keep/file"), "x").expect("a file");
+    let link = world.copies().join("claude");
+    fs::remove_dir_all(&link).expect("the copy goes");
+    std::os::unix::fs::symlink(&outside, &link).expect("a link");
+
+    let run = world.run_with(&program, &["setup"], &[]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    let claude = rows(&run)
+        .into_iter()
+        .find(|(step, _, _)| step == "claude")
+        .expect("a row");
+    assert_eq!(claude.1, "failed");
+    assert!(
+        claude
+            .2
+            .starts_with(&format!("cannot write {}", link.display())),
+        "{}",
+        claude.2
+    );
+    assert_eq!(fs::read_dir(&outside).expect("outside").count(), 1);
+
+    let run = world.run_with(&program, &["setup", "--remove"], &[]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(found_status(&run, "claude"), "removed");
+    assert!(
+        run.stderr
+            .contains(&format!("cannot delete {}", link.display())),
+        "{}",
+        run.stderr
+    );
+    assert!(outside.join("keep/file").is_file());
+}
+
+#[test]
+fn a_chosen_plugin_folder_whose_codex_manifest_names_another_version_is_installed_then_kept() {
+    let world = World::new("setup-chosen-version");
+    let program = world.bin.clone();
+    let other = world.plugin("other");
+    let manifest = other.join("plugins/bilbo/.codex-plugin/plugin.json");
+    fs::write(
+        &manifest,
+        "{\n  \"name\": \"bilbo\",\n  \"version\": \"9.9.9\"\n}\n",
+    )
+    .expect("a manifest");
+    let first = world.setup_plugin(&program, &other);
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert_eq!(found_status(&first, "codex"), "installed");
+    let again = world.setup_plugin(&program, &other);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert_eq!(found_status(&again, "codex"), "kept");
+    fs::write(&manifest, "{\n  \"name\": \"bilbo\"\n}\n").expect("a manifest");
+    let none = world.setup_plugin(&program, &other);
+    assert_eq!(none.code, 1);
+    let codex = rows(&none)
+        .into_iter()
+        .find(|(step, _, _)| step == "codex")
+        .expect("a row");
+    assert_eq!(codex.1, "failed");
+    assert!(codex.2.ends_with("names no version"), "{}", codex.2);
 }
 
 #[test]
@@ -1172,20 +1560,19 @@ fn setup_names_nothing_that_is_not_bilbos() {
     audit_names(&plain, &[plain.fixture.display().to_string()], false);
 
     let pair = World::new("setup-names-pair");
-    let first = pair.package("one");
-    let second = pair.package("two");
-    let skill = pair
-        .share("two")
-        .join("plugins/bilbo/skills/recall/SKILL.md");
+    let program = pair.bin.clone();
+    let second = pair.plugin("two");
+    let skill = second.join("plugins/bilbo/skills/recall/SKILL.md");
     let text = fs::read_to_string(&skill).expect("a skill");
     fs::write(&skill, format!("{text}One more line.\n")).expect("a changed skill");
-    assert_eq!(pair.setup(&first).code, 0);
-    assert_eq!(pair.setup(&second).code, 0);
+    let moved = pair.package("two-bin");
+    assert_eq!(pair.setup(&program).code, 0);
+    assert_eq!(pair.setup_plugin(&moved, &second).code, 0);
     audit_names(
         &pair,
         &[
-            pair.share("one").display().to_string(),
-            pair.share("two").display().to_string(),
+            pair.fixture.display().to_string(),
+            second.display().to_string(),
         ],
         true,
     );
@@ -1578,10 +1965,10 @@ fn a_second_removal_changes_nothing() {
 #[test]
 fn a_removal_takes_out_a_plugin_from_another_folder_and_one_turned_off() {
     let world = World::new("setup-remove-elsewhere");
-    let first = world.package("one");
-    let run = world.run_with(&first, &["setup"], &[]);
+    let other = world.plugin("other");
+    let run = world.setup_plugin(&world.bin, &other);
     assert_eq!(run.code, 0, "{}", run.stderr);
-    fs::remove_dir_all(world.share("one")).expect("the package's folder is gone");
+    fs::remove_dir_all(&other).expect("the plugin's folder is gone");
     world
         .programs
         .set("claude", "plugin", "off")
@@ -2035,6 +2422,48 @@ fn a_person_walks_the_screens_and_setup_does_as_answered() {
             "plugin list --json".to_owned()
         ]
     );
+}
+
+#[test]
+fn a_person_who_names_no_plugin_folder_gets_the_carried_copies() {
+    let world = World::new("setup-pty-carried");
+    world.furnish();
+    let plan = walk_plan();
+    let talk = world.talk_in(&["setup"], &[], keyed(&plan), PERSON);
+    assert_eq!(
+        (talk.code, talk.signal),
+        (Some(0), None),
+        "{}",
+        talk.terminal
+    );
+    let (claude, agy) = (world.copy_of("claude"), world.copy_of("agy"));
+    let found = rows_of(&talk.piped);
+    let detail = |step: &str| {
+        found
+            .iter()
+            .find(|(name, _, _)| name == step)
+            .expect("a row")
+            .clone()
+    };
+    assert_eq!(
+        detail("claude"),
+        (
+            "claude".to_owned(),
+            "installed".to_owned(),
+            format!("{MARKETPLACE_ID} from {}", claude.display())
+        )
+    );
+    assert_eq!(
+        detail("agy"),
+        (
+            "agy".to_owned(),
+            "installed".to_owned(),
+            format!("bilbo from {}", agy.display())
+        )
+    );
+    assert_eq!(detail("codex").1, "skipped");
+    assert!(!world.copies().join("codex").exists());
+    assert_eq!(plugin_files(&claude), plugin_files(&repo_root()));
 }
 
 const KEY: &str = "sk-test-PLUM-7391";
