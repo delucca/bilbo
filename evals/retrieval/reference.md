@@ -1247,8 +1247,8 @@ and pack 2,500 tokens of chunks and 1,500 of notes: 4,000 in all, as every row. 
 recall's two defaults and was fixed before the rows were judged. It is not blind to these questions: of three splits
 of 4,000 that a count with no judge tried on them on 2026-11-19, it was the best, by under a point.
 
-bilbo 1.0.0 is the label of the release `next` became: these rows are of `next` at `2f1ce86`, whose binary says
-`bilbo 0.0.0`. bm25's row is of 2026-12-01 so that bilbo has a row judged
+The rows labelled bilbo 1.0.0 are of a build of `2f1ce86`, which says `bilbo 0.0.0`: the version was set 43 commits
+later, at the tag `v1.0.0`. bm25's row is of 2026-12-01 so that bilbo has a row judged
 beside it: the same published store and search as its row of 2026-11-05, which is in [History](#history).
 
 ### The judge
