@@ -316,11 +316,11 @@ mod tests {
             stemmed(&["https", "docs", "rs", "tantivy", "0", "27", "0"])
         );
         assert_eq!(
-            label_words("20261107T141906Z--bilbo-recall__personal"),
-            stemmed(&["20261107t141906z", "bilbo", "recall", "personal"])
+            label_words("20260101T120000Z--garden-plans__home"),
+            stemmed(&["20260101t120000z", "garden", "plans", "home"])
         );
         assert_eq!(label_words("x_y"), stemmed(&["x", "y"]));
-        assert_eq!(label_words("Bilbo.NEXT"), stemmed(&["bilbo", "next"]));
+        assert_eq!(label_words("Garden.SHED"), stemmed(&["garden", "shed"]));
         assert!(label_words("\u{2026}").is_empty());
     }
 
