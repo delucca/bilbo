@@ -1,4 +1,6 @@
+#[cfg(target_os = "macos")]
 use std::fs;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 
 const PLIST: &str =
@@ -62,6 +64,7 @@ fn the_launchd_job_runs_refresh_every_10_minutes() {
     );
 }
 
+#[cfg(target_os = "macos")]
 #[expect(
     clippy::disallowed_methods,
     reason = "Bazel gives each test its scratch folder in TEST_TMPDIR"

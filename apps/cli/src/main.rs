@@ -76,9 +76,10 @@ fn persons_terminal(err: &view::View) -> Option<std::rc::Rc<dyn Terminal>> {
         if !rustix::termios::isatty(fd) {
             return None;
         }
+        // dev_t is i32 on macOS and u64 on Linux: both widen to i128.
         fstat(fd)
             .ok()
-            .and_then(|stat| u64::try_from(stat.st_rdev).ok())
+            .and_then(|stat| u64::try_from(i128::from(stat.st_rdev)).ok())
     };
     let agent = view::AGENT_MARKERS
         .into_iter()

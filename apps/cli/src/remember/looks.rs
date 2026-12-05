@@ -98,7 +98,7 @@ pub struct Judged {
 }
 
 fn dated(found: &rustix::fs::Stat) -> SystemTime {
-    let part = Duration::from_nanos(u64::try_from(found.st_mtime_nsec).unwrap_or(0));
+    let part = Duration::new(0, u32::try_from(found.st_mtime_nsec).unwrap_or(0));
     match u64::try_from(found.st_mtime) {
         Ok(seconds) => UNIX_EPOCH + Duration::from_secs(seconds) + part,
         Err(_) => UNIX_EPOCH - Duration::from_secs(found.st_mtime.unsigned_abs()) + part,

@@ -728,8 +728,8 @@ fn a_log_that_is_a_link_or_no_regular_file_fails_before_anything_is_loaded() {
 struct Umask(rustix::fs::Mode);
 
 impl Umask {
-    fn set(mask: u32) -> Umask {
-        let mode = rustix::fs::Mode::from_bits_truncate(mask.try_into().expect("a mask"));
+    fn set(mask: rustix::fs::RawMode) -> Umask {
+        let mode = rustix::fs::Mode::from_bits_truncate(mask);
         Umask(rustix::process::umask(mode))
     }
 }
