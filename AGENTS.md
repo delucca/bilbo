@@ -209,6 +209,7 @@
 
 - `.github/workflows/ci.yml` runs `verify` and `nix` on Linux, and main's ruleset requires both by those names: a renamed job blocks every pull request. `release.rs` holds every action of every workflow to a commit.
 - A test's script runs under `/bin/sh`, which is dash on Linux: there a background job's standard input is `/dev/null` before its own redirections, so `<&0` hands on `/dev/null`. Save standard input on another descriptor first (`exec 4<&0`, then `<&4`).
+- `.github/workflows/audit.yml` runs `cargo-audit` from the flake's nixpkgs, daily and when `Cargo.lock` changes, over `.cargo/audit.toml` (by hand: `nix shell --inputs-from . nixpkgs#cargo-audit --command cargo-audit audit`): an advisory with no fix is ignored there by id, with its reason. It also fails when the yanked check did not run, on the three messages cargo-audit 0.22.2 prints for it: a bump of the nixpkgs pin checks that they still read so. It is not a required check, since most pull requests never run it.
 
 ## Nix
 
