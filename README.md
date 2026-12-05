@@ -1,7 +1,7 @@
 # bilbo
 
 <p align="center">
-  <img src="docs/assets/bilbo-readme.png" width="600" alt="bilbo: durable memory for coding agents. A librarian hands a saved note to a coding robot asking, &quot;Didn't we fix this?&quot;">
+  <img src="docs/assets/bilbo-readme.png" width="100%" alt="A coding robot scratches its head and asks, &quot;Didn't we fix this?&quot;, while a small librarian under a huge pack of notebooks hands it a note.">
 </p>
 
 <p align="center"><strong>Your agent has been here before. bilbo kept the notes.</strong></p>
