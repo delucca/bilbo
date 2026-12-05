@@ -54,25 +54,17 @@ Asked about the fix, the agent loads the plugin's `recall` skill, runs `bilbo re
 
 ## Install and set up
 
-You need Nix with flakes, on `aarch64-darwin`, `aarch64-linux` or `x86_64-linux`. There is no installer and no release binary yet.
-
 If the machine has bilbo 0.20, read [Coming from 0.20](docs/install.md#coming-from-020) before you switch: this bilbo is another program with the same name.
 
-**1. Try it** without installing anything. It prints the version:
+**1. Install it.** On macOS on Apple silicon, or on Linux on x86_64 or arm64 with glibc 2.35 or newer (with Nix or on NixOS, [use the flake](docs/install.md#try-it-with-nix)), this installs the prerelease 1.0.0-rc.1:
 
 ```sh
-nix run github:delucca/bilbo/next -- --version
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/download/v1.0.0-rc.1/bilbo-installer.sh | sh
 ```
 
-**2. Install it** into your Nix profile:
+It puts one file, `bilbo`, in `~/.local/bin`, or in `$XDG_BIN_HOME` when that is set. bilbo carries its plugin, so there is nothing else to install. [Install](docs/install.md) has what the installer writes, Nix and home-manager, a build from source, upgrading and removing.
 
-```sh
-nix profile install github:delucca/bilbo/next
-```
-
-Newer Nix calls this verb `add`; 2.34 still takes `install`, with a warning. [Install](docs/install.md) has the flake input and the home-manager module, a build from source, upgrading and removing.
-
-**3. Run setup**, at a terminal:
+**2. Run setup**, in a new terminal:
 
 ```sh
 bilbo setup
@@ -80,13 +72,13 @@ bilbo setup
 
 It asks which tools bilbo should work with, whether to search Markdown notes you already keep, and whether a model should write notes about your sessions, each only while you have not settled it. Then it lists what it will do, and it saves and installs nothing until you answer Yes. After the Yes it adds the plugin to the tools you chose, by default makes a notes folder for your agents, and installs two timers. One checks for new sessions and for changes in your notes folders, every 10 minutes by default. The other runs AI notes, and its runs send nothing while AI notes are off. [Set up bilbo](docs/guides/setup.md) walks through the screens.
 
-**4. Keep what you already have.** The timer's first pass comes 10 minutes after setup by default. To search your earlier sessions before that, run a pass yourself. A first pass over many sessions can take minutes.
+**3. Keep what you already have.** The timer's first pass comes 10 minutes after setup by default. To search your earlier sessions before that, run a pass yourself. A first pass over many sessions can take minutes.
 
 ```sh
 bilbo refresh
 ```
 
-**5. Start a new session** in Claude Code, Codex or Antigravity, and ask it `What do we know about <topic>?`.
+**4. Start a new session** in Claude Code, Codex or Antigravity, and ask it `What do we know about <topic>?`.
 
 Run `bilbo setup` again after you upgrade bilbo. `bilbo setup --remove` undoes setup and leaves your notes, your config and the store: [Remove bilbo](docs/install.md#remove-bilbo) says what it takes out and what it can miss.
 

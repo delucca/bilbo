@@ -18,6 +18,20 @@ Cause: a step that fails part way puts nothing back, and its row names what fail
 
 Fix: mend what the row names, then run `bilbo setup` again. The next `bilbo setup` looks and goes on from what it finds. [The steps](reference/commands.md#the-steps) says what each step sees to.
 
+### A copy of the plugin cannot be written or deleted
+
+A tool's row says `failed` with a sentence like the first one below, and `bilbo setup --remove` prints a warning like the second or the third on standard error:
+
+```text
+claude	failed	cannot write /home/me/.local/state/bilbo/plugin/claude/6c296ac01b6fcd16: permission denied
+bilbo: cannot delete /home/me/.local/state/bilbo/plugin/codex: it is not a folder
+bilbo: /home/me/.local/state/bilbo/plugin is not a private folder of this user
+```
+
+Cause: setup writes the plugin it carries for each tool under `plugin/<tool>` in the state folder. It refuses a `plugin` or a `plugin/<tool>` that is a link, is not a folder, or is not private to this user, and it writes and deletes nothing through one. A failed write fails that tool's row alone. Setup deletes no copy. Only `bilbo setup --remove` does, and its failed delete is a warning that changes no row and no exit code.
+
+Fix: make the folder in the sentence a real folder of mode 0700 that this user owns, or move what is there away, then run `bilbo setup` again. [The steps](reference/commands.md#the-steps) says when a copy is written and deleted.
+
 ### A tool is skipped or not found
 
 Cause: a tool whose program is not on `PATH` is `skipped` while its key is at the default, and `failed` when you named the program. A tool you switched off with `setup.<tool>.enabled = false` is `skipped` too.

@@ -120,10 +120,10 @@ It prints seven rows, the fields apart by tabs. This is an example from bilbo's 
 
 ```text
 notes	installed	made /home/me/.local/share/bilbo/notes and followed it in /home/me/.config/bilbo/config.toml, after the default follows it would replace
-claude	installed	bilbo@bilbo from /opt/bilbo/share/bilbo
-codex	installed	bilbo@bilbo from /opt/bilbo/share/bilbo
+claude	installed	bilbo@bilbo from /home/me/.local/state/bilbo/plugin/claude/6c296ac01b6fcd16
+codex	installed	bilbo@bilbo from /home/me/.local/state/bilbo/plugin/codex/6c296ac01b6fcd16
 codex-hooks	installed	Codex trusts 2 hooks of bilbo@bilbo
-agy	installed	bilbo from /opt/bilbo/share/bilbo
+agy	installed	bilbo from /home/me/.local/state/bilbo/plugin/agy/6c296ac01b6fcd16
 refresh-timer	installed	every 10m, log /home/me/.local/state/bilbo/timer/refresh.log
 derive-timer	installed	every 30m, log /home/me/.local/state/bilbo/timer/derive.log; derive.enabled is false in the config and the unit
 ```

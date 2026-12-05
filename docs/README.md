@@ -5,7 +5,7 @@ These pages help you install bilbo, use it with your agent and look up the detai
 ## Start
 
 - [Getting started](getting-started.md): install, set up, keep something, find it again and see your agent use it
-- [Install](install.md): Nix, home-manager, a build from source, coming from 0.20, upgrading and removing
+- [Install](install.md): the installer, Nix, home-manager, a build from source, coming from 0.20, upgrading and removing
 - [Troubleshooting](troubleshooting.md): find a message, then its cause and what to do
 
 ## Guides

@@ -1,18 +1,30 @@
 # Install
 
-This page shows how to get bilbo on a machine, upgrade it and remove it. It covers the Nix flake and a build from source. After you install, run `bilbo setup` ([Set up bilbo](guides/setup.md)).
+This page shows how to get bilbo on a machine, upgrade it and remove it. It covers the installer, the Nix flake and a build from source. After you install, run `bilbo setup` ([Set up bilbo](guides/setup.md)).
 
 ## What you need
 
-You need Nix with flakes. The flake builds for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`.
+The installer needs macOS on Apple silicon, or Linux on x86_64 or arm64 with glibc 2.35 or newer. On NixOS, use the flake. bilbo has no build for an Intel Mac.
 
-The package holds the `bilbo` program and, beside it, the plugin that `bilbo setup` installs.
-
-To keep a PDF, the machine needs the program `pages.pdf.program` names, `pdftotext` by default: the package brings none.
+To keep a PDF, the machine needs the program `pages.pdf.program` names, `pdftotext` by default: bilbo brings none.
 
 Claude Code, Codex and Antigravity are each optional: a tool whose program setup does not find under its default name is `skipped`.
 
+## Install with the installer
+
+bilbo 1.0.0-rc.1 is a prerelease. The installer of a prerelease is named by its tag. The version without a suffix comes later, and this page will then name it.
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/download/v1.0.0-rc.1/bilbo-installer.sh | sh
+```
+
+It puts one file, `bilbo`, in `$XDG_BIN_HOME`, or in `~/.local/bin` when that is not set. bilbo carries its plugin, so there is nothing else to install. Then open a new terminal and run `bilbo setup`.
+
+The installer writes the binary and, in `$XDG_CONFIG_HOME/bilbo`, or `~/.config/bilbo` when that is not set, the receipt `bilbo-receipt.json`. When the folder is not on your `PATH`, it also writes `env.sh` and `env.fish` there, adds a line to `.profile`, to each of `.bashrc`, `.bash_profile` and `.bash_login` that is there, and to `.zshrc` or `.zshenv`, and writes `~/.config/fish/conf.d/bilbo.env.fish`. `curl ... | BILBO_NO_MODIFY_PATH=1 sh` stops the `PATH` edits.
+
 ## Try it with Nix
+
+The Nix sections need Nix with flakes. The flake builds for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`.
 
 ```sh
 nix run github:delucca/bilbo/next -- --version
@@ -26,7 +38,7 @@ It prints `bilbo <version>`.
 nix profile install github:delucca/bilbo/next
 ```
 
-That puts `bilbo` on your `PATH`, with the plugin beside the program. Newer Nix calls this verb `add`; 2.34 still takes `install`, with a warning. Then run `bilbo setup`.
+That puts `bilbo` on your `PATH`. Newer Nix calls this verb `add`; 2.34 still takes `install`, with a warning. Then run `bilbo setup`.
 
 ## Install with a flake
 
@@ -57,6 +69,8 @@ programs.bilbo = {
   enable = true;
   # the notes folder bilbo setup makes and follows
   notes = "/home/me/notes";
+  # a folder that holds another plugin than the one bilbo carries, given as --plugin
+  plugin = "/home/me/my-plugin";
   # a program that is not on the activation's PATH; codex and agy work the same way
   claude = "/home/me/.local/bin/claude";
   # false keeps bilbo setup off that tool
@@ -77,13 +91,17 @@ nix build
 ./result/bin/bilbo --version
 ```
 
-The result holds the plugin beside the program, which is where setup looks for it by default. [CONTRIBUTING.md](../CONTRIBUTING.md) covers the development build.
+A `bilbo` built any way carries its plugin. The release's binary can be copied to another machine as it is. The one `nix build` makes needs its Nix store. [CONTRIBUTING.md](../CONTRIBUTING.md) covers the development build.
 
 ## Upgrade
 
-Get the new package, then run `bilbo setup` again. A unit runs this bilbo by its own path, so a new package needs a new `bilbo setup`, and a step that is as it should be is `kept`.
+Get the new bilbo, then run `bilbo setup` again. From the installer, run the `curl` line this page shows now: it names the newest version. From a profile, `nix profile upgrade bilbo` gets the new package. With home-manager the activation runs setup for you.
 
-From a profile, `nix profile upgrade bilbo` gets the new package. With home-manager the activation runs setup for you.
+From the installer, the timers run the new program at once, since it has the same path. From Nix, they run the old program until you run `bilbo setup`, and stop when Nix collects it. In both, each tool keeps the plugin of the version before until you run `bilbo setup`, and the skills are one version behind.
+
+An agent session that is open during the upgrade keeps the plugin it started with. Start a new one to get the new plugin. Setup deletes no older copy of the plugin, because an open Claude Code session runs its hooks from the copy it started with. `bilbo setup --remove` deletes them.
+
+A unit runs this bilbo by its own path, so a bilbo at another path needs a new `bilbo setup`, and a step that is as it should be is `kept`.
 
 ## Coming from 0.20
 
@@ -128,7 +146,11 @@ derive-timer	removed	bilbo-derive.timer
 api-key	removed	anthropic, openai
 ```
 
-[Removing it](reference/commands.md#removing-it) says what each row can say. For the `api-key` row, "On Linux a locked keyring looks empty to it." Then remove the package the way you installed it: from a profile, `nix profile remove bilbo`.
+[Removing it](reference/commands.md#removing-it) says what each row can say. For the `api-key` row, "On Linux a locked keyring looks empty to it." It also deletes every copy of the plugin that setup wrote for each tool it removed. Then remove bilbo the way you installed it.
+
+For the installer, delete `bilbo` in `~/.local/bin`, or in `$XDG_BIN_HOME`. Delete the files `bilbo-receipt.json`, `env.sh` and `env.fish` in `~/.config/bilbo`, or in `$XDG_CONFIG_HOME/bilbo`. If the installer put the folder on your `PATH`, take its line that names `env.sh` out of your shell files and delete `~/.config/fish/conf.d/bilbo.env.fish`.
+
+From a profile, run `nix profile remove bilbo`.
 
 ## See also
 
