@@ -7,3 +7,7 @@ dependencies = ["tiktoken==0.12.0", "bm25s==0.3.11", "PyStemmer==3.1.0", "numpy=
 [tool.uv]
 package = false
 exclude-newer = "2026-10-01T00:00:00Z"
+
+# A security fix released after the window: the cutoff is just past the upload of the release that carries it.
+[tool.uv.exclude-newer-package]
+certifi = "2026-10-21T00:00:00Z"
