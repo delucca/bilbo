@@ -5,10 +5,17 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bilbo_programs::{Fail, Programs, find_in, plugin_folder};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
+// Linux refuses to run a stand-in another test's child still holds open for writing, until that child executes.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct Folder(PathBuf);
 
@@ -76,6 +83,7 @@ fn serve(programs: &Programs, input: &str) -> String {
 
 #[test]
 fn a_stand_in_keeps_its_state_logs_each_call_and_refuses_arguments_it_does_not_know() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let (code, out, _) = call(&programs, "claude", &["plugin", "list", "--json"]);
@@ -115,6 +123,7 @@ fn a_stand_in_keeps_its_state_logs_each_call_and_refuses_arguments_it_does_not_k
 
 #[test]
 fn a_command_a_test_marks_fails_before_or_after_its_work() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     programs.set("agy", "copy", "/c").expect("state");
@@ -170,6 +179,7 @@ fn a_command_a_test_marks_fails_before_or_after_its_work() {
 
 #[test]
 fn the_app_server_lists_the_two_hooks_and_keeps_what_it_is_told_to_trust() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     programs.set("codex", "installed", "on").expect("state");
@@ -203,6 +213,7 @@ fn the_app_server_lists_the_two_hooks_and_keeps_what_it_is_told_to_trust() {
 
 #[test]
 fn the_plugin_folder_holds_the_files_setup_reads() {
+    let _serial = serial();
     let dir = scratch();
     plugin_folder(dir.path()).expect("written");
     for file in [
@@ -217,6 +228,7 @@ fn the_plugin_folder_holds_the_files_setup_reads() {
 
 #[test]
 fn the_claude_stand_in_takes_the_marketplaces_plugins_out_with_it() {
+    let _serial = serial();
     for (bring, stays) in [("other@elsewhere", true), ("other@bilbo", false)] {
         let dir = scratch();
         let programs = written(&dir);
@@ -275,6 +287,7 @@ fn the_claude_stand_in_takes_the_marketplaces_plugins_out_with_it() {
 
 #[test]
 fn the_codex_stand_in_keeps_one_trust_entry_a_key() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     programs
@@ -323,6 +336,7 @@ fn script(path: &Path, body: &str) {
 
 #[test]
 fn the_stand_ins_find_their_helpers_and_stop_at_one_that_failed() {
+    let _serial = serial();
     let dir = scratch();
     let (plain, runnable, near) = (
         dir.path().join("plain"),
@@ -387,6 +401,7 @@ fn the_stand_ins_find_their_helpers_and_stop_at_one_that_failed() {
 
 #[test]
 fn a_fault_can_name_its_unit_and_be_for_one_call() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let units = dir.path().join("units");
@@ -489,6 +504,7 @@ fn a_fault_can_name_its_unit_and_be_for_one_call() {
 
 #[test]
 fn the_codex_stand_in_takes_trust_out_only_for_the_edits_r_r4_sends() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     for key in ["keep\"me", "other\\key"] {
@@ -550,6 +566,7 @@ fn the_codex_stand_in_takes_trust_out_only_for_the_edits_r_r4_sends() {
 
 #[test]
 fn the_systemctl_stand_in_holds_both_units_until_a_reload_drops_them() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let units = dir.path().join("units");
@@ -641,6 +658,7 @@ fn into_security(programs: &Programs, line: &str) -> (i32, String, String) {
 
 #[test]
 fn securitys_stand_in_answers_as_the_real_one_was_measured() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let find = [
@@ -764,6 +782,7 @@ fn securitys_stand_in_answers_as_the_real_one_was_measured() {
 
 #[test]
 fn secret_tools_stand_in_answers_as_the_real_one_was_measured() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let store = [
@@ -858,6 +877,7 @@ fn secret_tools_stand_in_answers_as_the_real_one_was_measured() {
 
 #[test]
 fn each_stand_in_logs_its_arguments_and_nothing_it_read() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let line = "add-generic-password -U -s bilbo -a anthropic -w \"PLUM\"";
@@ -910,6 +930,7 @@ fn each_stand_in_logs_its_arguments_and_nothing_it_read() {
 
 #[test]
 fn each_can_be_made_to_refuse_to_lock_to_answer_otherwise_and_to_hang() {
+    let _serial = serial();
     let dir = scratch();
     let programs = written(&dir);
     let find = [
