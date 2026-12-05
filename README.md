@@ -56,10 +56,10 @@ Asked about the fix, the agent loads the plugin's `recall` skill, runs `bilbo re
 
 If the machine has bilbo 0.20, read [Coming from 0.20](docs/install.md#coming-from-020) before you switch: this bilbo is another program with the same name.
 
-**1. Install it.** On macOS on Apple silicon, or on Linux on x86_64 or arm64 with glibc 2.35 or newer (with Nix or on NixOS, [use the flake](docs/install.md#try-it-with-nix)), this installs the prerelease 1.0.0-rc.1:
+**1. Install it.** On macOS on Apple silicon, or on Linux on x86_64 or arm64 with glibc 2.35 or newer (with Nix or on NixOS, [use the flake](docs/install.md#try-it-with-nix)), this installs the latest release:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/download/v1.0.0-rc.1/bilbo-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/latest/download/bilbo-installer.sh | sh
 ```
 
 It puts one file, `bilbo`, in `~/.local/bin`, or in `$XDG_BIN_HOME` when that is set. bilbo carries its plugin, so there is nothing else to install. [Install](docs/install.md) has what the installer writes, Nix and home-manager, a build from source, upgrading and removing.

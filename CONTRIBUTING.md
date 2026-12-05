@@ -49,7 +49,7 @@ After touching `plugins/`, run `claude plugin validate . && claude plugin valida
 
 ## Releases
 
-A version lives in three files: `workspace.package.version` in `Cargo.toml`, `BILBO_VERSION` in `tools/bazel/version.bzl` and `version` in `plugins/bilbo/.codex-plugin/plugin.json`. The prerelease tag is also named in `README.md` and `docs/install.md`, and no test reads those two. After you change the version, run `cargo update --workspace`, then repin Bazel as AGENTS.md says. `apps/cli/tests/release.rs` checks the first two against each other.
+A version lives in three files: `workspace.package.version` in `Cargo.toml`, `BILBO_VERSION` in `tools/bazel/version.bzl` and `version` in `plugins/bilbo/.codex-plugin/plugin.json`. After you change the version, run `cargo update --workspace`, then repin Bazel as AGENTS.md says. `apps/cli/tests/release.rs` checks the first two against each other.
 
 `.github/workflows/release.yml` comes from dist and is never edited by hand. Regenerate it after a change to `dist-workspace.toml`:
 
@@ -57,7 +57,7 @@ A version lives in three files: `workspace.package.version` in `Cargo.toml`, `BI
 nix shell --inputs-from . nixpkgs#cargo-dist nixpkgs#cargo -c dist generate
 ```
 
-Push only `v<version>` tags, and from `next` only tags with a prerelease suffix, such as `v1.0.0-rc.1`. GitHub's latest release skips prereleases. A tag with no suffix becomes the latest release and moves everyone who installs from `releases/latest`.
+Push only `v<version>` tags, from `main`. A tag with a prerelease suffix, such as `v1.1.0-rc.1`, makes a prerelease, which GitHub's latest release skips. A tag with no suffix becomes the latest release and moves everyone who installs from `releases/latest`.
 
 Run `cargo test --locked` through the wrapper before a tag: dist builds without `--locked`, so a stale `Cargo.lock` would pass its build.
 

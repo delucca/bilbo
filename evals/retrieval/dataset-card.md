@@ -8,7 +8,7 @@ viewer: false
 
 The data of [bilbo](https://github.com/delucca/bilbo)'s retrieval eval: which memory strategy best remembers what
 happened in real coding sessions? The code, and how each file here was made, is in
-[evals/retrieval](https://github.com/delucca/bilbo/tree/next/evals/retrieval).
+[evals/retrieval](https://github.com/delucca/bilbo/tree/main/evals/retrieval).
 
 - `corpus-<sha12>.tar.zst`: 403 real coding sessions from twenty-two public projects, untouched, one file per
   session. `<sha12>` starts the archive's sha256. The first five projects were chosen by metadata, the other

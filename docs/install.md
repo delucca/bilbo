@@ -12,10 +12,10 @@ Claude Code, Codex and Antigravity are each optional: a tool whose program setup
 
 ## Install with the installer
 
-bilbo 1.0.0-rc.1 is a prerelease. The installer of a prerelease is named by its tag. The version without a suffix comes later, and this page will then name it.
+This installs the latest release:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/download/v1.0.0-rc.1/bilbo-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/delucca/bilbo/releases/latest/download/bilbo-installer.sh | sh
 ```
 
 It puts one file, `bilbo`, in `$XDG_BIN_HOME`, or in `~/.local/bin` when that is not set. bilbo carries its plugin, so there is nothing else to install. Then open a new terminal and run `bilbo setup`.
@@ -27,7 +27,7 @@ The installer writes the binary and, in `$XDG_CONFIG_HOME/bilbo`, or `~/.config/
 The Nix sections need Nix with flakes. The flake builds for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`.
 
 ```sh
-nix run github:delucca/bilbo/next -- --version
+nix run github:delucca/bilbo -- --version
 ```
 
 It prints `bilbo <version>`.
@@ -35,7 +35,7 @@ It prints `bilbo <version>`.
 ## Install into your profile
 
 ```sh
-nix profile install github:delucca/bilbo/next
+nix profile install github:delucca/bilbo
 ```
 
 That puts `bilbo` on your `PATH`. Newer Nix calls this verb `add`; 2.34 still takes `install`, with a warning. Then run `bilbo setup`.
@@ -46,7 +46,7 @@ Add the flake as an input, then put its package among your home-manager packages
 
 ```nix
 # at the top level of your flake.nix
-inputs.bilbo.url = "github:delucca/bilbo/next";
+inputs.bilbo.url = "github:delucca/bilbo";
 
 # in your home-manager configuration, where `home.packages` is home-manager's option
 home.packages = [ inputs.bilbo.packages.${pkgs.stdenv.hostPlatform.system}.default ];
@@ -84,7 +84,7 @@ A `bilbo setup` you type into a shell is not the activation's run, and it would 
 
 ## Build from source
 
-In a checkout of the `next` branch of the repository, build the package and ask the result for its version:
+In a checkout of the repository, build the package and ask the result for its version:
 
 ```sh
 nix build
@@ -95,7 +95,7 @@ A `bilbo` built any way carries its plugin. The release's binary can be copied t
 
 ## Upgrade
 
-Get the new bilbo, then run `bilbo setup` again. From the installer, run the `curl` line this page shows now: it names the newest version. From a profile, `nix profile upgrade bilbo` gets the new package. With home-manager the activation runs setup for you.
+Get the new bilbo, then run `bilbo setup` again. From the installer, run the `curl` line again: it gets the latest release. From a profile, `nix profile upgrade bilbo` gets the new package. With home-manager the activation runs setup for you.
 
 From the installer, the timers run the new program at once, since it has the same path. From Nix, they run the old program until you run `bilbo setup`, and stop when Nix collects it. In both, each tool keeps the plugin of the version before until you run `bilbo setup`, and the skills are one version behind.
 
