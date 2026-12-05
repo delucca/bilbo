@@ -108,10 +108,11 @@ fn a_run_for_a_key_is_bounded_while_it_still_writes() {
     ended(&watch);
 
     let again = scratch();
+    // dash gives a background job /dev/null before its redirections, so `<&0` would hand on that.
     let leaving = script(
         &again,
         "tool",
-        "( exec >&- 2>&-; while :; do sleep 1; done ) <&0 3>\"$1\" &\nexit 0",
+        "exec 4<&0\n( exec 4<&- >&- 2>&-; while :; do sleep 1; done ) <&4 3>\"$1\" &\nexit 0",
     );
     let held = fifo(&again);
     let watch = watching(&held);
