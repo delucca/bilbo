@@ -21,6 +21,8 @@ nix develop -c bazel run @rules_rust//tools/upstream_wrapper:cargo -- clippy --l
 
 Run `nix build` and `nix flake check` on a tree git knows whole: a flake in a checkout sees only what git tracks, so a new file that is not yet added is not built.
 
+On every pull request and every push to `main`, `.github/workflows/ci.yml` runs two jobs on Linux: `verify` runs `cargo fmt --check`, clippy and `cargo test` with the toolchain `rust-toolchain.toml` names, and `nix` runs `nix flake check` for `x86_64-linux`. A pull request reaches `main` only when both pass.
+
 ## Write tests
 
 Read [docs/testing.md](docs/testing.md) first: it says which layer a test belongs to.

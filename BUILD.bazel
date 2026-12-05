@@ -1,7 +1,9 @@
 exports_files(
     [
         ".claude-plugin/marketplace.json",
+        ".github/workflows/ci.yml",
         ".github/workflows/release.yml",
+        ".github/workflows/wiki.yml",
         "Cargo.toml",
         "clippy.toml",
         "dist-workspace.toml",

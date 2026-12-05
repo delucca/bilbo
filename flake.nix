@@ -41,7 +41,9 @@
           ./plugins
           ./.claude-plugin/marketplace.json
           ./.agents/plugins/marketplace.json
+          ./.github/workflows/ci.yml
           ./.github/workflows/release.yml
+          ./.github/workflows/wiki.yml
           ./MODULE.bazel
           ./dist-workspace.toml
           ./rust-toolchain.toml

@@ -205,6 +205,11 @@
 - `release.yml` is written by `dist generate` and never by hand: `nix shell --inputs-from . nixpkgs#cargo-dist nixpkgs#cargo -c dist generate`. `cargo-dist-version` is the `cargo-dist` of the flake's nixpkgs pin: bump both together, pin each action `release.yml` names to a commit, then generate again. `release.rs` holds the pins and the toolchain.
 - Push only `v<version>` tags, from `main`. A tag without a prerelease suffix becomes the latest release, and everyone who installs from `releases/latest` moves to it.
 
+## CI
+
+- `.github/workflows/ci.yml` runs `verify` and `nix` on Linux, and main's ruleset requires both by those names: a renamed job blocks every pull request. `release.rs` holds every action of every workflow to a commit.
+- A test's script runs under `/bin/sh`, which is dash on Linux: there a background job's standard input is `/dev/null` before its own redirections, so `<&0` hands on `/dev/null`. Save standard input on another descriptor first (`exec 4<&0`, then `<&4`).
+
 ## Nix
 
 - `nix build` builds the package and `nix flake check` its tests and the module's check, for `aarch64-darwin`, `aarch64-linux` and `x86_64-linux`. Run both on a tree git knows whole: a flake in a checkout sees only what git tracks, so a new file that is not yet added is not built. The flake builds from a `lib.fileset`: a new file the build or the tests read joins it, or `nix flake check` fails while Cargo and Bazel pass.
