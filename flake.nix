@@ -1,5 +1,5 @@
 {
-  description = "Notebooks, tasks and coding-agent sessions in one place";
+  description = "Durable memory for coding agents";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/619c39f6eac5d1ed6b8f073a9414baf7034b2356";

@@ -3,8 +3,8 @@
 ## Testing
 
 - Read `docs/testing.md` before adding or moving a test.
-- `nix develop -c bazel test //...` runs every layer except tests that need the screen (`desktop`) and release.
-- `--config=<layer>` runs one layer (`unit`, `contract`, `acceptance`, `integration`, `snapshot`, `e2e`, `release`); `--config=desktop` runs only screen tests; `--config=all` runs everything. Desktop tests take focus and keyboard input. A layer config also runs that layer's desktop tests: add `--test_tag_filters=<layer>,-desktop` to stay headless.
+- `nix develop -c bazel test //...` runs every layer except release.
+- `--config=<layer>` runs one layer (`unit`, `contract`, `acceptance`, `integration`, `snapshot`, `e2e`, `release`); `--config=all` runs everything.
 - Every run of the built binary, by hand or in a test, sets `BILBO_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` to scratch folders and `BILBO_CONFIG` to a scratch `config.toml` that exists, empty or not: `BILBO_HOME` moves only the store, and a missing file that `BILBO_CONFIG` names is a config error.
 - Every `remember` and `refresh` test also needs `HOME` set to a scratch folder, or a config that declares fixture follows: `bilbo refresh` and a `remember` that finds the again flag run the follows, and the default follows are the real `~/.claude/projects`, `~/.codex/sessions` and `~/.gemini/antigravity-cli/brain`. A pass says `skipped <path>: no such file or folder` for each follow whose path the pass finds missing: a test that asserts such a pass's stderr whole expects that line.
 - Session fixtures in `libs/entries/rust/fixtures/session/` are synthetic, written in the harness's exact field names and nesting; never copy a line of a real session into the repo.
@@ -47,6 +47,7 @@
 ## Rust
 
 - After changing `Cargo.toml` or `Cargo.lock`, repin with `CARGO_BAZEL_REPIN=1 nix develop -c bazel build @crates//:all`, then run a plain `nix develop -c bazel build //apps/cli` before committing: the repin records `CARGO_BAZEL_REPIN` in `MODULE.bazel.lock`, and only a plain build reverts it. `ureq` brings `ring`, which needs a C compiler where bilbo is built.
+- `apple_support` stays a `bazel_dep` in `MODULE.bazel` though no target names it: on macOS its `wrapped_clang` is the C compiler of every build script and the linker of every binary, and without the line an older version is resolved. No test holds it.
 - Lint with `nix develop -c bazel build //... --config=lint` (clippy with `-D warnings`, and rustfmt; format with `nix develop -c bazel run @rules_rust//:rustfmt`). Every Rust target sets `lint_config` to the `extract_cargo_lints` target of its Cargo package; without it `[workspace.lints]` silently does not apply.
 - A new build script needs an alias of its binary, as `:script` in `libs/language/rust/BUILD.bazel`, or the lint build never checks it. Keep the line of `libs/language/rust/build.rs` that tells Cargo to watch `locales/`, a folder outside its package: no test sees it removed, and Bazel needs none.
 - The dev shell has no `cargo`; run it as `nix develop -c bazel run @rules_rust//tools/upstream_wrapper:cargo -- <args> --manifest-path "$PWD/Cargo.toml"`. `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings` must pass too: nextest, cargo-mutants and cargo-llvm-cov run through Cargo.
