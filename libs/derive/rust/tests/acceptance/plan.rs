@@ -1,13 +1,18 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bilbo_derive::plan::{Asked, Plan, State};
+use bilbo_derive::plan::{Asked, Counted, Plan, State, SummaryState, TagsState};
 use bilbo_derive::record::Run;
 use bilbo_derive::run::Ended;
 use bilbo_derive::scope::{Standing, Untrusted};
+use bilbo_derive::tries::Tries;
+use bilbo_entries::tokens::{Estimate, Tokens};
 use bilbo_store::entries::Generation;
 use bilbo_store::id::Id;
 
-use crate::fakes::{NOW, Script, World, answer, at, no_note, write_paragraph};
+use crate::fakes::{
+    NOW, Script, World, answer, at, no_note, summarising, with_tags, write_paragraph,
+};
 
 type Case = (bool, fn(&mut Run), State);
 
@@ -409,14 +414,22 @@ fn redo_makes_due_what_any_run_wrote_under_another_instruction_provider_or_model
 }
 
 #[test]
-fn every_due_entry_is_planned_greatest_id_first_and_a_charged_window_is_a_pass() {
+fn the_entries_in_reach_are_planned_greatest_id_first_and_a_charged_window_is_a_pass() {
     let mut world = World::new();
     let all: Vec<Id> = (0..4).map(|_| world.entry("plain", &["a"])).collect();
     world.section.calls.value = 2;
     let plan = world.plan(Asked::Every);
     let ids: Vec<Id> = plan.due.iter().map(|due| due.parent.id).collect();
-    let want: Vec<Id> = all.iter().rev().copied().collect();
-    assert_eq!(ids, want);
+    assert_eq!(ids, [all[3], all[2], all[1]]);
+    assert_eq!(
+        plan.states,
+        [
+            (all[0], State::Due),
+            (all[1], State::Due),
+            (all[2], State::Due),
+            (all[3], State::Due)
+        ]
+    );
     assert!(plan.due.iter().all(|due| due.windows.len() == 1));
     let mut script = Script::new()
         .then(answer("r1\nThe user asked about a topic."))
@@ -646,4 +659,176 @@ fn a_stale_entry_whose_meta_cannot_be_read_stops_no_plan() {
     assert_eq!(state_of(&plan, stale), State::LabelsNotCurrent);
     assert_eq!(state_of(&plan, fresh), State::Due);
     assert_eq!((plan.counted.named, plan.counted.left_out), (1, 0));
+}
+
+#[test]
+fn every_state_is_the_same_whatever_derive_calls_is() {
+    let mut world = summarising();
+    with_tags(&mut world);
+    world.section.all.value = vec!["plain".to_owned()];
+    world.section.tries.value = 2;
+    let first_empty = world.entry("plain", &[]);
+    let second_empty = world.entry("plain", &[]);
+    let passed = world.entry("plain", &["a"]);
+    let charged = world.entry("plain", &["a"]);
+    let a = world.entry("plain", &["a"]);
+    let b = world.entry("plain", &["a"]);
+    let c = world.entry("plain", &["a"]);
+    let d = world.entry("plain", &["a"]);
+    let on_passed = world.extent_of(passed, 1, 1);
+    let on_charged = world.extent_of(charged, 1, 1);
+    for _ in 0..2 {
+        world.held.charge(&on_passed).expect("charge");
+    }
+    world.held.charge(&on_charged).expect("charge");
+    for calls in [1, 100_000] {
+        world.section.calls.value = calls;
+        let plan = world.plan(Asked::Every);
+        assert_eq!(
+            plan.states,
+            [
+                (first_empty, State::Covered),
+                (second_empty, State::Covered),
+                (passed, State::Due),
+                (charged, State::Due),
+                (a, State::Due),
+                (b, State::Due),
+                (c, State::Due),
+                (d, State::Due),
+            ],
+            "{calls}"
+        );
+        assert_eq!(
+            plan.tags,
+            [
+                (first_empty, TagsState::NotComplete),
+                (second_empty, TagsState::NotComplete),
+                (d, TagsState::Due),
+                (c, TagsState::Due),
+                (b, TagsState::Due),
+                (a, TagsState::Due),
+                (charged, TagsState::Due),
+                (passed, TagsState::NoNote),
+            ],
+            "{calls}"
+        );
+        assert_eq!(
+            plan.summaries,
+            [
+                (first_empty, SummaryState::NotComplete),
+                (second_empty, SummaryState::NotComplete),
+                (d, SummaryState::Due),
+                (c, SummaryState::Due),
+                (b, SummaryState::Due),
+                (a, SummaryState::Due),
+                (charged, SummaryState::Due),
+                (passed, SummaryState::NoNote),
+            ],
+            "{calls}"
+        );
+        assert_eq!(
+            plan.counted,
+            Counted {
+                named: 8,
+                left_out: 0
+            },
+            "{calls}"
+        );
+        if calls == 100_000 {
+            let ids: Vec<Id> = plan.due.iter().map(|due| due.parent.id).collect();
+            assert_eq!(ids, [d, c, b, a, charged, passed]);
+        }
+    }
+}
+
+struct Recording(Arc<Mutex<Vec<String>>>);
+
+impl Recording {
+    fn see(&self, text: &str) {
+        self.0.lock().expect("a lock").push(text.to_owned());
+    }
+}
+
+impl Tokens for Recording {
+    fn ends(&self, text: &str) -> Vec<usize> {
+        self.see(text);
+        Estimate.ends(text)
+    }
+
+    fn count(&self, text: &str) -> usize {
+        self.see(text);
+        Estimate.count(text)
+    }
+
+    fn prefix(&self, text: &str, budget: usize) -> usize {
+        self.see(text);
+        Estimate.prefix(text, budget)
+    }
+}
+
+fn recorded(world: &mut World) -> Arc<Mutex<Vec<String>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    world.tokens = Box::new(Recording(Arc::clone(&seen)));
+    seen
+}
+
+fn saw(seen: &Arc<Mutex<Vec<String>>>, text: &str) -> bool {
+    seen.lock()
+        .expect("a lock")
+        .iter()
+        .any(|held| held.contains(text))
+}
+
+#[test]
+fn only_the_entries_a_run_can_reach_are_cut_into_windows() {
+    let mut world = World::new();
+    world.section.calls.value = 1;
+    let seen = recorded(&mut world);
+    let texts = ["aaaa", "bbbb", "cccc", "dddd", "eeee"];
+    let [e1, e2, e3, e4, e5] = texts.map(|text| world.entry("plain", &[text]));
+    let plan = world.plan(Asked::Every);
+    let ids: Vec<Id> = plan.due.iter().map(|due| due.parent.id).collect();
+    assert_eq!(ids, [e5, e4]);
+    for due in &plan.due {
+        assert_eq!((due.windows.len(), due.windows[0].pass), (1, false));
+    }
+    assert_eq!(
+        plan.states,
+        [
+            (e1, State::Due),
+            (e2, State::Due),
+            (e3, State::Due),
+            (e4, State::Due),
+            (e5, State::Due)
+        ]
+    );
+    let met: Vec<bool> = texts.iter().map(|text| saw(&seen, text)).collect();
+    assert_eq!(met, [false, false, false, true, true]);
+    let reads: Vec<usize> = [e1, e2, e3, e4, e5]
+        .iter()
+        .map(|entry| world.shelf.reads_of(*entry))
+        .collect();
+    assert_eq!(reads, [1, 1, 1, 1, 1]);
+}
+
+#[test]
+fn an_entry_that_holds_a_charge_is_cut_wherever_it_stands() {
+    let mut world = World::new();
+    world.section.calls.value = 1;
+    let seen = recorded(&mut world);
+    let old = world.entry("plain", &["oooo"]);
+    world.entry("plain", &["aaaa"]);
+    let n2 = world.entry("plain", &["bbbb"]);
+    let n3 = world.entry("plain", &["cccc"]);
+    let elsewhere = world.extent_of(old, 1, 9);
+    world.held.charge(&elsewhere).expect("charge");
+    let plan = world.plan(Asked::Every);
+    let ids: Vec<Id> = plan.due.iter().map(|due| due.parent.id).collect();
+    assert_eq!(ids, [n3, n2, old]);
+    let due = plan.due.last().expect("old");
+    assert_eq!(due.windows.len(), 1);
+    assert_eq!(due.windows[0].extent, world.extent_of(old, 1, 1));
+    assert!(!due.windows[0].pass);
+    assert!(saw(&seen, "oooo"));
+    assert!(!saw(&seen, "aaaa"));
 }

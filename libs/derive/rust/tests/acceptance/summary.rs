@@ -18,17 +18,11 @@ use bilbo_entries::tokens::Estimate;
 use bilbo_llm::model::{Cause, Outcome, Prompt, What};
 use bilbo_store::entries::Entries;
 use bilbo_store::id::Id;
-use bilbo_store::labels::Tag;
 
 use crate::fakes::{
-    NOW, Plain, Script, World, answer, at, busy, cut, failed, id, refused, stopped, write_paragraph,
+    NOW, Plain, Planning, Script, World, answer, at, busy, cut, failed, id, refused, stopped,
+    summarising, with_tags, write_paragraph,
 };
-
-fn summarising() -> World {
-    let mut world = World::new();
-    world.summary = Some(summary::keys::defaults());
-    world
-}
 
 fn file(world: &mut World, records: &[&str]) -> Id {
     world
@@ -467,9 +461,9 @@ fn a_key_that_changed_asks_nothing_again() {
     assert_eq!(
         *world.shelf.ranges.borrow(),
         [
-            (file_item, 1, 1, 1),
             (notes_item, notes.generation.0, notes.records, 1),
-            (chat_item, 1, 1, 1)
+            (chat_item, 1, 1, 1),
+            (file_item, 1, 1, 1)
         ]
     );
 }
@@ -747,13 +741,6 @@ fn scripted() -> Script {
             ))
         }
     })
-}
-
-fn with_tags(world: &mut World) {
-    let mut section = tags::keys::defaults();
-    section.enabled.value = true;
-    section.pick.value = [Tag::new("garden").expect("a tag")].into_iter().collect();
-    world.tags = Some(section);
 }
 
 fn kinds(writer: &Script) -> Vec<&'static str> {
@@ -2222,4 +2209,33 @@ fn a_summary_passes_the_same_gate() {
     let plan = world.plan(Asked::Every);
     assert_eq!(state_of(&plan, text), SummaryState::Out(State::LeftOut));
     assert_eq!((plan.counted.named, plan.counted.left_out), (1, 1));
+}
+
+fn reached(planning: Planning) -> (Script, bilbo_derive::run::Report, World) {
+    let mut world = lenient();
+    with_tags(&mut world);
+    for text in ["aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff"] {
+        world.entry("plain", &[text]);
+    }
+    let mut writer = scripted();
+    let plan = world.plan_as(planning, 3);
+    let report = world.calls(&mut writer, &plan);
+    (writer, report, world)
+}
+
+#[test]
+fn a_plan_cut_to_its_reach_asks_for_the_same_tags_and_summary() {
+    let (whole_writer, whole_report, whole) = reached(Planning::Whole);
+    let (cut_writer, cut_report, cut) = reached(Planning::Cut);
+    assert_eq!(kinds(&whole_writer), ["window", "tags", "summary"]);
+    assert_eq!(kinds(&cut_writer), ["window", "tags", "summary"]);
+    assert_eq!(whole_report.ended, Ended::Calls);
+    assert_eq!(cut_report.ended, Ended::Calls);
+    assert_eq!(whole_writer.prompts, cut_writer.prompts);
+    assert_eq!(whole_report, cut_report);
+    assert_eq!(whole.spooled.files, cut.spooled.files);
+    assert_eq!(whole.summary_spool.files, cut.summary_spool.files);
+    assert_eq!(whole.held.charges, cut.held.charges);
+    assert_eq!(whole.held.mark, cut.held.mark);
+    assert_eq!(whole.lines.0, cut.lines.0);
 }

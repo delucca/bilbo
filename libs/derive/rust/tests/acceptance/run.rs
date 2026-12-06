@@ -15,8 +15,8 @@ use bilbo_store::id::Id;
 use bilbo_store::opaque;
 
 use crate::fakes::{
-    EPOCH_AT, Longest, NOW, Script, World, answer, at, busy, cut, failed, instruction_for, no_note,
-    read_paragraph, refused, stopped, usage, write_paragraph,
+    EPOCH_AT, Longest, NOW, Planning, Script, World, answer, at, busy, cut, failed,
+    instruction_for, no_note, read_paragraph, refused, stopped, usage, write_paragraph,
 };
 
 fn texts(count: usize) -> Vec<&'static str> {
@@ -2165,4 +2165,101 @@ fn a_failure_that_waits_is_not_charged_when_the_provider_stops_the_run() {
     let report = world.calls(&mut script, &plan);
     assert_eq!(report.ended, Ended::Done);
     assert_eq!(script.prompts.len(), 3);
+}
+
+type Way = (
+    Vec<Prompt>,
+    bilbo_derive::run::Report,
+    Vec<(String, Vec<u8>)>,
+    Vec<(bilbo_derive::tries::Extent, u8)>,
+    Option<Id>,
+    Vec<String>,
+);
+
+#[derive(Clone, Copy, Debug)]
+enum Case {
+    Answers,
+    NoNote,
+    Refusal,
+    Pass,
+    Windows,
+}
+
+fn five(world: &mut World) -> Vec<Id> {
+    texts(5)
+        .iter()
+        .map(|text| world.entry("plain", &[text]))
+        .collect()
+}
+
+fn cut_to_its_reach(case: Case, planning: Planning, calls: usize) -> Way {
+    use bilbo_derive::tries::Tries;
+    let mut world = World::new();
+    let reply = || answer("r1\nThe user asked about a topic.");
+    let mut script = match case {
+        Case::Answers => {
+            five(&mut world);
+            Script::new().always(|_, _| answer("r1\nThe user asked about a topic."))
+        }
+        Case::NoNote => {
+            five(&mut world);
+            Script::new().always(|_, _| no_note())
+        }
+        Case::Refusal => {
+            five(&mut world);
+            Script::new()
+                .then(refused(None))
+                .then(reply())
+                .then(reply())
+        }
+        Case::Pass => {
+            let all = five(&mut world);
+            world.section.tries.value = 1;
+            let extent = world.extent_of(all[3], 1, 1);
+            world.held.charge(&extent).expect("charge");
+            Script::new().always(|_, _| answer("r1\nThe user asked about a topic."))
+        }
+        Case::Windows => {
+            world.section.window.value = 3;
+            for _ in 0..4 {
+                world.entry("plain", &["aaaa", "bbbb", "cccc"]);
+            }
+            Script::new().then(refused(None)).then(reply())
+        }
+    };
+    let plan = world.plan_as(planning, calls);
+    let report = world.calls(&mut script, &plan);
+    (
+        script.prompts,
+        report,
+        world.spooled.files,
+        world.held.charges,
+        world.held.mark,
+        world.lines.0,
+    )
+}
+
+#[test]
+fn a_plan_cut_to_its_reach_makes_the_calls_the_whole_plan_makes() {
+    for (case, calls, passed) in [
+        (Case::Answers, 2, 0),
+        (Case::NoNote, 2, 0),
+        (Case::Refusal, 2, 0),
+        (Case::Pass, 1, 1),
+        (Case::Windows, 2, 0),
+    ] {
+        let whole = cut_to_its_reach(case, Planning::Whole, calls);
+        let cut = cut_to_its_reach(case, Planning::Cut, calls);
+        for way in [&whole, &cut] {
+            assert_eq!(way.1.ended, Ended::Calls, "{case:?}");
+            assert_eq!(way.0.len(), calls, "{case:?}");
+            assert_eq!(way.1.counts.passed, passed, "{case:?}");
+        }
+        assert_eq!(whole.0, cut.0, "prompts, {case:?}");
+        assert_eq!(whole.1, cut.1, "report, {case:?}");
+        assert_eq!(whole.2, cut.2, "spool, {case:?}");
+        assert_eq!(whole.3, cut.3, "charges, {case:?}");
+        assert_eq!(whole.4, cut.4, "mark, {case:?}");
+        assert_eq!(whole.5, cut.5, "lines, {case:?}");
+    }
 }

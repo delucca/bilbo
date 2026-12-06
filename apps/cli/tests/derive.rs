@@ -7691,3 +7691,63 @@ fn an_agy_session_is_due_as_a_claude_code_session_is() {
     );
     assert!(requests(&provider).is_empty());
 }
+
+#[test]
+fn a_dry_run_counts_every_entry_whatever_calls_is() {
+    let sandbox = Sandbox::filled("derive-reach-dry", false);
+    let provider = Provider::start(Vec::new());
+    sandbox.configure(&only_ids(
+        &provider.url(),
+        &sandbox.sessions(),
+        &format!("{TAGS_ON}{SUMMARY_ON}"),
+    ));
+    let tags_id = bilbo_derive::tags::instruction::id();
+    let summary_id = bilbo_derive::summary::instruction::id();
+    for calls in ["1", "100000"] {
+        let dry = sandbox.run(&["derive", "--dry-run", "--calls", calls]);
+        assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+        assert_eq!(
+            dry_lines(&dry, "named:"),
+            ["named: 3 entries by derive.in, 0 of them left out by derive.not_in"]
+        );
+        assert_eq!(dry_lines(&dry, "due:"), ["due: 3 entries"]);
+        assert!(dry_lines(&dry, "not due:").is_empty(), "{}", dry.stdout);
+        let (this_run, made) = if calls == "1" {
+            (None, 0)
+        } else {
+            (
+                Some(
+                    "this run: 3 calls for 3 entries, 1007 tokens of records to send (derive.calls 100000)",
+                ),
+                3,
+            )
+        };
+        assert_eq!(
+            dry_lines(&dry, "tags:"),
+            [format!(
+                "tags: 3 entries due; this run {made} calls, 0 tokens of notes to send; 2 tags to pick from; instruction (built in, {tags_id})"
+            )]
+        );
+        assert_eq!(
+            dry_lines(&dry, "summaries:"),
+            [format!(
+                "summaries: 3 entries due; this run {made} calls, 0 tokens to send; instruction (built in, {summary_id})"
+            )]
+        );
+        let line = dry_lines(&dry, "this run:")[0];
+        match this_run {
+            Some(whole) => assert_eq!(line, whole),
+            None => {
+                assert!(
+                    line.starts_with("this run: 1 calls for 1 entries, "),
+                    "{line}"
+                );
+                assert!(
+                    line.ends_with(" tokens of records to send (derive.calls 1)"),
+                    "{line}"
+                );
+            }
+        }
+    }
+    assert!(requests(&provider).is_empty());
+}

@@ -1,11 +1,12 @@
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fmt;
 use std::io;
 use std::time::SystemTime;
 
 use bilbo_entries::forget::{self, Forgotten};
-use bilbo_entries::reader::Reader;
+use bilbo_entries::reader::{Passage, Reader};
 use bilbo_entries::tokens::Tokens;
 use bilbo_settings::fault::Fault;
 use bilbo_store::entries::{CaptureError, Entries, Generation, Head, RecordRange, StoreError};
@@ -22,7 +23,7 @@ use crate::summary;
 use crate::tags;
 use crate::tries::{Extent, Tries};
 use crate::view::{Counter, Format, Paragraph};
-use crate::window::{Sent, Sizes, Window, windows};
+use crate::window::{Sent, Sizes, Window, after, windows};
 
 #[derive(Debug)]
 pub enum Error {
@@ -236,7 +237,6 @@ impl fmt::Debug for Rules<'_> {
 
 struct Wanted {
     due: Due,
-    raw: Vec<Window>,
     head: Option<Head>,
     eligible: Option<Eligible>,
     notes: OnceCell<Scan>,
@@ -268,6 +268,7 @@ enum Side<'a> {
 enum Found {
     State(State),
     Due(Box<Wanted>),
+    Behind,
 }
 
 #[derive(Default)]
@@ -342,12 +343,11 @@ pub fn plan(
     };
     let mut plan = Plan::default();
     let mut wanted = Vec::new();
-    let mut seen = Vec::new();
-    for &id in considered {
-        if seen.contains(&id) {
-            continue;
-        }
-        seen.push(id);
+    let mut windowed_tags = Vec::new();
+    let mut windowed_summaries = Vec::new();
+    let walk = order(considered, ports.tries.mark()?);
+    let mut reach = Reach::new(rules.section.calls.value);
+    for &id in &walk {
         let eligible = match &rules.summary {
             None => None,
             Some(_) => match summary_pre(ports, rules, &standings, asked, id)? {
@@ -360,7 +360,14 @@ pub fn plan(
             },
         };
         let cache = OnceCell::new();
-        match judge(ports, rules, &standings, asked, id, &mut plan.counted)? {
+        match judge(
+            ports,
+            rules,
+            &standings,
+            asked,
+            id,
+            (&mut plan.counted, &reach),
+        )? {
             None => {}
             Some(Judged {
                 found: Found::State(state),
@@ -399,7 +406,6 @@ pub fn plan(
                                     tags: Some(planned),
                                     summary: None,
                                 },
-                                raw: Vec::new(),
                                 head: Some(head),
                                 eligible: None,
                                 notes: OnceCell::new(),
@@ -442,7 +448,6 @@ pub fn plan(
                                     tags: None,
                                     summary: Some(planned),
                                 },
-                                raw: Vec::new(),
                                 head: None,
                                 eligible: None,
                                 notes: OnceCell::new(),
@@ -461,32 +466,94 @@ pub fn plan(
                 }
             }
             Some(Judged {
+                found: Found::Behind,
+                ..
+            }) => {
+                plan.states.push((id, State::Due));
+                if rules.tags.is_some() {
+                    windowed_tags.push((id, TagsState::Due));
+                }
+                if eligible.is_some() {
+                    windowed_summaries.push((id, SummaryState::Due));
+                }
+            }
+            Some(Judged {
                 found: Found::Due(mut entry),
                 ..
             }) => {
                 plan.states.push((id, State::Due));
+                if calling(&entry.due.windows) {
+                    reach.spend();
+                }
                 entry.eligible = eligible;
                 entry.notes = cache;
                 wanted.push(*entry);
             }
         }
     }
-    wanted.sort_by_key(|entry| std::cmp::Reverse(entry.due.parent.id));
-    turn(
-        &mut wanted,
-        |entry| entry.due.parent.id,
-        ports.tries.mark()?,
-    );
-    plan.due = schedule(ports, rules, wanted, &mut plan.tags, &mut plan.summaries)?;
+    as_given(&mut plan.states, considered);
+    as_given(&mut plan.tags, considered);
+    as_given(&mut plan.summaries, considered);
+    plan.due = schedule(
+        ports,
+        rules,
+        wanted,
+        &mut windowed_tags,
+        &mut windowed_summaries,
+    )?;
+    as_given(&mut windowed_tags, &walk);
+    as_given(&mut windowed_summaries, &walk);
+    plan.tags.append(&mut windowed_tags);
+    plan.summaries.append(&mut windowed_summaries);
     Ok(plan)
 }
 
-fn turn<T>(items: &mut [T], id: impl Fn(&T) -> Id, mark: Option<Id>) {
+struct Reach {
+    left: usize,
+}
+
+impl Reach {
+    fn new(calls: usize) -> Reach {
+        Reach {
+            left: calls.saturating_add(1),
+        }
+    }
+
+    fn open(&self) -> bool {
+        self.left > 0
+    }
+
+    fn spend(&mut self) {
+        self.left = self.left.saturating_sub(1);
+    }
+}
+
+fn order(considered: &[Id], mark: Option<Id>) -> Vec<Id> {
+    let mut ids = considered.to_vec();
+    ids.sort_by_key(|id| std::cmp::Reverse(*id));
+    ids.dedup();
+    turn(&mut ids, mark);
+    ids
+}
+
+fn as_given<T>(rows: &mut [(Id, T)], given: &[Id]) {
+    let mut at = BTreeMap::new();
+    for (position, id) in given.iter().enumerate() {
+        at.entry(*id).or_insert(position);
+    }
+    rows.sort_by_key(|(id, _)| at.get(id).copied());
+}
+
+fn calling(windows: &[Planned]) -> bool {
+    windows.iter().any(|planned| !planned.pass)
+}
+
+fn turn(ids: &mut [Id], mark: Option<Id>) {
     let Some(mark) = mark else {
         return;
     };
-    if let Some(at) = items.iter().position(|item| id(item) < mark) {
-        items.rotate_left(at);
+    if let Some(at) = ids.iter().position(|id| *id < mark) {
+        ids.rotate_left(at);
     }
 }
 
@@ -545,7 +612,7 @@ fn judge(
     standings: &Standings,
     asked: Asked<'_>,
     id: Id,
-    counted: &mut Counted,
+    (counted, reach): (&mut Counted, &Reach),
 ) -> Result<Option<Judged>, Error> {
     let gate = Gate {
         ports,
@@ -582,7 +649,7 @@ fn judge(
     if let Some(state) = gate.rest(parent.belongs, &parent.kind)? {
         return Ok(Some(Judged::plain(Found::State(state))));
     }
-    cover(ports, rules, standings, parent, instruction, *reader).map(Some)
+    cover(ports, rules, standings, parent, instruction, *reader, reach).map(Some)
 }
 
 #[must_use]
@@ -625,6 +692,7 @@ fn cover(
     parent: Parent,
     instruction: &Instruction,
     reader: &dyn Reader,
+    reach: &Reach,
 ) -> Result<Judged, Error> {
     let covered = |passes: u64| {
         Found::State(if passes > 0 {
@@ -702,23 +770,17 @@ fn cover(
         frontier = 0;
         passes = 0;
     }
-    let counter = Counter {
-        tokens: rules.tokens,
-        bound: rules.bound,
-    };
-    let sizes = Sizes {
-        window: rules.section.window.value,
-        passage: rules.section.passage.value,
-        head: rules.section.passage_head.value,
-    };
     let passages = reader.passages(&records);
-    let found = windows(&passages, frontier, parent.records, &counter, &sizes);
-    if found.is_empty() {
+    if !passages.iter().any(|passage| after(passage, frontier)) {
         return Ok(Judged {
             found: covered(passes),
             looked: looked(opens),
         });
     }
+    if !reach.open() && !ports.tries.charged(parent.id)? {
+        return Ok(Judged::plain(Found::Behind));
+    }
+    let windows = planned(ports, rules, &parent, &passages, frontier)?;
     let stored = match &head {
         Some(head) if !opens => stored(ports.entries, head, rules.format)?,
         _ => Vec::new(),
@@ -739,18 +801,51 @@ fn cover(
                         at: passage.at,
                     })
                     .collect(),
-                windows: Vec::new(),
+                windows,
                 tags: None,
                 summary: None,
                 parent,
             },
-            raw: found,
             head,
             eligible: None,
             notes: OnceCell::new(),
         })),
         looked: Looked::default(),
     })
+}
+
+fn planned(
+    ports: &Ports<'_>,
+    rules: &Rules<'_>,
+    parent: &Parent,
+    passages: &[Passage],
+    frontier: u64,
+) -> Result<Vec<Planned>, Error> {
+    let counter = Counter {
+        tokens: rules.tokens,
+        bound: rules.bound,
+    };
+    let sizes = Sizes {
+        window: rules.section.window.value,
+        passage: rules.section.passage.value,
+        head: rules.section.passage_head.value,
+    };
+    let mut cut = Vec::new();
+    for window in windows(passages, frontier, parent.records, &counter, &sizes) {
+        let extent = Extent {
+            parent: parent.id,
+            generation: parent.generation,
+            first: window.first,
+            last: window.last,
+        };
+        let pass = usize::from(ports.tries.charges(&extent)?) >= rules.section.tries.value;
+        cut.push(Planned {
+            window,
+            extent,
+            pass,
+        });
+    }
+    Ok(cut)
 }
 
 pub(crate) fn records_of(entries: &dyn Entries, head: &Head) -> Result<Vec<Vec<u8>>, StoreError> {
@@ -786,27 +881,12 @@ fn schedule(
     let mut scheduled = Vec::new();
     for Wanted {
         mut due,
-        raw,
         head,
         eligible,
         notes: cache,
     } in wanted
     {
-        for window in raw {
-            let extent = Extent {
-                parent: due.parent.id,
-                generation: due.parent.generation,
-                first: window.first,
-                last: window.last,
-            };
-            let pass = usize::from(ports.tries.charges(&extent)?) >= rules.section.tries.value;
-            due.windows.push(Planned {
-                window,
-                extent,
-                pass,
-            });
-        }
-        let calls = due.windows.iter().any(|planned| !planned.pass);
+        let calls = calling(&due.windows);
         if let Some(tags_rules) = &rules.tags
             && !due.windows.is_empty()
         {
@@ -1256,7 +1336,7 @@ fn added_after(answered: &tags::asked::Answered, head: &Head, last: Option<usize
 mod tests {
     use bilbo_store::id::Id;
 
-    use super::{Error, turn};
+    use super::{Error, Reach, as_given, order, turn};
 
     #[test]
     fn an_io_error_of_a_plan_is_said_in_words() {
@@ -1270,7 +1350,7 @@ mod tests {
 
     fn turned(mark: Option<Id>) -> Vec<u8> {
         let mut order: Vec<Id> = [5, 4, 3, 2, 1].map(id).to_vec();
-        turn(&mut order, |entry| *entry, mark);
+        turn(&mut order, mark);
         order.iter().map(|entry| entry.to_bytes()[0]).collect()
     }
 
@@ -1283,5 +1363,30 @@ mod tests {
         let mut gone = id(3).to_bytes();
         gone[15] = 1;
         assert_eq!(turned(Some(Id::from_bytes(gone))), [2, 1, 5, 4, 3]);
+    }
+
+    #[test]
+    fn the_walk_is_the_runs_order_of_the_entries_given() {
+        let given = [id(3), id(5), id(1), id(5), id(4), id(2)];
+        assert_eq!(order(&given, None), [5, 4, 3, 2, 1].map(id));
+        assert_eq!(order(&given, Some(id(3))), [2, 1, 5, 4, 3].map(id));
+    }
+
+    #[test]
+    fn the_reach_is_open_for_one_calling_entry_more_than_the_calls() {
+        let mut reach = Reach::new(2);
+        let mut open = Vec::new();
+        for _ in 0..5 {
+            open.push(reach.open());
+            reach.spend();
+        }
+        assert_eq!(open, [true, true, true, false, false]);
+    }
+
+    #[test]
+    fn rows_go_back_to_the_order_the_entries_were_given_in() {
+        let mut rows = [(id(3), 'c'), (id(1), 'a'), (id(2), 'b')];
+        as_given(&mut rows, &[id(1), id(2), id(3), id(2)]);
+        assert_eq!(rows, [(id(1), 'a'), (id(2), 'b'), (id(3), 'c')]);
     }
 }

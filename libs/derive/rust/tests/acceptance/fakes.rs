@@ -31,7 +31,7 @@ use bilbo_store::entries::{
     RecordRange, StoreError,
 };
 use bilbo_store::id::{Id, Short};
-use bilbo_store::labels::{CaptureLabel, StoredLabels, Tags};
+use bilbo_store::labels::{CaptureLabel, StoredLabels, Tag, Tags};
 use bilbo_store::sealed::Sealed;
 use serde_json::{Value, json};
 
@@ -692,6 +692,10 @@ impl Tries for Held {
         Ok(self.of(extent))
     }
 
+    fn charged(&self, parent: Id) -> io::Result<bool> {
+        Ok(self.charges.iter().any(|(held, _)| held.parent == parent))
+    }
+
     fn charge(&mut self, extent: &Extent) -> io::Result<()> {
         match self.charges.iter_mut().find(|(held, _)| held == extent) {
             Some((_, charges)) => *charges += 1,
@@ -1159,6 +1163,25 @@ pub struct World {
     next: u8,
 }
 
+#[derive(Clone, Copy)]
+pub enum Planning {
+    Whole,
+    Cut,
+}
+
+pub fn summarising() -> World {
+    let mut world = World::new();
+    world.summary = Some(summary::keys::defaults());
+    world
+}
+
+pub fn with_tags(world: &mut World) {
+    let mut section = tags::keys::defaults();
+    section.enabled.value = true;
+    section.pick.value = [Tag::new("garden").expect("a tag")].into_iter().collect();
+    world.tags = Some(section);
+}
+
 pub struct Done {
     pub report: Report,
     pub replayed: Replayed,
@@ -1487,6 +1510,16 @@ impl World {
             asked,
         )
         .expect("a plan")
+    }
+
+    pub fn plan_as(&mut self, planning: Planning, calls: usize) -> Plan {
+        self.section.calls.value = match planning {
+            Planning::Whole => 100_000,
+            Planning::Cut => calls,
+        };
+        let plan = self.plan(Asked::Every);
+        self.section.calls.value = calls;
+        plan
     }
 
     pub fn calls(&mut self, writer: &mut Script, plan: &Plan) -> Report {

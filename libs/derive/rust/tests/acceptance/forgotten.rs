@@ -515,3 +515,40 @@ fn a_stale_block_meets_the_forgotten_parent_and_the_forgotten_notes_before_its_g
         )]
     );
 }
+
+#[test]
+fn an_entry_behind_the_reach_is_not_due_for_a_summary_that_was_given_up() {
+    let mut world = summarising();
+    world.section.calls.value = 1;
+    let given_up = world.entry("plain", &["gggg"]);
+    let a = world.entry("plain", &["aaaa"]);
+    let b = world.entry("plain", &["bbbb"]);
+    let former = forgotten_ids()[0];
+    world
+        .shelf
+        .put_forgotten(former, "summary", &summary::label(given_up));
+
+    let plan = world.plan(Asked::Every);
+
+    let ids: Vec<Id> = plan.due.iter().map(|due| due.parent.id).collect();
+    assert_eq!(ids, [b, a]);
+    assert_eq!(
+        plan.states,
+        [
+            (given_up, State::Due),
+            (a, State::Due),
+            (b, State::Due),
+            (former, State::NoInstruction)
+        ]
+    );
+    assert_eq!(
+        plan.summaries,
+        [
+            (given_up, SummaryState::Forgotten),
+            (former, SummaryState::NoReader),
+            (b, SummaryState::Due),
+            (a, SummaryState::Due)
+        ]
+    );
+    assert!(plan.tags.is_empty());
+}

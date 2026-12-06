@@ -15,6 +15,7 @@ pub struct Extent {
 
 pub trait Tries {
     fn charges(&self, extent: &Extent) -> io::Result<u8>;
+    fn charged(&self, parent: Id) -> io::Result<bool>;
     fn charge(&mut self, extent: &Extent) -> io::Result<()>;
     fn forget(&mut self, extent: &Extent) -> io::Result<()>;
 

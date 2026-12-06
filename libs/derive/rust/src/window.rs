@@ -105,6 +105,10 @@ fn sending(passage: &Passage, counter: &Counter<'_>, sizes: &Sizes) -> Sending {
     }
 }
 
+pub(crate) fn after(passage: &Passage, frontier: u64) -> bool {
+    end(passage.range) > frontier
+}
+
 #[must_use]
 pub fn windows(
     passages: &[Passage],
@@ -115,10 +119,7 @@ pub fn windows(
 ) -> Vec<Window> {
     let mut groups: Vec<Vec<Sending>> = Vec::new();
     let mut sent = 0;
-    for passage in passages
-        .iter()
-        .filter(|passage| end(passage.range) > frontier)
-    {
+    for passage in passages.iter().filter(|passage| after(passage, frontier)) {
         let next = sending(passage, counter, sizes);
         match groups.last_mut() {
             Some(group) if sent + next.tokens <= sizes.window => {
@@ -161,7 +162,7 @@ mod tests {
     use bilbo_store::entries::RecordRange;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Sizes, windows};
+    use super::{Sizes, after, windows};
     use crate::view::Counter;
 
     fn passage(first: u64, count: u64, text: &str) -> Passage {
@@ -444,5 +445,32 @@ mod tests {
         let seen = longest.0.load(Ordering::Relaxed);
         assert!(seen <= 64, "{seen}");
         assert!(found[0].text.contains("[cut: "));
+    }
+
+    #[test]
+    fn a_window_is_cut_from_the_passages_that_end_after_the_frontier() {
+        let passages = [passage(1, 1, "aaaa"), passage(2, 2, "bbbb")];
+        let big = Sizes {
+            window: 1_000_000,
+            passage: 0,
+            head: 0.5,
+        };
+        for (frontier, ends, cut) in [
+            (0, [true, true], 1),
+            (1, [false, true], 1),
+            (2, [false, true], 1),
+            (3, [false, false], 0),
+        ] {
+            let after: Vec<bool> = passages
+                .iter()
+                .map(|passage| after(passage, frontier))
+                .collect();
+            assert_eq!(after, ends, "{frontier}");
+            assert_eq!(
+                windows(&passages, frontier, 3, &counter(), &big).len(),
+                cut,
+                "{frontier}"
+            );
+        }
     }
 }

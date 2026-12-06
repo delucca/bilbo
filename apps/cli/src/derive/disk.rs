@@ -457,6 +457,10 @@ impl Tries for Failed {
             .map_or(0, |(_, charges)| *charges))
     }
 
+    fn charged(&self, parent: Id) -> io::Result<bool> {
+        Ok(self.lines.iter().any(|(held, _)| held.parent == parent))
+    }
+
     fn charge(&mut self, extent: &Extent) -> io::Result<()> {
         match self.lines.iter_mut().find(|(held, _)| held == extent) {
             Some((_, charges)) => *charges = charges.saturating_add(1).min(tries::MOST),
@@ -1063,6 +1067,37 @@ mod tests {
                 .expect("one"),
             1
         );
+    }
+
+    #[test]
+    fn an_entry_is_charged_while_the_file_holds_a_line_of_it() {
+        let scratch = Scratch::new("charged");
+        let (sync, _) = recording();
+        let held = folder(&scratch, sync)
+            .lock()
+            .expect("a lock")
+            .expect("held");
+        let parent = extent(1).parent;
+        let other = Id::from_bytes([4; 16]);
+        let mut failed = held.failed().expect("charges");
+        assert!(!failed.charged(parent).expect("asked"));
+        failed.charge(&extent(1)).expect("charged");
+        assert!(failed.charged(parent).expect("asked"));
+        assert!(!failed.charged(other).expect("asked"));
+        assert!(
+            held.failed()
+                .expect("charges")
+                .charged(parent)
+                .expect("asked")
+        );
+        failed.forget(&extent(1)).expect("forgotten");
+        assert!(!failed.charged(parent).expect("asked"));
+        let later = Extent {
+            generation: Generation(2),
+            ..extent(1)
+        };
+        failed.charge(&later).expect("charged");
+        assert!(failed.charged(parent).expect("asked"));
     }
 
     #[test]
