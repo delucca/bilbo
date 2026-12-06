@@ -173,7 +173,7 @@
                 "PATH=${lib.escapeShellArg "${config.home.profileDirectory}/bin:${dirOf config.systemd.user.systemctlPath}"}"
                 "XDG_RUNTIME_DIR=\"\${XDG_RUNTIME_DIR:-/run/user/$EUID}\""
               ];
-          words =
+          environment =
             [ "run" "env" "-u BILBO_HOME" "-u BILBO_CONFIG" ]
             ++ map (name: "-u ${name}") setupVariables
             ++ unsetHome "CODEX_HOME"
@@ -182,11 +182,27 @@
             ++ home "CLAUDE_CONFIG_DIR"
             ++ off
             ++ folders
-            ++ platform
+            ++ platform;
+          bilbo = lib.getExe' cfg.package "bilbo";
+          value = lib.types.oneOf [
+            lib.types.bool
+            lib.types.int
+            lib.types.float
+            lib.types.str
+          ];
+          set =
+            key:
+            environment
+            ++ [
+              "${bilbo} config set ${lib.escapeShellArg key} ${lib.escapeShellArg (builtins.toJSON cfg.settings.${key})}"
+              "|| warnEcho ${lib.escapeShellArg "bilbo config set left ${key} as it was: its line above says why"}"
+            ];
+          words =
+            environment
             ++ [
               (lib.concatStringsSep " " (
                 [
-                  (lib.getExe' cfg.package "bilbo")
+                  bilbo
                   "setup"
                 ]
                 ++ flag "claude"
@@ -214,6 +230,12 @@
             notes = option "The notes folder bilbo setup makes and follows; null leaves the folder to setup.notes in the config file.";
             plugin = option "A folder that holds another plugin than the one bilbo carries, given to bilbo setup as --plugin; null leaves it to setup.plugin in the config file, whose default is the plugin bilbo carries.";
             tools = lib.genAttrs kept (name: lib.mkOption (tool name));
+            settings = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.either value (lib.types.listOf value));
+              default = { };
+              example = lib.literalExpression ''{ "derive.enabled" = true; "derive.all" = [ "session" ]; }'';
+              description = "Keys of the config file, each written with bilbo config set at every activation, before bilbo setup runs. A key taken out of this set stays in the file. The values land in the Nix store, readable by every user: never put a key there.";
+            };
           };
 
           config = lib.mkIf cfg.enable {
@@ -223,7 +245,12 @@
               "setupLaunchAgents"
               "installPackages"
               "linkGeneration"
-            ] (lib.concatStringsSep joint words);
+            ] (
+              lib.concatStringsSep "\n" (
+                map (key: lib.concatStringsSep joint (set key)) (lib.attrNames cfg.settings)
+                ++ [ (lib.concatStringsSep joint words) ]
+              )
+            );
           };
         };
 
@@ -273,17 +300,31 @@
           expanded = homed "$HOME/codex";
           nulled = homed null;
           disabled = plain { enable = false; };
+          configured = plain {
+            enable = true;
+            settings = {
+              "derive.enabled" = true;
+              "derive.calls" = 40;
+              "derive.all" = [ "session" ];
+              "llm.provider" = "anthropic";
+              "llm.anthropic.tool.program" = "/opt/my tools/claude";
+            };
+          };
+          commands = c: lib.splitString "\n" (line c);
           text = line sample;
           profile = sample.config.home.profileDirectory;
           unsetsFirst =
             c:
-            let
-              words = lib.splitString " " (line c);
-              first = lib.lists.findFirstIndex (w: lib.hasInfix "=" w && !(lib.hasPrefix "-" w)) (lib.length words) words;
-            in
-            lib.all (i: i < first) (
-              lib.filter (i: lib.elemAt words i == "-u") (lib.range 0 (lib.length words - 1))
-            );
+            lib.all (
+              command:
+              let
+                words = lib.splitString " " command;
+                first = lib.lists.findFirstIndex (w: lib.hasInfix "=" w && !(lib.hasPrefix "-" w)) (lib.length words) words;
+              in
+              lib.all (i: i < first) (
+                lib.filter (i: lib.elemAt words i == "-u") (lib.range 0 (lib.length words - 1))
+              )
+            ) (commands c);
           cases = [
             {
               name = "the activation holds the program named";
@@ -330,6 +371,7 @@
                 spaced
                 expanded
                 nulled
+                configured
               ];
             }
             {
@@ -392,6 +434,46 @@
             {
               name = "a failed setup is a warning";
               ok = lib.hasInfix "|| warnEcho \"bilbo setup left a step undone: its lines above say which; activate again to try it again, since a bilbo setup run by hand has not this activation's tools, folders and PATH\"" text;
+            }
+            {
+              name = "no bilbo config set when settings is empty";
+              ok = !(lib.hasInfix " config set " text) && lib.length (commands sample) == 1;
+            }
+            {
+              name = "each key of settings is set with bilbo config set, its value one TOML value in one word";
+              ok =
+                let
+                  c = line configured;
+                in
+                lib.hasInfix "/bin/bilbo config set derive.enabled true || " c
+                && lib.hasInfix "/bin/bilbo config set derive.calls 40 || " c
+                && lib.hasInfix "/bin/bilbo config set derive.all '[\"session\"]' || " c
+                && lib.hasInfix "/bin/bilbo config set llm.provider '\"anthropic\"' || " c
+                && lib.hasInfix "/bin/bilbo config set llm.anthropic.tool.program '\"/opt/my tools/claude\"' || " c;
+            }
+            {
+              name = "the keys are set one command each, before bilbo setup";
+              ok =
+                let
+                  all = commands configured;
+                  sets = lib.init all;
+                in
+                lib.length all == 6
+                && lib.all (command: lib.hasInfix "/bin/bilbo config set " command && !(lib.hasInfix "/bin/bilbo setup" command)) sets
+                && lib.hasInfix "/bin/bilbo setup" (lib.last all);
+            }
+            {
+              name = "a key is set in the environment setup runs in";
+              ok = lib.all (
+                command:
+                lib.hasInfix " -u BILBO_HOME -u BILBO_CONFIG " command
+                && lib.hasInfix " XDG_CONFIG_HOME=${configured.config.xdg.configHome} " command
+                && lib.hasInfix " PATH=${configured.config.home.profileDirectory}/bin:" command
+              ) (commands configured);
+            }
+            {
+              name = "a key that could not be set is a warning";
+              ok = lib.hasInfix "|| warnEcho 'bilbo config set left derive.enabled as it was: its line above says why'" (line configured);
             }
             {
               name = "a disabled module has no activation entry";

@@ -58,9 +58,9 @@ Then run `bilbo setup`.
 
 The flake has a home-manager module. It puts the package on your profile and runs `bilbo setup` at each activation, with no terminal at standard input, so that setup asks nothing.
 
-The module writes no config file and has no option for a removal. The `bilbo setup` it runs can still add the `[[follow]]` table of the notes folder to your config file, as a setup you run yourself does.
+The module writes into your config file only the keys of `settings`, and has no option for a removal. The `bilbo setup` it runs can still add the `[[follow]]` table of the notes folder to your config file, as a setup you run yourself does.
 
-A setup that fails does not fail the activation: its rows and its last line say what is left.
+A key that cannot be set, or a setup that fails, does not fail the activation: their lines say what is left.
 
 ```nix
 imports = [ inputs.bilbo.homeManagerModules.default ];
@@ -75,10 +75,15 @@ programs.bilbo = {
   claude = "/home/me/.local/bin/claude";
   # false keeps bilbo setup off that tool
   tools.codex = false;
+  # keys of the config file, written with bilbo config set before setup runs
+  settings = {
+    "derive.enabled" = true;
+    "derive.all" = [ "session" ];
+  };
 };
 ```
 
-The option `package` defaults to this flake's package. Other settings go in the config file: set them with `bilbo config set` or an editor.
+The option `package` defaults to this flake's package. `settings` takes keys of the config file with their values, each a boolean, a number, a text or a list of them: each activation writes each key with `bilbo config set` before `bilbo setup` runs, so a `setup.` key there shapes the timers setup writes. A key you change by hand is set back at the next activation, and a key you take out of `settings` stays in the file until you remove it. A table, such as `llm.anthropic.api.headers`, and every key you leave out of `settings` go in the config file: set them with `bilbo config set` or an editor. The values land in the Nix store, which every user of the machine can read: put no API key there.
 
 A `bilbo setup` you type into a shell is not the activation's run, and it would install into a tool that `tools.<tool>` keeps out. [With home-manager](reference/commands.md#with-home-manager) lists what the activation sets.
 
