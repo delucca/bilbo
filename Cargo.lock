@@ -71,7 +71,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bilbo-cli"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-derive",
  "bilbo-entries",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-derive"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-entries",
  "bilbo-layout",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-entries"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-layout",
  "bilbo-settings",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-language"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "stop-words",
  "toml",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-layout"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "proc-macro2",
  "runfiles",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-llm"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-layout",
  "bilbo-provider",
@@ -151,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-pages"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-layout",
  "bilbo-provider",
@@ -165,19 +165,19 @@ dependencies = [
 
 [[package]]
 name = "bilbo-programs"
-version = "1.0.2"
+version = "1.1.0"
 
 [[package]]
 name = "bilbo-provider"
-version = "1.0.2"
+version = "1.1.0"
 
 [[package]]
 name = "bilbo-screen"
-version = "1.0.2"
+version = "1.1.0"
 
 [[package]]
 name = "bilbo-search"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-entries",
  "bilbo-language",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-settings"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "rustix",
  "toml",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-setup"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-layout",
  "bilbo-programs",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "bilbo-store"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "bilbo-settings",
  "rusqlite",

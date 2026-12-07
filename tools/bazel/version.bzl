@@ -1,2 +1,2 @@
 # Cargo.toml's workspace.package.version must match.
-BILBO_VERSION = "1.0.2"
+BILBO_VERSION = "1.1.0"
