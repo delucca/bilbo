@@ -874,8 +874,8 @@ def tool_cache():
         rig.stop(); replay.stop()
     told_at = {code: sorted(p.name for p in CLAUDE_FIXTURES.glob("*.json") if cache.told(code, p.read_bytes())) for code in (0, 1)}
     every = sorted(p.name for p in CLAUDE_FIXTURES.glob("*.json"))
-    check("bilbo's own fixtures of the tool's replies: at exit 0 all are kept but the error and the one with no stop reason; at exit 1 the refusals alone",
-          every and told_at[0] == [n for n in every if n not in ("error.json", "no-stop-reason.json")]
+    check("bilbo's own fixtures of the tool's replies: at exit 0 all are kept but the two errors and the one with no stop reason; at exit 1 the refusals alone",
+          every and told_at[0] == [n for n in every if n not in ("api-error.json", "error.json", "no-stop-reason.json")]
           and told_at[1] == [n for n in every if n.startswith("refusal")], told_at)
 
     rig = ToolRig(tmp, [(0, TOLD, 0)])
@@ -1438,7 +1438,7 @@ def settings_stops():
     check("a table given as a value makes a config that does not parse", error and "the settings make a config that does not parse" in error, error)
     check("the config the build writes is the arm's keys, then the settings",
           build.bilbo_config({"provider": "anthropic", "settings": {}}, ["a"], {"derive.tries": 2})
-          == 'follow = []\n\n[derive]\nenabled = true\nin = ["a"]\ntries = 2\n\n[derive.summary]\nenabled = false\n\n[llm]\nprovider = "anthropic"\n\n[llm.anthropic]\nvia = "api"\n')
+          == 'follow = []\n\n[derive]\nat_once = 1\nenabled = true\nin = ["a"]\ntries = 2\n\n[derive.summary]\nenabled = false\n\n[llm]\nprovider = "anthropic"\n\n[llm.anthropic]\nvia = "api"\n')
     secret = "https://user:hunter2@api.example.com/v1"
     error = refused({"provider": "anthropic", "settings": {"llm.anthropic.model": "m", "llm.anthropic.api.endpoint": secret}})
     check("an endpoint with an @ is refused, and its value is in no text", error and "no user name or password" in error and "hunter2" not in error, error)

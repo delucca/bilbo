@@ -246,6 +246,14 @@ Cause: a timer's run has no shell environment, so a variable your shell sets is 
 
 Fix: give the key through `key_command`, with the program's full path, as setup does for a key you type there ([The API key](reference/commands.md#the-api-key)).
 
+### The provider is busy
+
+bilbo says `the provider is busy: <what>; gave up after attempt <n>`, or `the provider is busy: <what>; the next attempt would wait <wait>, more than derive.retry_limit`, and the run exits 1.
+
+Cause: the provider was busy, limited the rate, had an error of its own or could not be reached, and stayed so through `derive.retries` retries, or the next wait would be over `derive.retry_limit`. With the tool claude a 429 is read as a limit of the rate: the tool's reply does not say when it is a spend limit. A run can have up to `derive.at_once` calls out at once, 4 by default. Nothing is charged.
+
+Fix: none is needed for a limit that passes: the next run asks again, the timer's among them. When it comes back at every run, lower `derive.at_once`, to 1 for one call at a time, or raise `derive.retry_wait`. [Several calls at once](reference/commands.md#several-calls-at-once) and [When a call does not give notes](reference/commands.md#when-a-call-does-not-give-notes) have the rules.
+
 ## Output
 
 ### Output differs between a terminal and a pipe

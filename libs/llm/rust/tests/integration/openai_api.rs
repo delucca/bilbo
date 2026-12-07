@@ -1126,3 +1126,59 @@ fn a_failed_reply_with_a_busy_code_takes_the_named_wait() {
         }
     }
 }
+
+#[test]
+fn a_lane_sends_what_its_model_sends() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use bilbo_llm::model::Stop;
+
+    let scratch = Scratch::new("openai-lane");
+    let provider = Provider::start(vec![
+        Reply::answer(200, COMPLETED),
+        Reply::answer(200, COMPLETED),
+    ]);
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = Rc::clone(&asked);
+    let text = format!(
+        "llm.openai.model = \"gpt-test-1\"\nllm.openai.api.endpoint = \"{}/v1/responses\"\n",
+        provider.url()
+    );
+    let file = File::parse(Path::new("/c/config.toml"), text.as_bytes()).expect("toml");
+    let var = |_: &str| None;
+    let section = api::section(&Source {
+        var: &var,
+        file: &file,
+    })
+    .expect("a section");
+    let mut model = OpenAi::new(
+        section,
+        Box::new(move |name| {
+            record.borrow_mut().push(name.to_owned());
+            variable(name)
+        }),
+        scratch.path().join("derive"),
+        Duration::from_secs(5),
+        1 << 20,
+        Duration::from_millis(5),
+    );
+    model.prepare().expect("prepared");
+    asked.borrow_mut().clear();
+    let called = model.call(&prompt(), &limits());
+    let mut lane = model
+        .lane(&scratch.path().join("derive"), &Stop::new())
+        .expect("a lane");
+    let landed = lane.call(&prompt(), &limits());
+    assert!(matches!(called, Outcome::Answer { .. }), "{called:?}");
+    assert_eq!(called, landed);
+    let seen = provider.requests();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        (&seen[0].method, &seen[0].path),
+        (&seen[1].method, &seen[1].path)
+    );
+    assert_eq!(seen[0].headers, seen[1].headers);
+    assert_eq!(seen[0].body, seen[1].body);
+    assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+}

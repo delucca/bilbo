@@ -2,6 +2,7 @@ pub mod answer;
 mod check;
 pub mod instruction;
 pub mod keys;
+pub mod lanes;
 pub mod log;
 pub mod plan;
 pub mod record;

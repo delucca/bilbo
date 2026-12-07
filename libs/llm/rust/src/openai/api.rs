@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bilbo_settings::error::Error;
@@ -12,7 +12,8 @@ use crate::api::{self, Call};
 use crate::child::Bounds;
 use crate::http::{self, Endpoint, Response};
 use crate::model::{
-    Cause, Limits, Model, Outcome, Prompt, Usage, Variables, Way, What, answered_model, identifier,
+    Cause, Lane, Limits, Model, Outcome, Prompt, Stop, Usage, Variables, Way, What, answered_model,
+    identifier,
 };
 use crate::secret::Secret;
 use crate::table;
@@ -220,17 +221,66 @@ impl OpenAi {
             secret: None,
         }
     }
+}
 
-    fn body(&self, prompt: &Prompt, limits: &Limits) -> Vec<u8> {
-        let mut fields = self.section.extra.value.clone();
-        fields.insert("input".to_owned(), json!(prompt.material));
-        fields.insert("instructions".to_owned(), json!(prompt.instruction));
-        fields.insert("max_output_tokens".to_owned(), json!(limits.answer_tokens));
-        fields.insert("model".to_owned(), json!(self.section.model.value));
-        // Left out, the vendor stores the response.
-        fields.insert("store".to_owned(), json!(false));
-        Json::Object(fields).to_string().into_bytes()
+fn body(section: &Section, prompt: &Prompt, limits: &Limits) -> Vec<u8> {
+    let mut fields = section.extra.value.clone();
+    fields.insert("input".to_owned(), json!(prompt.material));
+    fields.insert("instructions".to_owned(), json!(prompt.instruction));
+    fields.insert("max_output_tokens".to_owned(), json!(limits.answer_tokens));
+    fields.insert("model".to_owned(), json!(section.model.value));
+    // Left out, the vendor stores the response.
+    fields.insert("store".to_owned(), json!(false));
+    Json::Object(fields).to_string().into_bytes()
+}
+
+struct Calling {
+    section: Section,
+    secret: Secret,
+}
+
+impl Lane for Calling {
+    fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
+        send(&self.section, &self.secret, prompt, limits)
     }
+}
+
+fn send(section: &Section, secret: &Secret, prompt: &Prompt, limits: &Limits) -> Outcome {
+    let authorization = format!("Bearer {}", secret.expose());
+    let mut headers: Vec<(&str, &str)> = vec![
+        ("content-type", "application/json"),
+        ("authorization", &authorization),
+    ];
+    headers.extend(
+        section
+            .headers
+            .value
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str())),
+    );
+    let sent = http::post(
+        &section.endpoint.value,
+        &headers,
+        &body(section, prompt, limits),
+        &["x-request-id", "retry-after"],
+        limits.timeout,
+        limits.response,
+    );
+    let response = match sent {
+        Ok(response) => response,
+        Err(fault) => return api::fault(&fault),
+    };
+    let found = read(secret, &response);
+    let texts: Vec<&str> = found.texts.iter().map(String::as_str).collect();
+    let provider = match &found.outcome {
+        Outcome::Busy { .. } => response.status != 200,
+        Outcome::Stopped(cause) => response.status != 200 && cause.what != What::Rejected,
+        _ => false,
+    };
+    if provider {
+        return found.outcome;
+    }
+    api::holds_key(secret, &texts, response.status).unwrap_or(found.outcome)
 }
 
 fn cause(
@@ -496,41 +546,18 @@ impl Model for OpenAi {
         let Some(secret) = &self.secret else {
             return Outcome::Stopped(Cause::new(What::NotStarted));
         };
-        let authorization = format!("Bearer {}", secret.expose());
-        let mut headers: Vec<(&str, &str)> = vec![
-            ("content-type", "application/json"),
-            ("authorization", &authorization),
-        ];
-        headers.extend(
-            self.section
-                .headers
-                .value
-                .iter()
-                .map(|(name, text)| (name.as_str(), text.as_str())),
-        );
-        let sent = http::post(
-            &self.section.endpoint.value,
-            &headers,
-            &self.body(prompt, limits),
-            &["x-request-id", "retry-after"],
-            limits.timeout,
-            limits.response,
-        );
-        let response = match sent {
-            Ok(response) => response,
-            Err(fault) => return api::fault(&fault),
-        };
-        let found = read(secret, &response);
-        let texts: Vec<&str> = found.texts.iter().map(String::as_str).collect();
-        let provider = match &found.outcome {
-            Outcome::Busy { .. } => response.status != 200,
-            Outcome::Stopped(cause) => response.status != 200 && cause.what != What::Rejected,
-            _ => false,
-        };
-        if provider {
-            return found.outcome;
-        }
-        api::holds_key(secret, &texts, response.status).unwrap_or(found.outcome)
+        send(&self.section, secret, prompt, limits)
+    }
+
+    fn lane(&self, _work: &Path, _stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        let secret = self
+            .secret
+            .clone()
+            .ok_or_else(|| "the key was not found: prepare comes first".to_owned())?;
+        Ok(Box::new(Calling {
+            section: self.section.clone(),
+            secret,
+        }))
     }
 
     fn id(&self) -> &str {

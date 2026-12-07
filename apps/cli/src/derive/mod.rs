@@ -1,4 +1,5 @@
 pub mod disk;
+mod lanes;
 pub mod scope;
 pub mod view;
 
@@ -11,8 +12,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use bilbo_derive::instruction::{self, Instruction};
 use bilbo_derive::keys::{CALLS, Section};
+use bilbo_derive::lanes::Lanes;
 use bilbo_derive::plan::{self, Asked, Plan, Ports, Rules, State, SummaryState};
-use bilbo_derive::run::{self, Clock, Context, Counts, Ended, Event, Sinks, Which};
+use bilbo_derive::run::{self, Clock, Context, Counts, Ended, Event, One, Paying, Sinks, Which};
 use bilbo_derive::scope::Untrusted;
 use bilbo_derive::spool::bare;
 use bilbo_derive::summary;
@@ -548,41 +550,64 @@ fn go(
         bound: MAX_ENCODE_BYTES,
     };
     hand.progress.asking();
-    let report = run::calls(
-        &looked.plan.due,
-        Sinks {
-            writer: &mut *built.writer,
-            tagger: tagger
-                .as_mut()
-                .map(|built| -> &mut dyn Model { &mut *built.writer }),
-            asked: &mut asked,
-            spool: &mut spool,
-            summary_spool: &mut summary_spool,
-            summarised: &mut summarised,
-            tries: &mut tries,
-            log: &mut log,
-            clock: &Wall,
-        },
-        &Context {
-            section,
-            provider: &settings.llm.provider.value,
-            limits: settings.llm.limits(section.answer_tokens.value),
-            format: &hand.format,
-            counter: &counter,
-            tags: tags_rules(settings, job.tags, &tags_model),
-            summary: summary_rules(settings, job.summary),
-            redo: job.redo,
-        },
-    )
-    .map_err(|halted| {
-        said.lines.extend(
-            halted
-                .events
-                .iter()
-                .map(|event| event_line(event, built.api, &looked.charges)),
-        );
-        refused(&halted)
-    })?;
+    let report = {
+        let mut one;
+        let mut at_once;
+        let lanes: &mut dyn Lanes = if section.at_once.value == 1 {
+            one = One::new(
+                &mut *built.writer,
+                tagger
+                    .as_mut()
+                    .map(|built| -> &mut dyn Model { &mut *built.writer }),
+                &Wall,
+            );
+            &mut one
+        } else {
+            at_once = lanes::AtOnce::new(
+                &mut *built.writer,
+                tagger
+                    .as_mut()
+                    .map(|built| -> &mut dyn Model { &mut *built.writer }),
+                (1..=section.at_once.value)
+                    .map(|slot| disk::work_of(&settings.state.value, slot))
+                    .collect(),
+                hand.progress.clone(),
+            );
+            &mut at_once
+        };
+        run::calls(
+            &looked.plan.due,
+            Sinks {
+                lanes,
+                asked: &mut asked,
+                spool: &mut spool,
+                summary_spool: &mut summary_spool,
+                summarised: &mut summarised,
+                tries: &mut tries,
+                log: &mut log,
+                clock: &Wall,
+            },
+            &Context {
+                section,
+                provider: &settings.llm.provider.value,
+                limits: settings.llm.limits(section.answer_tokens.value),
+                format: &hand.format,
+                counter: &counter,
+                tags: tags_rules(settings, job.tags, &tags_model),
+                summary: summary_rules(settings, job.summary),
+                redo: job.redo,
+            },
+        )
+        .map_err(|halted| {
+            said.lines.extend(
+                halted
+                    .events
+                    .iter()
+                    .map(|event| event_line(event, built.api, &looked.charges)),
+            );
+            refused(&halted)
+        })?
+    };
     let prepare = match &report.ended {
         Ended::Prepare(text, _) => Some(sanitize(text)),
         _ => None,
@@ -602,10 +627,7 @@ fn go(
         .iter()
         .map(|event| event_line(event, built.api, &looked.charges))
         .collect();
-    let why = built.writer.why().map(str::to_owned);
-    let tagger_why = tagger
-        .as_ref()
-        .and_then(|built| built.writer.why().map(str::to_owned));
+    let [why, tagger_why] = report.why.clone();
     let whys = |which: Which| match which {
         Which::Writer => why.clone(),
         Which::Tagger => tagger_why.clone(),
@@ -1152,70 +1174,38 @@ fn dry(
         instruction: (held.origin.clone(), held.id.clone()),
         rows: Vec::new(),
     });
-    let mut left = section.calls.value;
-    for due in &looked.plan.due {
-        let mut any = false;
-        let mut reached = true;
-        for planned in due.windows.iter().filter(|planned| !planned.pass) {
-            if left == 0 {
-                reached = false;
-                break;
-            }
-            left -= 1;
-            any = true;
+    let paying = Paying {
+        tries: section.tries.value,
+        summaries: summaries_dry.is_some(),
+        bound: binds,
+    };
+    let rows = run::paid(&looked.plan.due, section.calls.value, &paying);
+    for (due, row) in looked.plan.due.iter().zip(&rows) {
+        let windowed = due.windows.iter().any(|planned| !planned.pass);
+        for planned in due
+            .windows
+            .iter()
+            .filter(|planned| !planned.pass)
+            .take(row.windows)
+        {
             dry.calls += 1;
             dry.tokens += planned.window.sent as u64;
         }
-        if any {
+        if row.windows > 0 {
             dry.entries += 1;
         }
-        if !reached {
-            break;
-        }
-        if let Some(planned) = &due.tags {
-            let windowed = due.windows.iter().any(|planned| !planned.pass);
-            let (call, tokens) = if windowed {
-                (true, 0)
-            } else if planned.state == Some(tags::plan::State::Due) {
-                let spent = planned
-                    .asking
-                    .is_some_and(|(_, charges)| usize::from(charges) >= section.tries.value);
-                (!spent, planned.sent as u64)
-            } else {
-                (false, 0)
-            };
-            if call {
-                if left == 0 {
-                    break;
-                }
-                left -= 1;
-                tags_dry.calls += 1;
-                tags_dry.tokens += tokens;
+        if row.tags {
+            tags_dry.calls += 1;
+            if !windowed && let Some(planned) = &due.tags {
+                tags_dry.tokens += planned.sent as u64;
             }
         }
-        if let (Some(summaries), Some(planned)) = (&mut summaries_dry, &due.summary) {
-            let windowed = due.windows.iter().any(|planned| !planned.pass);
-            let (call, tokens) = if !binds {
-                (false, 0)
-            } else if windowed {
-                (true, 0)
-            } else if let (Some((_, charges)), Some(_), false) =
-                (planned.asking, &planned.made, planned.retire)
-            {
-                (
-                    usize::from(charges) < section.tries.value,
-                    planned.sent as u64,
-                )
-            } else {
-                (false, 0)
-            };
-            if call {
-                if left == 0 {
-                    break;
-                }
-                left -= 1;
-                summaries.calls += 1;
-                summaries.tokens += tokens;
+        if row.summary
+            && let (Some(summaries), Some(planned)) = (&mut summaries_dry, &due.summary)
+        {
+            summaries.calls += 1;
+            if !windowed {
+                summaries.tokens += planned.sent as u64;
             }
         }
     }

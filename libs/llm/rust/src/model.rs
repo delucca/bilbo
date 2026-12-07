@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +185,41 @@ pub struct Host {
     pub poll: Duration,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    #[must_use]
+    pub fn new() -> Stop {
+        Stop::default()
+    }
+
+    pub fn raise(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    #[must_use]
+    pub fn raised(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+}
+
+pub trait Lane: Send {
+    fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome;
+
+    fn why(&self) -> Option<&str> {
+        None
+    }
+
+    fn stops(&self) -> bool {
+        false
+    }
+}
+
 pub trait Model {
     fn prepare(&mut self) -> Result<(), String>;
     fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome;
@@ -196,6 +233,8 @@ pub trait Model {
     fn bound(&self) -> Result<(), String> {
         Ok(())
     }
+
+    fn lane(&self, work: &Path, stop: &Stop) -> Result<Box<dyn Lane>, String>;
 }
 
 const IDENTIFIER_BYTES: usize = 64;
@@ -238,7 +277,9 @@ pub fn answered_model(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limits, Model, Outcome, Prompt, Way, What, Whose, identifier};
+    use std::path::Path;
+
+    use super::{Lane, Limits, Model, Outcome, Prompt, Stop, Way, What, Whose, identifier};
 
     #[test]
     fn a_vendors_text_is_a_short_identifier_or_unknown() {
@@ -288,6 +329,19 @@ mod tests {
         fn describe(&self) -> Vec<String> {
             Vec::new()
         }
+
+        fn lane(&self, _: &Path, _: &Stop) -> Result<Box<dyn Lane>, String> {
+            Err("no lane".to_owned())
+        }
+    }
+
+    #[test]
+    fn a_stop_is_raised_for_every_clone_of_it() {
+        let stop = Stop::new();
+        let clone = stop.clone();
+        assert!(!stop.raised() && !clone.raised());
+        clone.raise();
+        assert!(stop.raised() && clone.raised());
     }
 
     #[test]

@@ -1371,6 +1371,13 @@ mod tests {
             asked.borrow_mut().clear();
             built.writer.describe();
             assert_eq!(*asked.borrow(), ["PLUM_KEY"], "{name}");
+            asked.borrow_mut().clear();
+            let lane = built.writer.lane(
+                std::path::Path::new("/s/derive/work-1"),
+                &bilbo_llm::model::Stop::new(),
+            );
+            assert!(lane.is_err(), "{name}");
+            assert!(asked.borrow().is_empty(), "{name}: {:?}", asked.borrow());
         }
         let settings = crate::console::settings::load(
             &|variable| match variable {

@@ -35,8 +35,16 @@ fn config(url: &str, extra: &str) -> String {
     )
 }
 
+fn pinned(text: &str) -> String {
+    if text.contains("derive.at_once") {
+        text.to_owned()
+    } else {
+        format!("derive.at_once = 1\n{text}")
+    }
+}
+
 fn put(scratch: &Scratch, text: &str) -> String {
-    scratch.config(&closed(text))
+    scratch.config(&closed(&pinned(text)))
 }
 
 fn sealed(test: &str) -> Scratch {
@@ -315,6 +323,75 @@ fn derive_through_a_tool_needs_no_key() {
             .stdout
             .contains("The user asked about the garden fence.")
     );
+}
+
+const SECOND_UUID: &str = "0a1b2c3d-1111-4222-8333-444455556666";
+const THIRD_UUID: &str = "0a1b2c3d-7777-4888-8999-aaaabbbbcccc";
+
+#[test]
+fn derive_at_the_default_width_writes_a_note_for_every_session() {
+    let scratch = Scratch::new("e2e_derive_default_width");
+    let text = std::str::from_utf8(SESSION).expect("UTF-8");
+    let mut targets = Vec::new();
+    for uuid in [UUID, SECOND_UUID, THIRD_UUID] {
+        let session = scratch.dir.join(format!(
+            "home/.claude/projects/-home-me-src-garden/{uuid}.jsonl"
+        ));
+        fs::create_dir_all(session.parent().expect("a parent")).expect("folders");
+        fs::write(&session, text.replace(UUID, uuid)).expect("a session");
+        targets.push(session.to_str().expect("UTF-8").to_owned());
+    }
+    for _ in 0..2 {
+        for target in &targets {
+            assert_eq!(scratch.run(&["remember", target]).code, 0);
+        }
+        scratch.backdate(120);
+    }
+    let script = scratch.dir.join("tool.sh");
+    let reply = json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "stop_reason": "end_turn",
+        "num_turns": 1,
+        "permission_denials": [],
+        "result": "r1-7\nThe user asked about the garden fence.",
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}
+        },
+        "modelUsage": {"claude-test-1": {"webSearchRequests": 0}},
+        "subagent_stats": {"spawned": 0}
+    });
+    fs::write(scratch.dir.join("reply.json"), reply.to_string()).expect("a reply");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\ncat {}/reply.json\n",
+            scratch.dir.display()
+        ),
+    )
+    .expect("a script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("a mode");
+    scratch.config(&closed(&format!(
+        "derive.enabled = true\nllm.provider = \"anthropic\"\nderive.in = [\"projects\"]\nderive.quiet = \"0s\"\nderive.summary.enabled = false\nllm.anthropic.via = \"tool\"\nllm.anthropic.model = \"claude-test-1\"\n\n[llm.anthropic.tool]\nprogram = {:?}\nproject_files = [\"zz-marker.md\"]\narguments = [\"-p\", \"--tools\", \"\", \"--strict-mcp-config\", \"--safe-mode\", \"--no-session-persistence\", \"--system-prompt\", \"{{instruction}}\"]\n",
+        script.display().to_string()
+    )));
+    assert_eq!(scratch.run(&["config", "derive.at_once"]).stdout, "4\n");
+    let run = scratch.run(&["derive"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("entries 3, calls 3, notes 3, dropped 0, refused 0, failed 0\n"),
+        "{}",
+        run.stdout
+    );
+    let derive = scratch.dir.join("state/bilbo/derive");
+    let spooled = fs::read_dir(derive.join("spool")).map_or(0, Iterator::count);
+    assert_eq!(spooled, 0);
+    assert!(derive.join("work-1").is_dir());
+    assert!(derive.join("work-2").is_dir());
 }
 
 #[test]

@@ -19,7 +19,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ("bilbo_entries", &["src/", "tests/"]),
     (
         "bilbo_llm",
-        &["src/run.rs", "src/tags/", "tests/acceptance/"],
+        &["src/lanes.rs", "src/run/", "src/tags/", "tests/acceptance/"],
     ),
     ("bilbo_settings", &["src/", "tests/"]),
     ("bilbo_store", &["src/", "tests/"]),
@@ -37,6 +37,7 @@ const CORE: &[&str] = &[
     "check",
     "instruction",
     "keys",
+    "lanes",
     "log",
     "plan",
     "record",

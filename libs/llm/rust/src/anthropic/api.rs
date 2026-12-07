@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bilbo_settings::error::Error;
@@ -12,8 +12,8 @@ use crate::api::{self, Call};
 use crate::child::Bounds;
 use crate::http::{self, Endpoint, Response};
 use crate::model::{
-    Cause, Limits, Model, Outcome, Prompt, Usage, Variables, Way, What, answered_model, identifier,
-    is_identifier,
+    Cause, Lane, Limits, Model, Outcome, Prompt, Stop, Usage, Variables, Way, What, answered_model,
+    identifier, is_identifier,
 };
 use crate::secret::Secret;
 use crate::table;
@@ -223,37 +223,64 @@ impl Anthropic {
             key: None,
         }
     }
+}
 
-    fn request(
-        &self,
-        key: &Secret,
-        prompt: &Prompt,
-        limits: &Limits,
-    ) -> (Vec<(String, String)>, Vec<u8>) {
-        let mut headers = vec![
-            ("content-type".to_owned(), "application/json".to_owned()),
-            ("x-api-key".to_owned(), key.expose().to_owned()),
-            (
-                "anthropic-version".to_owned(),
-                self.section.version.value.clone(),
-            ),
-        ];
-        headers.extend(self.section.headers.value.iter().cloned());
-        let mut body = self.section.extra.value.clone();
-        body.insert("max_tokens".to_owned(), Json::from(limits.answer_tokens));
-        body.insert(
-            "messages".to_owned(),
-            Json::Array(vec![Json::Object(Map::from_iter([
-                ("role".to_owned(), Json::from("user")),
-                ("content".to_owned(), Json::from(prompt.material.as_str())),
-            ]))]),
-        );
-        body.insert(
-            "model".to_owned(),
-            Json::from(self.section.model.value.as_str()),
-        );
-        body.insert("system".to_owned(), Json::from(prompt.instruction.as_str()));
-        (headers, Json::Object(body).to_string().into_bytes())
+fn request(
+    section: &Section,
+    key: &Secret,
+    prompt: &Prompt,
+    limits: &Limits,
+) -> (Vec<(String, String)>, Vec<u8>) {
+    let mut headers = vec![
+        ("content-type".to_owned(), "application/json".to_owned()),
+        ("x-api-key".to_owned(), key.expose().to_owned()),
+        (
+            "anthropic-version".to_owned(),
+            section.version.value.clone(),
+        ),
+    ];
+    headers.extend(section.headers.value.iter().cloned());
+    let mut body = section.extra.value.clone();
+    body.insert("max_tokens".to_owned(), Json::from(limits.answer_tokens));
+    body.insert(
+        "messages".to_owned(),
+        Json::Array(vec![Json::Object(Map::from_iter([
+            ("role".to_owned(), Json::from("user")),
+            ("content".to_owned(), Json::from(prompt.material.as_str())),
+        ]))]),
+    );
+    body.insert("model".to_owned(), Json::from(section.model.value.as_str()));
+    body.insert("system".to_owned(), Json::from(prompt.instruction.as_str()));
+    (headers, Json::Object(body).to_string().into_bytes())
+}
+
+struct Calling {
+    section: Section,
+    key: Secret,
+}
+
+impl Lane for Calling {
+    fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
+        send(&self.section, &self.key, prompt, limits)
+    }
+}
+
+fn send(section: &Section, key: &Secret, prompt: &Prompt, limits: &Limits) -> Outcome {
+    let (headers, body) = request(section, key, prompt, limits);
+    let headers: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    match http::post(
+        &section.endpoint.value,
+        &headers,
+        &body,
+        &["retry-after", "request-id"],
+        limits.timeout,
+        limits.response,
+    ) {
+        Ok(response) => read(key, &response),
+        Err(fault) => api::fault(&fault),
     }
 }
 
@@ -286,22 +313,18 @@ impl Model for Anthropic {
         let Some(key) = &self.key else {
             return Outcome::Stopped(Cause::new(What::NotStarted));
         };
-        let (headers, body) = self.request(key, prompt, limits);
-        let headers: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        match http::post(
-            &self.section.endpoint.value,
-            &headers,
-            &body,
-            &["retry-after", "request-id"],
-            limits.timeout,
-            limits.response,
-        ) {
-            Ok(response) => read(key, &response),
-            Err(fault) => api::fault(&fault),
-        }
+        send(&self.section, key, prompt, limits)
+    }
+
+    fn lane(&self, _work: &Path, _stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        let key = self
+            .key
+            .clone()
+            .ok_or_else(|| "the key was not found: prepare comes first".to_owned())?;
+        Ok(Box::new(Calling {
+            section: self.section.clone(),
+            key,
+        }))
     }
 
     fn id(&self) -> &str {

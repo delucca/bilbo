@@ -1769,3 +1769,86 @@ fn the_tags_call_sends_the_instruction_of_the_rules_and_numbers_its_asking_by_th
     assert_eq!(held[0].asking, asking(&world.tags_id));
     assert_ne!(held[0].asking, asking(&tags::instruction::id()));
 }
+
+#[test]
+fn with_no_tagger_the_tags_call_is_the_writers_in_every_count() {
+    let mut world = tagging(&["garden"]);
+    world.section.failures.value = 5;
+    let first = world.entry("plain", &["aaaa"]);
+    let second = world.entry("plain", &["bbbb"]);
+    let mut writer = Script::new()
+        .then(answer("r1\nA note."))
+        .then(failed(What::Unreadable))
+        .then(answer("r1\nA note."))
+        .then(failed(What::Unreadable));
+    let plan = world.plan(Asked::Every);
+    let report = world.calls(&mut writer, &plan);
+    assert_eq!(writer.prepared, 1);
+    assert_eq!(report.ended, Ended::Done);
+    assert_eq!(report.counts.failed, 2);
+    assert_eq!(world.memo.charges_of(first), 1);
+    assert_eq!(world.memo.charges_of(second), 1);
+}
+
+const EXPECTED_TAGS: &[&str] = &[
+    "prepare:writer",
+    "bound:writer",
+    "call:writer",
+    "log:t1 failed 00000000000000000000000007",
+    "call:writer",
+    "tags:charge 00000000000000000000000006 17312529928737115165",
+    "tags:charge 00000000000000000000000007 6389669690813902717",
+    "log:t1 refused 00000000000000000000000006",
+    "call:writer",
+    "log:t1 failed 00000000000000000000000005",
+    "call:writer",
+    "tags:charge 00000000000000000000000004 2397753032668118812",
+    "tags:charge 00000000000000000000000005 6488404241359673476",
+    "log:t1 failed 00000000000000000000000004",
+    "call:writer",
+    "log:t1 failed 00000000000000000000000003",
+    "call:writer",
+    "spool:keep g1 00000000000000000000000002",
+    "tags:charge 00000000000000000000000003 12853488147815244763",
+    "log:t1 tagged 00000000000000000000000002",
+    "spool:keep g1 00000000000000000000000001",
+    "log:t1 passed 00000000000000000000000001",
+    "tries:mark -",
+];
+
+#[test]
+fn the_writes_of_each_kind_of_tags_answer_come_in_the_bases_order() {
+    let mut world = tagging(&["garden"]);
+    world.section.failures.value = 10;
+    world.section.tries.value = 2;
+    let passed = noted(&mut world, &["aaaa"]);
+    let mut first = Script::new().then(refused(None));
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut first, &plan);
+    let asking = match world.memo.lines.last() {
+        Some(Line::Charged { asking, .. }) => *asking,
+        other => panic!("{other:?}"),
+    };
+    world.memo.lines.clear();
+    world.memo.lines.push(Line::Charged {
+        entry: passed,
+        asking,
+        charges: 3,
+    });
+    world.lines.0.clear();
+    for _ in 0..6 {
+        noted(&mut world, &["aaaa"]);
+    }
+    let mut script = Script::new()
+        .then(cut())
+        .then(refused(Some("policy")))
+        .then(cut())
+        .then(answer("zzz"))
+        .then(cut())
+        .then(answer("garden"));
+    let trace = world.traced(&mut script);
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    let held = trace.borrow().clone();
+    assert_eq!(held, EXPECTED_TAGS, "{held:#?}");
+}

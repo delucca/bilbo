@@ -277,6 +277,9 @@ impl Sandbox {
                 whole.push_str(&format!("llm.{provider}.api.endpoint = \"{CLOSED}\"\n"));
             }
         }
+        if !text.contains("derive.at_once") {
+            whole.push_str("derive.at_once = 1\n");
+        }
         whole.push_str(text);
         if closed_summary && !text.contains("derive.summary") {
             whole.push_str("\n[derive.summary]\nenabled = false\n");
@@ -2197,7 +2200,7 @@ fn an_incomplete_provider_is_a_config_error_and_nothing_is_sent() {
     assert_eq!(
         run.stderr,
         [format!(
-            "bilbo: {file}:7: llm.anthropic.api.endpoint must name the address in place of localhost: 127.0.0.1"
+            "bilbo: {file}:8: llm.anthropic.api.endpoint must name the address in place of localhost: 127.0.0.1"
         )]
     );
     let password = "must hold no user name or password, got one";
@@ -2205,7 +2208,7 @@ fn an_incomplete_provider_is_a_config_error_and_nothing_is_sent() {
         &format!("{}/v1/messages", provider.url()),
         "https://u:hunter2@example.com",
     ));
-    let from_file = format!("bilbo: {file}:7: llm.anthropic.api.endpoint {password}");
+    let from_file = format!("bilbo: {file}:8: llm.anthropic.api.endpoint {password}");
     for argv in [&["derive"][..], &["config"]] {
         let run = sandbox.run(argv);
         assert_eq!((run.code, run.stderr.clone()), (2, vec![from_file.clone()]));
@@ -3007,6 +3010,61 @@ fn a_run_through_the_tool_writes_notes_and_reads_no_key() {
     assert_eq!(
         fs::canonicalize(ran_in.trim()).expect("the folder it ran in"),
         fs::canonicalize(&work).expect("the work folder")
+    );
+}
+
+#[test]
+fn a_limit_the_tool_reports_ends_the_run_busy_and_charges_no_window() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-tool-limit", false);
+    let config = tool_config(&sandbox, &with_instruction()).replace(
+        "derive.quiet = \"0s\"\n",
+        "derive.quiet = \"0s\"\nderive.retries = 0\n",
+    );
+    sandbox.configure(&config);
+    let mut reply = tool_reply("CANARY-LIMIT-TEXT");
+    let fields = reply.as_object_mut().expect("an object");
+    fields.insert("is_error".to_owned(), json!(true));
+    fields.insert("stop_reason".to_owned(), json!("stop_sequence"));
+    fields.insert("api_error_status".to_owned(), json!(429));
+    fs::write(sandbox.dir.join("reply.json"), reply.to_string()).expect("a reply");
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert_eq!(
+        run.stdout.lines().next(),
+        Some("entries 1, calls 1, notes 0, dropped 0, refused 0, failed 0"),
+        "{}",
+        run.stdout
+    );
+    let said = "the provider is busy: it limits the rate of requests (exit 0 429); gave up after attempt 1";
+    assert_eq!(
+        run.stderr
+            .iter()
+            .filter(|line| line.ends_with(said))
+            .count(),
+        1,
+        "{:?}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .iter()
+            .all(|line| !line.contains("CANARY-LIMIT-TEXT")),
+        "{:?}",
+        run.stderr
+    );
+    assert_eq!(ran(&sandbox), 1);
+    let log = fs::read_to_string(sandbox.derive_dir().join("log")).expect("a log");
+    assert_eq!(log.lines().count(), 1, "{log}");
+    assert_eq!(
+        log.lines().next().and_then(|line| line.split('\t').nth(2)),
+        Some("busy"),
+        "{log}"
+    );
+    let held = failed_file(&sandbox);
+    assert!(
+        held.lines().all(|line| line.starts_with("after\t")),
+        "{held}"
     );
 }
 
@@ -7750,4 +7808,149 @@ fn a_dry_run_counts_every_entry_whatever_calls_is() {
         }
     }
     assert!(requests(&provider).is_empty());
+}
+
+fn numbered_tool(sandbox: &Sandbox, extra: &str, body: &str) -> String {
+    let config = tool_config(sandbox, &with_instruction());
+    let script = sandbox.dir.join("tool.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ndir=${{0%/*}}\nout=\"$dir/out\"\nn=0\nfor c in 1 2 3; do\n  if mkdir \"$out/n.$c\" 2>/dev/null; then n=$c; break; fi\ndone\npwd > \"$out/pwd.$n\"\ncat > /dev/null\n{body}\ncat \"$dir/reply.json\"\n"
+        ),
+    )
+    .expect("a script");
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("a mode");
+    format!("{extra}{config}")
+}
+
+#[test]
+fn two_calls_run_at_once_each_in_a_folder_of_its_own() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-at-once", false);
+    let config = numbered_tool(
+        &sandbox,
+        "derive.at_once = 2\nllm.timeout = \"20s\"\n",
+        "if [ \"$n\" -ge 2 ]; then\n  touch \"$out/here.$n\"\n  while [ ! -e \"$out/here.2\" ] || [ ! -e \"$out/here.3\" ]; do sleep 0.05; done\nfi",
+    );
+    sandbox.configure(&config);
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("entries 3, calls 3, notes 3, dropped 0, refused 0, failed 0\n"),
+        "{}",
+        run.stdout
+    );
+    let state = stores::layout(&sandbox.vars()).state.join("derive");
+    let canonical = |path: PathBuf| fs::canonicalize(path).expect("a folder");
+    let pwd = |n: u8| {
+        let text = fs::read_to_string(sandbox.dir.join(format!("out/pwd.{n}"))).expect("pwd");
+        canonical(PathBuf::from(text.trim()))
+    };
+    let (one, two) = (
+        canonical(state.join("work-1")),
+        canonical(state.join("work-2")),
+    );
+    assert_eq!(pwd(1), one);
+    let mut pair = [pwd(2), pwd(3)];
+    pair.sort();
+    let mut wanted = [one.clone(), two.clone()];
+    wanted.sort();
+    assert_eq!(pair, wanted);
+    for folder in [&one, &two] {
+        assert_eq!(
+            fs::metadata(folder).expect("a folder").permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    for id in sandbox.sessions() {
+        assert!(sandbox.notes_of(id).is_some(), "{id}");
+    }
+}
+
+#[test]
+fn a_run_at_4_keeps_what_a_run_at_1_keeps() {
+    let mut bodies: Vec<Vec<String>> = Vec::new();
+    let mut firsts = Vec::new();
+    for (name, extra) in [
+        ("derive-width-1", ""),
+        ("derive-width-4", "derive.at_once = 4\n"),
+    ] {
+        let sandbox = Sandbox::filled(name, false);
+        let provider = Provider::start(answers(3));
+        sandbox.configure(&config(&provider.url(), extra));
+        let run = sandbox.run(&["derive"]);
+        assert_eq!(run.code, 0, "{:?}", run.stderr);
+        firsts.push(run.stdout.lines().next().map(str::to_owned));
+        for id in sandbox.sessions() {
+            let (_, generation, records) = sandbox.notes_of(id).expect("notes");
+            assert_eq!(generation, Generation(1));
+            assert!(records[0].contains("The user asked about the garden fence."));
+        }
+        let mut seen: Vec<String> = requests(&provider).iter().map(body).collect();
+        seen.sort();
+        bodies.push(seen);
+    }
+    assert_eq!(
+        firsts[0].as_deref(),
+        Some("entries 3, calls 3, notes 3, dropped 0, refused 0, failed 0")
+    );
+    assert_eq!(firsts[0], firsts[1]);
+    assert_eq!(bodies[0].len(), 3);
+    assert_eq!(bodies[0], bodies[1]);
+}
+
+#[test]
+fn at_width_1_the_tool_runs_in_work_and_no_other_folder_is_made() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-tool-width-1", false);
+    sandbox.configure(&tool_config(&sandbox, &with_instruction()));
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let state = stores::layout(&sandbox.vars()).state.join("derive");
+    assert!(state.join("work").is_dir());
+    assert!(!state.join("work-1").exists());
+}
+
+#[test]
+fn the_sandbox_runs_at_width_1_unless_a_config_names_the_key() {
+    let sandbox = Sandbox::new("derive-pin");
+    assert_eq!(sandbox.run(&["config", "derive.at_once"]).stdout, "1\n");
+    sandbox.configure("derive.at_once = 3\n");
+    assert_eq!(sandbox.run(&["config", "derive.at_once"]).stdout, "3\n");
+}
+
+#[test]
+fn a_run_the_engine_stops_leaves_no_tool_running() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-engine-stops", false);
+    let state = stores::layout(&sandbox.vars()).state.join("derive");
+    let spool = state.join("spool");
+    let body = format!(
+        "case \"$n\" in\n  3) echo $$ > \"$out/pid.3.tmp\"; mv \"$out/pid.3.tmp\" \"$out/pid.3\"; while :; do sleep 1; done ;;\n  2) while [ ! -e \"$out/pid.3\" ]; do sleep 0.05; done\n     mkdir -p \"{spool}/00000000000000000002.part\" \"{spool}/00000000000000000003.part\" ;;\nesac",
+        spool = spool.display()
+    );
+    let config = numbered_tool(
+        &sandbox,
+        "derive.at_once = 2\nllm.timeout = \"20s\"\n",
+        &body,
+    );
+    sandbox.configure(&config);
+    let run = sandbox.run(&["derive"]);
+    let pid = fs::read_to_string(sandbox.dir.join("out/pid.3"))
+        .ok()
+        .map(|text| text.trim().to_owned());
+    for part in ["00000000000000000002.part", "00000000000000000003.part"] {
+        let _ = fs::remove_dir(spool.join(part));
+    }
+    assert_ne!(run.code, 0, "{:?}", run.stderr);
+    assert!(!run.stderr.is_empty());
+    let pid = pid.expect("the sleeping call started");
+    let alive = std::process::Command::new("/bin/sh")
+        .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", &pid])
+        .status()
+        .expect("sh")
+        .success();
+    assert!(!alive, "{pid} still runs: {:?}", run.stderr);
 }

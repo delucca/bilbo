@@ -24,9 +24,19 @@ pub fn untrusted_address() -> String {
     format!("https://{address}")
 }
 
+pub fn within(body: impl FnOnce() + Send + 'static) {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        body();
+        let _ = done.send(());
+    });
+    wait.recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the body ends before the deadline");
+}
+
 pub fn signalable(target: &str) -> bool {
     std::process::Command::new("/bin/sh")
-        .args(["-c", "kill -0 -- \"$1\" 2>/dev/null", "sh", target])
+        .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", target])
         .status()
         .expect("sh")
         .success()

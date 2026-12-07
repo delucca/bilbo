@@ -10,7 +10,8 @@ use serde_json::Value as Json;
 
 use crate::child::{self, Bounds, End, Environment};
 use crate::model::{
-    Cause, Limits, Model, Outcome, Prompt, Usage, Variables, Way, What, answered_model, identifier,
+    Cause, Lane, Limits, Model, Outcome, Prompt, Stop, Usage, Variables, Way, What, answered_model,
+    identifier,
 };
 
 const INSTRUCTION: &str = "{instruction}";
@@ -360,15 +361,107 @@ impl Claude {
             why: None,
         }
     }
+}
 
-    fn checks(&self, environment: &[(String, String)]) -> Result<(), String> {
-        without_tools(&self.section.arguments.value)?;
-        child::folder(&self.folder)?;
-        let home = environment
-            .iter()
-            .find(|(name, _)| name == "HOME")
-            .map(|(_, value)| value.as_str());
-        above(&self.folder, &self.section.project_files.value, home)
+fn checks(
+    section: &Section,
+    folder: &Path,
+    environment: &[(String, String)],
+) -> Result<(), String> {
+    without_tools(&section.arguments.value)?;
+    child::folder(folder)?;
+    let home = environment
+        .iter()
+        .find(|(name, _)| name == "HOME")
+        .map(|(_, value)| value.as_str());
+    above(folder, &section.project_files.value, home)
+}
+
+fn ask(
+    section: &Section,
+    folder: &Path,
+    environment: &[(String, String)],
+    prompt: &Prompt,
+    limits: &Limits,
+    stop: &Stop,
+) -> (Outcome, Option<String>) {
+    if let Err(sentence) = checks(section, folder, environment) {
+        return (
+            Outcome::Stopped(Cause::new(What::NotStarted)),
+            Some(sentence),
+        );
+    }
+    let (arguments, stdin) = invocation(section, prompt);
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let variables: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let limit = usize::try_from(limits.response).unwrap_or(usize::MAX);
+    let bounds = Bounds {
+        limit,
+        timeout: limits.timeout,
+        poll: limits.poll,
+    };
+    let program = Path::new(&section.program.value);
+    let ran = child::run_until(
+        program,
+        &arguments,
+        Environment::Only(&variables),
+        folder,
+        stdin.as_bytes(),
+        bounds,
+        stop.flag(),
+    );
+    let Ok(run) = ran else {
+        return (failed(What::Unreadable, None, Usage::default()), None);
+    };
+    match run.end {
+        End::NotStarted(error) => (
+            Outcome::Stopped(Cause::new(What::NotStarted)),
+            Some(format!("{}: {error}", section.program.value)),
+        ),
+        End::TimedOut => (
+            Outcome::Busy {
+                wait: None,
+                cause: Cause::new(What::Timeout),
+            },
+            None,
+        ),
+        End::OverLimit => (failed(What::TooLarge, None, Usage::default()), None),
+        End::Exited(code) => read(&run.stdout, Some(code)),
+        End::NoExitCode => read(&run.stdout, None),
+    }
+}
+
+struct Calling {
+    section: Section,
+    folder: PathBuf,
+    environment: Vec<(String, String)>,
+    stop: Stop,
+    why: Option<String>,
+}
+
+impl Lane for Calling {
+    fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
+        let (outcome, why) = ask(
+            &self.section,
+            &self.folder,
+            &self.environment,
+            prompt,
+            limits,
+            &self.stop,
+        );
+        self.why = why;
+        outcome
+    }
+
+    fn why(&self) -> Option<&str> {
+        self.why.as_deref()
+    }
+
+    fn stops(&self) -> bool {
+        true
     }
 }
 
@@ -383,7 +476,7 @@ impl Model for Claude {
             &self.variables,
         );
         self.environment = Some(environment.clone());
-        self.checks(&environment)
+        checks(&self.section, &self.folder, &environment)
     }
 
     fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
@@ -391,44 +484,30 @@ impl Model for Claude {
         let Some(environment) = self.environment.clone() else {
             return Outcome::Stopped(Cause::new(What::NotStarted));
         };
-        if let Err(sentence) = self.checks(&environment) {
-            self.why = Some(sentence);
-            return Outcome::Stopped(Cause::new(What::NotStarted));
-        }
-        let (arguments, stdin) = invocation(&self.section, prompt);
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let variables: Vec<(&str, &str)> = environment
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let limit = usize::try_from(limits.response).unwrap_or(usize::MAX);
-        let Ok(run) = child::run(
-            Path::new(&self.section.program.value),
-            &arguments,
-            Environment::Only(&variables),
+        let (outcome, why) = ask(
+            &self.section,
             &self.folder,
-            stdin.as_bytes(),
-            Bounds {
-                limit,
-                timeout: limits.timeout,
-                poll: limits.poll,
-            },
-        ) else {
-            return failed(What::Unreadable, None, Usage::default());
-        };
-        match run.end {
-            End::NotStarted(error) => {
-                self.why = Some(format!("{}: {error}", self.section.program.value));
-                Outcome::Stopped(Cause::new(What::NotStarted))
-            }
-            End::TimedOut => Outcome::Busy {
-                wait: None,
-                cause: Cause::new(What::Timeout),
-            },
-            End::OverLimit => failed(What::TooLarge, None, Usage::default()),
-            End::Exited(code) => self.reading(&run.stdout, Some(code)),
-            End::NoExitCode => self.reading(&run.stdout, None),
-        }
+            &environment,
+            prompt,
+            limits,
+            &Stop::new(),
+        );
+        self.why = why;
+        outcome
+    }
+
+    fn lane(&self, work: &Path, stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        let environment = self
+            .environment
+            .clone()
+            .ok_or_else(|| "the tool was not prepared".to_owned())?;
+        Ok(Box::new(Calling {
+            section: self.section.clone(),
+            folder: work.to_owned(),
+            environment,
+            stop: stop.clone(),
+            why: None,
+        }))
     }
 
     fn id(&self) -> &str {
@@ -459,14 +538,6 @@ impl Model for Claude {
 
     fn bound(&self) -> Result<(), String> {
         binds(&self.section.arguments.value)
-    }
-}
-
-impl Claude {
-    fn reading(&mut self, output: &[u8], code: Option<i32>) -> Outcome {
-        let (outcome, sentence) = read(output, code);
-        self.why = sentence;
-        outcome
     }
 }
 
@@ -557,6 +628,28 @@ fn guard(reply: &Json) -> Result<bool, String> {
     Ok(tool)
 }
 
+fn by_status(status: u64, code: i32) -> Option<Outcome> {
+    let cause = |what| Cause {
+        status: Some(code),
+        code: Some(status.to_string()),
+        ..Cause::new(what)
+    };
+    let outcome = match status {
+        429 => Outcome::Busy {
+            wait: None,
+            cause: cause(What::RateLimit),
+        },
+        529 => Outcome::Busy {
+            wait: None,
+            cause: cause(What::Overloaded),
+        },
+        401 => Outcome::Stopped(cause(What::Unauthorized)),
+        403 => Outcome::Stopped(cause(What::Forbidden)),
+        _ => return None,
+    };
+    Some(outcome)
+}
+
 fn read(output: &[u8], code: Option<i32>) -> (Outcome, Option<String>) {
     let Some(reply) = serde_json::from_slice::<Json>(output)
         .ok()
@@ -581,6 +674,13 @@ fn read(output: &[u8], code: Option<i32>) -> (Outcome, Option<String>) {
         return (refused, None);
     }
     if reply.get("is_error").and_then(Json::as_bool) == Some(true) || code != Some(0) {
+        let by_api = code.and_then(|exit| {
+            let status = reply.get("api_error_status").and_then(Json::as_u64)?;
+            by_status(status, exit)
+        });
+        if let Some(outcome) = by_api {
+            return (outcome, None);
+        }
         let error = Outcome::Failed {
             cause: Cause {
                 status: code,
@@ -632,10 +732,12 @@ mod tests {
     use bilbo_settings::file::File;
     use bilbo_settings::key::Source;
 
-    use super::{ABOUT, Claude, Section, invocation, read, section, shown, without_tools};
-    use crate::model::{Model, Outcome, Prompt};
+    use super::{ABOUT, Claude, Section, invocation, missing, read, section, shown, without_tools};
+    use crate::model::{Cause, Model, Outcome, Prompt, Usage, What};
 
     const ANSWER: &str = include_str!("../../fixtures/anthropic/tool/answer.json");
+    const API_ERROR: &str = include_str!("../../fixtures/anthropic/tool/api-error.json");
+    const ERROR: &str = include_str!("../../fixtures/anthropic/tool/error.json");
 
     fn resolve(text: &str) -> Result<Section, Error> {
         let file = File::parse(Path::new("/c/config.toml"), text.as_bytes()).expect("toml");
@@ -1033,6 +1135,119 @@ mod tests {
         };
         assert_eq!(after("--model"), "--chrome");
         assert_eq!(after("--system-prompt"), "--chrome");
+    }
+
+    fn status_cause(what: What, status: &str) -> Cause {
+        Cause {
+            status: Some(1),
+            code: Some(status.to_owned()),
+            ..Cause::new(what)
+        }
+    }
+
+    fn with_status(status: &str) -> String {
+        let reply = API_ERROR.replace(
+            "\"api_error_status\":429",
+            &format!("\"api_error_status\":{status}"),
+        );
+        assert!(reply.contains(&format!("\"api_error_status\":{status}")));
+        reply
+    }
+
+    fn tools_own_error(usage: Usage, status: Option<i32>) -> (Outcome, Option<String>) {
+        let cause = Cause {
+            status,
+            kind: Some("success".to_owned()),
+            ..Cause::new(What::ToolError)
+        };
+        (Outcome::Failed { cause, usage }, None)
+    }
+
+    #[test]
+    fn an_api_error_of_the_tool_is_taken_by_its_status() {
+        let busy = |what, status: &str| Outcome::Busy {
+            wait: None,
+            cause: status_cause(what, status),
+        };
+        let stopped = |what, status: &str| Outcome::Stopped(status_cause(what, status));
+        let rows = [
+            ("429", busy(What::RateLimit, "429")),
+            ("529", busy(What::Overloaded, "529")),
+            ("401", stopped(What::Unauthorized, "401")),
+            ("403", stopped(What::Forbidden, "403")),
+        ];
+        for (status, expected) in rows {
+            assert_eq!(
+                read(with_status(status).as_bytes(), Some(1)),
+                (expected, None),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_error_the_api_gave_no_status_for_stays_the_tools_own() {
+        let counted = Usage {
+            read: Some(68),
+            written: Some(7),
+        };
+        assert_eq!(
+            read(ERROR.as_bytes(), Some(1)),
+            (
+                Outcome::Failed {
+                    cause: Cause {
+                        status: Some(1),
+                        kind: Some("error_during_execution".to_owned()),
+                        ..Cause::new(What::ToolError)
+                    },
+                    usage: counted,
+                },
+                None
+            )
+        );
+        for status in [
+            "null", "200", "\"429\"", "600", "400", "402", "404", "408", "413", "500", "503",
+        ] {
+            assert_eq!(
+                read(with_status(status).as_bytes(), Some(1)),
+                tools_own_error(counted, Some(1)),
+                "{status}"
+            );
+        }
+        assert_eq!(
+            read(API_ERROR.as_bytes(), None),
+            tools_own_error(counted, None)
+        );
+        let unreadable =
+            br#"{"is_error":true,"stop_reason":"stop_sequence","api_error_status":429}"#;
+        assert_eq!(
+            read(unreadable, Some(1)),
+            (
+                Outcome::Failed {
+                    cause: Cause {
+                        status: Some(1),
+                        ..Cause::new(What::Unreadable)
+                    },
+                    usage: Usage::default(),
+                },
+                Some(missing("num_turns", None, "a whole number"))
+            )
+        );
+        let refusal = API_ERROR.replace(
+            "\"stop_reason\":\"stop_sequence\"",
+            "\"stop_reason\":\"refusal\"",
+        );
+        assert_ne!(refusal, API_ERROR);
+        assert_eq!(
+            read(refusal.as_bytes(), Some(1)),
+            (
+                Outcome::Refused {
+                    category: None,
+                    usage: counted
+                },
+                None
+            )
+        );
     }
 
     #[test]

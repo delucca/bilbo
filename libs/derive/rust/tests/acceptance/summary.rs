@@ -2239,3 +2239,61 @@ fn a_plan_cut_to_its_reach_asks_for_the_same_tags_and_summary() {
     assert_eq!(whole.held.mark, cut.held.mark);
     assert_eq!(whole.lines.0, cut.lines.0);
 }
+
+const EXPECTED_SUMMARIES: &[&str] = &[
+    "prepare:writer",
+    "bound:writer",
+    "call:writer",
+    "log:u1 failed 00000000000000000000000008",
+    "call:writer",
+    "charge:00000000000000000000000007",
+    "charge:00000000000000000000000008",
+    "log:u1 refused 00000000000000000000000007",
+    "call:writer",
+    "log:u1 failed 00000000000000000000000006",
+    "call:writer",
+    "charge:00000000000000000000000005",
+    "charge:00000000000000000000000006",
+    "log:u1 failed 00000000000000000000000005",
+    "call:writer",
+    "log:u1 failed 00000000000000000000000004",
+    "call:writer",
+    "summaries:keep m1 00000000000000000000000003",
+    "charge:00000000000000000000000004",
+    "log:u1 written 00000000000000000000000003",
+    "summaries:keep m1 00000000000000000000000002",
+    "log:u1 passed 00000000000000000000000002",
+    "summaries:keep m1 00000000000000000000000001",
+    "log:u1 retired 00000000000000000000000001",
+    "tries:mark -",
+];
+
+#[test]
+fn the_writes_of_each_kind_of_summary_answer_come_in_the_bases_order() {
+    let mut world = lenient();
+    world.section.failures.value = 10;
+    let retired = file(&mut world, &[&body(399), &body(5)]);
+    world.settle_summary(retired, None);
+    world.shelf.regenerate(retired, &[]);
+    let passed = chat(&mut world, &["aaaa"]);
+    for word in ["kept", "cut3", "none", "cut2", "refusal", "cut1"] {
+        chat(&mut world, &[word]);
+    }
+    let plan = world.plan(Asked::Every);
+    let asking = asking_of(&plan, passed);
+    for _ in 0..3 {
+        world.noted.charge(passed, asking).expect("charged");
+    }
+    let mut script = Script::new()
+        .then(cut())
+        .then(refused(Some("policy")))
+        .then(cut())
+        .then(answer("One.\n\nTwo."))
+        .then(cut())
+        .then(answer("The garden log."));
+    let trace = world.traced(&mut script);
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut script, &plan);
+    let held = trace.borrow().clone();
+    assert_eq!(held, EXPECTED_SUMMARIES, "{held:#?}");
+}

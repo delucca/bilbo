@@ -16,7 +16,8 @@ use serde_json::Value as Json;
 use super::{MODEL, NAME};
 use crate::child::{self, Bounds, End, Environment};
 use crate::model::{
-    Cause, Limits, Model, Outcome, Prompt, Usage, Variables, Way, What, answered_model, identifier,
+    Cause, Lane, Limits, Model, Outcome, Prompt, Stop, Usage, Variables, Way, What, answered_model,
+    identifier,
 };
 
 const RELEASE: &str = "0.169.0";
@@ -501,18 +502,27 @@ pub fn home(folder: &Path, own: &Path, work: &Path) -> Result<(), String> {
         ));
     }
     let real_home = real(folder)?;
-    if clash(&real_home, &real(work)?) {
+    let real_work = real(work)?;
+    if clash(&real_home, &real_work) {
         return Err(format!(
             "llm.openai.tool.home: {} and the folder the tool runs in, {}, are one folder or one is inside the other",
             folder.display(),
             work.display()
         ));
     }
-    if clash(&real_home, &real(own)?) {
+    let real_own = real(own)?;
+    if clash(&real_home, &real_own) {
         return Err(format!(
             "llm.openai.tool.home: {} and your own codex home, {}, are one folder or one is inside the other: bilbo's is a folder apart",
             folder.display(),
             own.display()
+        ));
+    }
+    if real_own.starts_with(&real_work) {
+        return Err(format!(
+            "llm.openai.tool.home: your own codex home, {}, is the folder the tool runs in, {}, or is inside it: bilbo empties that folder before each call",
+            own.display(),
+            work.display()
         ));
     }
     for name in SETUP {
@@ -785,6 +795,7 @@ pub fn invocation(
 
 #[derive(Clone)]
 struct Prepared {
+    own: PathBuf,
     environment: Vec<(String, String)>,
     found: PathBuf,
     file: PathBuf,
@@ -839,79 +850,263 @@ impl Codex {
         }
     }
 
-    fn checks(&self) -> Result<(), String> {
-        without_tools(&self.section.arguments.value)?;
-        let own = own_home(&self.variables)?;
-        home(&self.home, &own, &self.folder)?;
-        system(&self.section.system_files.value)?;
-        child::folder(&self.folder)
-    }
-
-    fn asked(
-        &self,
-        file: &Path,
-        arguments: &[&str],
-        environment: &[(String, String)],
-        refused: String,
-        what: &str,
-    ) -> Result<Vec<u8>, String> {
-        let variables: Vec<(&str, &str)> = environment
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let program = &self.section.program.value;
-        let run = child::run(
-            file,
-            arguments,
-            Environment::Only(&variables),
-            &self.folder,
-            b"",
-            Bounds {
+    fn settings(&self) -> Settings<'_> {
+        Settings {
+            section: &self.section,
+            folder: &self.folder,
+            home: &self.home,
+            bounds: Bounds {
                 limit: self.limit,
                 timeout: self.timeout,
                 poll: self.poll,
             },
+        }
+    }
+}
+
+struct Settings<'a> {
+    section: &'a Section,
+    folder: &'a Path,
+    home: &'a Path,
+    bounds: Bounds,
+}
+
+fn checks(
+    settings: &Settings<'_>,
+    own: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    without_tools(&settings.section.arguments.value)?;
+    let own = own()?;
+    home(settings.home, &own, settings.folder)?;
+    system(&settings.section.system_files.value)?;
+    child::folder(settings.folder)?;
+    Ok(own)
+}
+
+fn asked(
+    settings: &Settings<'_>,
+    stop: &Stop,
+    file: &Path,
+    arguments: &[&str],
+    environment: &[(String, String)],
+    (refused, what): (String, &str),
+) -> Result<Vec<u8>, String> {
+    let variables: Vec<(&str, &str)> = environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let program = &settings.section.program.value;
+    let ran = child::run_until(
+        file,
+        arguments,
+        Environment::Only(&variables),
+        settings.folder,
+        b"",
+        settings.bounds,
+        stop.flag(),
+    );
+    let run = ran.map_err(|error| {
+        format!(
+            "llm.openai.tool.program: {program}: {}",
+            bilbo_settings::fault::words(&error)
         )
-        .map_err(|error| {
-            format!(
-                "llm.openai.tool.program: {program}: {}",
+    })?;
+    match run.end {
+        End::NotStarted(error) => Err(format!("llm.openai.tool.program: {program}: {error}")),
+        End::Exited(0) => Ok(run.stdout),
+        End::TimedOut => Err(format!(
+            "llm.openai.tool.program: {program} did not end within llm.timeout when asked {what}"
+        )),
+        End::OverLimit => Err(format!(
+            "llm.openai.tool.program: {program} printed more than llm.response allows for {what}: raise llm.response"
+        )),
+        _ => Err(refused),
+    }
+}
+
+fn release(
+    settings: &Settings<'_>,
+    stop: &Stop,
+    found: &Path,
+    environment: &[(String, String)],
+) -> Result<(), String> {
+    let program = &settings.section.program.value;
+    let not_codex = format!(
+        "llm.openai.tool.program: {program} is not codex {RELEASE}, the release bilbo's arguments are read from"
+    );
+    let release = asked(
+        settings,
+        stop,
+        found,
+        &["--version"],
+        environment,
+        (not_codex.clone(), "its release"),
+    )?;
+    if release != format!("codex-cli {RELEASE}\n").as_bytes() {
+        return Err(not_codex);
+    }
+    Ok(())
+}
+
+fn call(
+    settings: &Settings<'_>,
+    own: impl FnOnce() -> Result<PathBuf, String>,
+    prepared: &Prepared,
+    prompt: &Prompt,
+    limits: &Limits,
+    stop: &Stop,
+) -> (Outcome, Option<String>) {
+    let stopped = |sentence: String| {
+        (
+            Outcome::Stopped(Cause::new(What::NotStarted)),
+            Some(sentence),
+        )
+    };
+    if let Err(sentence) = checks(settings, own) {
+        return stopped(sentence);
+    }
+    let unchanged = fs::canonicalize(&prepared.found)
+        .is_ok_and(|file| file == prepared.file && identity(&file).ok() == Some(prepared.identity));
+    if !unchanged {
+        return stopped(format!(
+            "llm.openai.tool.program: {} changed since bilbo asked it its release",
+            prepared.found.display()
+        ));
+    }
+    if let Err(sentence) = release(settings, stop, &prepared.found, &prepared.environment) {
+        return stopped(sentence);
+    }
+    let folder = match fs::canonicalize(settings.folder) {
+        Ok(folder) => folder,
+        Err(error) => {
+            return stopped(format!(
+                "{}: {}",
+                settings.folder.display(),
                 bilbo_settings::fault::words(&error)
-            )
-        })?;
-        match run.end {
-            End::NotStarted(error) => Err(format!("llm.openai.tool.program: {program}: {error}")),
-            End::Exited(0) => Ok(run.stdout),
-            End::TimedOut => Err(format!(
-                "llm.openai.tool.program: {program} did not end within llm.timeout when asked {what}"
-            )),
-            End::OverLimit => Err(format!(
-                "llm.openai.tool.program: {program} printed more than llm.response allows for {what}: raise llm.response"
-            )),
-            _ => Err(refused),
+            ));
+        }
+    };
+    let catalog = folder.join(CATALOG_FILE);
+    let instruction = folder.join(INSTRUCTION_FILE);
+    for (path, bytes) in [
+        (&instruction, prompt.instruction.as_bytes()),
+        (&catalog, prepared.catalog.as_slice()),
+    ] {
+        if let Err(error) = fs::write(path, bytes) {
+            return stopped(format!(
+                "{}: {}",
+                path.display(),
+                bilbo_settings::fault::words(&error)
+            ));
         }
     }
+    let arguments = match invocation(settings.section, &catalog, &instruction) {
+        Ok(arguments) => arguments,
+        Err(sentence) => return stopped(sentence),
+    };
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let variables: Vec<(&str, &str)> = prepared
+        .environment
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let limit = usize::try_from(limits.response).unwrap_or(usize::MAX);
+    let bounds = Bounds {
+        limit,
+        timeout: limits.timeout,
+        poll: limits.poll,
+    };
+    let ran = child::run_until(
+        &prepared.found,
+        &arguments,
+        Environment::Only(&variables),
+        settings.folder,
+        prompt.material.as_bytes(),
+        bounds,
+        stop.flag(),
+    );
+    let run = match ran {
+        Ok(run) => run,
+        Err(error) => {
+            let (outcome, why) = not_run(&settings.section.program.value, &error);
+            return (outcome, Some(why));
+        }
+    };
+    match run.end {
+        End::NotStarted(error) => stopped(format!("{}: {error}", settings.section.program.value)),
+        End::TimedOut | End::OverLimit if reached(&run.stdout) => {
+            (unknown(None), Some(TOOL_REACHED.to_owned()))
+        }
+        End::TimedOut => (
+            Outcome::Busy {
+                wait: None,
+                cause: Cause::new(What::Timeout),
+            },
+            None,
+        ),
+        End::OverLimit => (
+            Outcome::Failed {
+                cause: Cause::new(What::TooLarge),
+                usage: Usage::default(),
+            },
+            None,
+        ),
+        End::Exited(code) => reading(settings.home, &run.stdout, Some(code)),
+        End::NoExitCode => reading(settings.home, &run.stdout, None),
+    }
+}
 
-    fn release(&self, found: &Path, environment: &[(String, String)]) -> Result<(), String> {
-        let program = &self.section.program.value;
-        let not_codex = format!(
-            "llm.openai.tool.program: {program} is not codex {RELEASE}, the release bilbo's arguments are read from"
+fn reading(home: &Path, output: &[u8], code: Option<i32>) -> (Outcome, Option<String>) {
+    let (outcome, sentence) = read(output, code);
+    let why = match &outcome {
+        Outcome::Stopped(Cause {
+            what: What::Unauthorized,
+            ..
+        }) => Some(format!(
+            "log in again with CODEX_HOME={} codex login",
+            home.display()
+        )),
+        _ => sentence,
+    };
+    (outcome, why)
+}
+
+struct Calling {
+    section: Section,
+    folder: PathBuf,
+    home: PathBuf,
+    bounds: Bounds,
+    prepared: Prepared,
+    stop: Stop,
+    why: Option<String>,
+}
+
+impl Lane for Calling {
+    fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
+        let settings = Settings {
+            section: &self.section,
+            folder: &self.folder,
+            home: &self.home,
+            bounds: self.bounds,
+        };
+        let (outcome, why) = call(
+            &settings,
+            || Ok(self.prepared.own.clone()),
+            &self.prepared,
+            prompt,
+            limits,
+            &self.stop,
         );
-        let release = self.asked(
-            found,
-            &["--version"],
-            environment,
-            not_codex.clone(),
-            "its release",
-        )?;
-        if release != format!("codex-cli {RELEASE}\n").as_bytes() {
-            return Err(not_codex);
-        }
-        Ok(())
+        self.why = why;
+        outcome
     }
 
-    fn stopped(&mut self, sentence: String) -> Outcome {
-        self.why = Some(sentence);
-        Outcome::Stopped(Cause::new(What::NotStarted))
+    fn why(&self) -> Option<&str> {
+        self.why.as_deref()
+    }
+
+    fn stops(&self) -> bool {
+        true
     }
 }
 
@@ -928,7 +1123,7 @@ impl Model for Codex {
         );
         environment.push((SET[0].to_owned(), standable(&self.home)?.to_owned()));
         environment.push((SET[1].to_owned(), standable(&self.folder)?.to_owned()));
-        self.checks()?;
+        let own = checks(&self.settings(), || own_home(&self.variables))?;
         let found = resolve(&program, &self.variables)?;
         let file = fs::canonicalize(&found).map_err(|error| {
             format!(
@@ -942,13 +1137,15 @@ impl Model for Codex {
                 bilbo_settings::fault::words(&error)
             )
         })?;
-        self.release(&found, &environment)?;
-        let models = self.asked(
+        let never = Stop::new();
+        release(&self.settings(), &never, &found, &environment)?;
+        let models = asked(
+            &self.settings(),
+            &never,
             &found,
             &["debug", "models", "--bundled"],
             &environment,
-            no_catalog(&program),
-            "its models",
+            (no_catalog(&program), "its models"),
         )?;
         let catalog = catalog(
             &program,
@@ -958,6 +1155,7 @@ impl Model for Codex {
             self.section.model_key,
         )?;
         self.prepared = Some(Prepared {
+            own,
             environment,
             found,
             file,
@@ -972,94 +1170,38 @@ impl Model for Codex {
         let Some(prepared) = self.prepared.clone() else {
             return Outcome::Stopped(Cause::new(What::NotStarted));
         };
-        if let Err(sentence) = self.checks() {
-            return self.stopped(sentence);
-        }
-        let unchanged = fs::canonicalize(&prepared.found).is_ok_and(|file| {
-            file == prepared.file && identity(&file).ok() == Some(prepared.identity)
-        });
-        if !unchanged {
-            return self.stopped(format!(
-                "llm.openai.tool.program: {} changed since bilbo asked it its release",
-                prepared.found.display()
-            ));
-        }
-        if let Err(sentence) = self.release(&prepared.found, &prepared.environment) {
-            return self.stopped(sentence);
-        }
-        let folder = match fs::canonicalize(&self.folder) {
-            Ok(folder) => folder,
-            Err(error) => {
-                return self.stopped(format!(
-                    "{}: {}",
-                    self.folder.display(),
-                    bilbo_settings::fault::words(&error)
-                ));
-            }
-        };
-        let catalog = folder.join(CATALOG_FILE);
-        let instruction = folder.join(INSTRUCTION_FILE);
-        for (path, bytes) in [
-            (&instruction, prompt.instruction.as_bytes()),
-            (&catalog, prepared.catalog.as_slice()),
-        ] {
-            if let Err(error) = fs::write(path, bytes) {
-                return self.stopped(format!(
-                    "{}: {}",
-                    path.display(),
-                    bilbo_settings::fault::words(&error)
-                ));
+        let (outcome, why) = call(
+            &self.settings(),
+            || own_home(&self.variables),
+            &prepared,
+            prompt,
+            limits,
+            &Stop::new(),
+        );
+        self.why = why;
+        outcome
+    }
+
+    fn lane(&self, work: &Path, stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        let mut prepared = self
+            .prepared
+            .clone()
+            .ok_or_else(|| "the tool was not prepared".to_owned())?;
+        let named = standable(work)?.to_owned();
+        for (name, value) in &mut prepared.environment {
+            if name == SET[1] {
+                value.clone_from(&named);
             }
         }
-        let arguments = match invocation(&self.section, &catalog, &instruction) {
-            Ok(arguments) => arguments,
-            Err(sentence) => return self.stopped(sentence),
-        };
-        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-        let variables: Vec<(&str, &str)> = prepared
-            .environment
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let limit = usize::try_from(limits.response).unwrap_or(usize::MAX);
-        let run = match child::run(
-            &prepared.found,
-            &arguments,
-            Environment::Only(&variables),
-            &self.folder,
-            prompt.material.as_bytes(),
-            Bounds {
-                limit,
-                timeout: limits.timeout,
-                poll: limits.poll,
-            },
-        ) {
-            Ok(run) => run,
-            Err(error) => {
-                let (outcome, why) = not_run(&self.section.program.value, &error);
-                self.why = Some(why);
-                return outcome;
-            }
-        };
-        match run.end {
-            End::NotStarted(error) => {
-                self.stopped(format!("{}: {error}", self.section.program.value))
-            }
-            End::TimedOut | End::OverLimit if reached(&run.stdout) => {
-                self.why = Some(TOOL_REACHED.to_owned());
-                unknown(None)
-            }
-            End::TimedOut => Outcome::Busy {
-                wait: None,
-                cause: Cause::new(What::Timeout),
-            },
-            End::OverLimit => Outcome::Failed {
-                cause: Cause::new(What::TooLarge),
-                usage: Usage::default(),
-            },
-            End::Exited(code) => self.reading(&run.stdout, Some(code)),
-            End::NoExitCode => self.reading(&run.stdout, None),
-        }
+        Ok(Box::new(Calling {
+            section: self.section.clone(),
+            folder: work.to_owned(),
+            home: self.home.clone(),
+            bounds: self.settings().bounds,
+            prepared,
+            stop: stop.clone(),
+            why: None,
+        }))
     }
 
     fn id(&self) -> &str {
@@ -1107,23 +1249,6 @@ fn reached(output: &[u8]) -> bool {
     let mut lines = output.split(|byte| *byte == b'\n');
     lines.next_back();
     lines.any(|line| matches!(event(line), Ok(Event::Tool)))
-}
-
-impl Codex {
-    fn reading(&mut self, output: &[u8], code: Option<i32>) -> Outcome {
-        let (outcome, sentence) = read(output, code);
-        self.why = match &outcome {
-            Outcome::Stopped(Cause {
-                what: What::Unauthorized,
-                ..
-            }) => Some(format!(
-                "log in again with CODEX_HOME={} codex login",
-                self.home.display()
-            )),
-            _ => sentence,
-        };
-        outcome
-    }
 }
 
 #[derive(Debug)]
@@ -2817,5 +2942,32 @@ mod tests {
             own_home(&given(&[("CODEX_HOME", ""), ("HOME", "")])),
             Err(neither.to_owned())
         );
+    }
+
+    #[test]
+    fn arguments_that_reach_a_tool_are_refused_before_any_variable_is_read() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let section = resolve(
+            "llm.openai.model = \"m\"\n\n[llm.openai.tool]\nprogram = \"/bin/sh\"\nsystem_files = []\ninherit = []\narguments = [\"exec\", \"--json\"]\n",
+        )
+        .expect("a section");
+        let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+        let record = Rc::clone(&asked);
+        let mut model = Codex::new(
+            section,
+            Box::new(move |name| {
+                record.borrow_mut().push(name.to_owned());
+                None
+            }),
+            PathBuf::from("/s/derive/work"),
+            Duration::from_secs(10),
+            1 << 20,
+            Duration::from_millis(5),
+        );
+        let refused = model.prepare().expect_err("a refusal");
+        assert!(refused.starts_with(super::WITHOUT_TOOLS), "{refused}");
+        assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
     }
 }

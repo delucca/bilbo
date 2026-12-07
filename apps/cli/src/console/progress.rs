@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bilbo_llm::model::{Limits, Model, Outcome, Prompt};
+use bilbo_llm::model::{Lane, Limits, Model, Outcome, Prompt, Stop};
 use bilbo_search::index::{Extent, Index, IndexError, Stats};
 use bilbo_search::position::Position;
 use bilbo_store::id::Id;
@@ -39,6 +39,8 @@ pub type Sink = Box<dyn FnMut(&Message)>;
 struct Shared {
     chunks: AtomicU64,
     calls: AtomicU64,
+    out: AtomicU64,
+    told: AtomicBool,
     saying: Mutex<Option<Saying>>,
 }
 
@@ -49,10 +51,19 @@ impl Shared {
             self.chunks.load(Ordering::Relaxed),
             self.calls.load(Ordering::Relaxed),
         );
+        let (told, out) = (
+            self.told.load(Ordering::Relaxed),
+            self.out.load(Ordering::Relaxed),
+        );
         Some(match saying {
             Saying::Words(words) => words,
             Saying::Indexing if chunks == 0 => "indexing".to_owned(),
             Saying::Indexing => format!("indexing: {}", text::count(chunks, "chunk", "chunks")),
+            Saying::Asking if told && calls == 0 => format!("asking the model: {out} out"),
+            Saying::Asking if told => format!(
+                "asking the model: {} made, {out} out",
+                text::count(calls, "call", "calls")
+            ),
             Saying::Asking if calls == 0 => "asking the model".to_owned(),
             Saying::Asking => format!(
                 "asking the model: {} made",
@@ -176,6 +187,8 @@ impl Progress {
                 shared: Arc::new(Shared {
                     chunks: AtomicU64::new(0),
                     calls: AtomicU64::new(0),
+                    out: AtomicU64::new(0),
+                    told: AtomicBool::new(false),
                     saying: Mutex::new(None),
                 }),
                 last_text: None,
@@ -256,6 +269,17 @@ impl Progress {
         let inside = self.inside.borrow();
         if drawing(&inside) {
             inside.shared.calls.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn out(&self, calls: usize) {
+        let inside = self.inside.borrow();
+        if drawing(&inside) {
+            inside
+                .shared
+                .out
+                .store(u64::try_from(calls).unwrap_or(u64::MAX), Ordering::Relaxed);
+            inside.shared.told.store(true, Ordering::Relaxed);
         }
     }
 
@@ -374,6 +398,10 @@ impl Model for CountedModel {
 
     fn bound(&self) -> Result<(), String> {
         self.inner.bound()
+    }
+
+    fn lane(&self, work: &Path, stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        self.inner.lane(work, stop)
     }
 }
 
@@ -675,6 +703,13 @@ pub(crate) mod tests {
         fn describe(&self) -> Vec<String> {
             Vec::new()
         }
+        fn lane(
+            &self,
+            _: &Path,
+            _: &bilbo_llm::model::Stop,
+        ) -> Result<Box<dyn bilbo_llm::model::Lane>, String> {
+            Err("no lane".to_owned())
+        }
     }
 
     #[test]
@@ -899,6 +934,19 @@ pub(crate) mod tests {
             "asking the model: 3 calls made",
             "one rising count across the phases"
         );
+    }
+
+    #[test]
+    fn the_asking_line_says_how_many_calls_are_out_once_it_was_told() {
+        let (progress, _, now) = made(false);
+        progress.asking();
+        later(&now, 100);
+        progress.out(2);
+        assert_eq!(shown(), "asking the model: 2 out");
+        progress.call();
+        assert_eq!(shown(), "asking the model: 1 call made, 2 out");
+        progress.out(0);
+        assert_eq!(shown(), "asking the model: 1 call made, 0 out");
     }
 
     #[test]

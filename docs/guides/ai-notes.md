@@ -95,7 +95,9 @@ An API key is never a value of the config file, and an endpoint is printed "like
 
 ## Bound a run
 
-The timer that setup installs runs `bilbo derive` every 30 minutes unless you set `setup.derive.every`. A run makes at most `derive.calls` calls, 20 by default, and `--calls <n>` sets that for one run.
+The timer that setup installs runs `bilbo derive` every 30 minutes unless you set `setup.derive.every`. A run makes at most `derive.calls` calls, 20 by default, and `--calls <n>` sets that for one run. Up to `derive.at_once` of them are out at once, 4 by default.
+
+By default a run starts with one call out and adds one with each answer, up to `derive.at_once`, and a busy answer sets it back to one. `derive.at_once = 1` sends one call at a time: set it so with the tool codex if a run's calls fail, since more than one call at once on one login was not measured. [Several calls at once](../reference/commands.md#several-calls-at-once) has the rest.
 
 An entry is taken once its newest records were sealed `derive.quiet` ago, 30 minutes by default. Naming the entry on the command line skips that wait. The dry run's `due:` line counts the entries that are ready, and its `not due:` line says how many are still growing.
 

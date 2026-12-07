@@ -50,6 +50,11 @@ pub fn work(state: &Path) -> PathBuf {
     state.join(FOLDER).join(WORK)
 }
 
+#[must_use]
+pub fn work_of(state: &Path, slot: usize) -> PathBuf {
+    state.join(FOLDER).join(format!("{WORK}-{slot}"))
+}
+
 fn flush(dir: &File, path: &Path) -> io::Result<()> {
     dir.sync_all().map_err(|error| said("flush", path, &error))
 }
@@ -794,6 +799,26 @@ impl Log for Calls {
         {
             self.error = Some(said("write", &self.path, &error).to_string());
         }
+    }
+}
+
+#[cfg(test)]
+mod work_folders {
+    use std::path::{Path, PathBuf};
+
+    use super::{work, work_of};
+
+    #[test]
+    fn each_slot_has_a_work_folder_beside_the_first() {
+        assert_eq!(work(Path::new("/s")), PathBuf::from("/s/derive/work"));
+        assert_eq!(
+            work_of(Path::new("/s"), 1),
+            PathBuf::from("/s/derive/work-1")
+        );
+        assert_eq!(
+            work_of(Path::new("/s"), 16),
+            PathBuf::from("/s/derive/work-16")
+        );
     }
 }
 

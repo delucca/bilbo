@@ -264,3 +264,69 @@ fn a_folder_in_it_that_is_not_empty_is_refused() {
     );
     assert!(work.join("loose").exists());
 }
+
+#[test]
+fn a_raised_flag_ends_the_wait_and_stops_the_childs_group() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    crate::within(|| {
+        let scratch = Scratch::new("child");
+        let script = scratch.script(
+            "tool.sh",
+            "sleep 600 &\necho $! > \"$1\"\necho $$ >> \"$1\"\nsleep 600",
+        );
+        let pidfile = scratch.path().join("pids");
+        let raised = Arc::new(AtomicBool::new(false));
+        let waiter = {
+            let raised = Arc::clone(&raised);
+            let pidfile = pidfile.clone();
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while !fs::read_to_string(&pidfile).is_ok_and(|text| text.lines().count() == 2) {
+                    assert!(Instant::now() < deadline, "the script starts");
+                    std::thread::sleep(POLL);
+                }
+                for pid in pids(&pidfile) {
+                    assert!(signalable(&pid.to_string()), "{pid} is alive");
+                }
+                raised.store(true, Ordering::SeqCst);
+            })
+        };
+        let bounds = Bounds {
+            limit: 1024,
+            timeout: Duration::from_secs(600),
+            poll: POLL,
+        };
+        let run = child::run_until(
+            Path::new(SH),
+            &[
+                script.to_str().expect("a text path"),
+                pidfile.to_str().expect("a text path"),
+            ],
+            Environment::Inherit,
+            scratch.path(),
+            b"",
+            bounds,
+            &raised,
+        )
+        .expect("a run");
+        waiter.join().expect("the waiter ends");
+        assert_eq!(run.end, End::TimedOut);
+        let leader = pids(&pidfile)[1];
+        assert!(gone(leader), "{leader}");
+
+        let missing = scratch.path().join("never-written");
+        let run = child::run_until(
+            &missing,
+            &[],
+            Environment::Inherit,
+            scratch.path(),
+            b"",
+            bounds,
+            &raised,
+        )
+        .expect("a run");
+        assert_eq!(run.end, End::TimedOut);
+    });
+}

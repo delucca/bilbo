@@ -141,7 +141,7 @@ def derive_env():
 
 def bilbo_config(derive, labels, settings, own_summary=True):
     config = {"derive.enabled": True, "llm.provider": derive["provider"], "derive.in": labels,
-              f"llm.{derive['provider']}.via": way_of(derive)}
+              "derive.at_once": 1, f"llm.{derive['provider']}.via": way_of(derive)}
     if own_summary:
         config["derive.summary.enabled"] = False
     return "follow = []\n" + toml_tables(config | settings)

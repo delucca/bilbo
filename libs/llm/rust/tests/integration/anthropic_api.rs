@@ -1123,3 +1123,51 @@ fn the_guard_reads_the_model_before_the_version() {
         "llm.anthropic.model holds the key"
     );
 }
+
+#[test]
+fn a_lane_sends_what_its_model_sends() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use bilbo_llm::model::Stop;
+
+    let provider = Provider::start(vec![Reply::answer(200, ANSWER), Reply::answer(200, ANSWER)]);
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = Rc::clone(&asked);
+    let text = config(&provider.url(), "", "");
+    let file = File::parse(Path::new("/c/config.toml"), text.as_bytes()).expect("toml");
+    let section = api::section(&Source {
+        var: &|_| None,
+        file: &file,
+    })
+    .expect("a section");
+    let mut model = Anthropic::new(
+        section,
+        Box::new(move |name| {
+            record.borrow_mut().push(name.to_owned());
+            variables(name)
+        }),
+        std::env::temp_dir(),
+        Duration::from_secs(5),
+        1 << 20,
+        Duration::from_millis(5),
+    );
+    model.prepare().expect("the key is read");
+    asked.borrow_mut().clear();
+    let called = model.call(&prompt(), &limits());
+    let mut lane = model
+        .lane(&std::env::temp_dir(), &Stop::new())
+        .expect("a lane");
+    let landed = lane.call(&prompt(), &limits());
+    assert!(matches!(called, Outcome::Answer { .. }));
+    assert_eq!(called, landed);
+    let seen = provider.requests();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        (&seen[0].method, &seen[0].path),
+        (&seen[1].method, &seen[1].path)
+    );
+    assert_eq!(seen[0].headers, seen[1].headers);
+    assert_eq!(seen[0].body, seen[1].body);
+    assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+}

@@ -259,6 +259,42 @@ pub const CALLS: Key<usize> = Key {
     show: ToString::to_string,
 };
 
+pub const AT_ONCE: Key<usize> = Key {
+    about: About {
+        name: "derive.at_once",
+        variable: Some("BILBO_DERIVE_AT_ONCE"),
+        default: Default::Toml("4"),
+        allowed: "a whole number from 1 to 16",
+        doc: "The most calls a run has out at once, each for another entry. 1 sends them one after another.",
+    },
+    parse: |value| count(value, 1..=16),
+    show: ToString::to_string,
+};
+
+pub const AT_ONCE_START: Key<usize> = Key {
+    about: About {
+        name: "derive.at_once_start",
+        variable: Some("BILBO_DERIVE_AT_ONCE_START"),
+        default: Default::Toml("1"),
+        allowed: "a whole number from 1 to 16",
+        doc: "How wide a run is at first, and again once a call comes back busy, or with no answer within llm.timeout: it starts a call only while fewer calls are out. Over derive.at_once it is derive.at_once.",
+    },
+    parse: |value| count(value, 1..=16),
+    show: ToString::to_string,
+};
+
+pub const AT_ONCE_STEP: Key<usize> = Key {
+    about: About {
+        name: "derive.at_once_step",
+        variable: Some("BILBO_DERIVE_AT_ONCE_STEP"),
+        default: Default::Toml("1"),
+        allowed: "a whole number from 1 to 16",
+        doc: "How much wider an answer makes a run, up to derive.at_once. After a call comes back busy, or with no answer within llm.timeout, only an answer to a call sent later counts.",
+    },
+    parse: |value| count(value, 1..=16),
+    show: ToString::to_string,
+};
+
 pub const RETRIES: Key<usize> = Key {
     about: About {
         name: "derive.retries",
@@ -324,12 +360,12 @@ pub const FAILURES: Key<usize> = Key {
         variable: Some("BILBO_DERIVE_FAILURES"),
         default: Default::Toml("3"),
         allowed: "a whole number from 1 to 100",
-        doc: "How many failed calls in a row, inside one run, stop the run with nothing charged for them.",
+        doc: "How many failed calls in a row, inside one run, end the run once no call still out can break the row, with nothing charged for them.",
     },
     parse: |value| count(value, 1..=100),
     show: ToString::to_string,
 };
-pub const ABOUT: [&About; 19] = [
+pub const ABOUT: [&About; 22] = [
     &ENABLED.about,
     &IN.about,
     &NOT_IN.about,
@@ -343,6 +379,9 @@ pub const ABOUT: [&About; 19] = [
     &NAMES.about,
     &ANSWER_TOKENS.about,
     &CALLS.about,
+    &AT_ONCE.about,
+    &AT_ONCE_START.about,
+    &AT_ONCE_STEP.about,
     &RETRIES.about,
     &RETRY_WAIT.about,
     &RETRY_FACTOR.about,
@@ -366,6 +405,9 @@ pub struct Section {
     pub names: Resolved<f64>,
     pub answer_tokens: Resolved<usize>,
     pub calls: Resolved<usize>,
+    pub at_once: Resolved<usize>,
+    pub at_once_start: Resolved<usize>,
+    pub at_once_step: Resolved<usize>,
     pub retries: Resolved<usize>,
     pub retry_wait: Resolved<Duration>,
     pub retry_factor: Resolved<usize>,
@@ -389,6 +431,9 @@ pub fn section(source: &Source<'_>) -> Result<Section, Error> {
         names: NAMES.resolve(source)?,
         answer_tokens: ANSWER_TOKENS.resolve(source)?,
         calls: CALLS.resolve(source)?,
+        at_once: AT_ONCE.resolve(source)?,
+        at_once_start: AT_ONCE_START.resolve(source)?,
+        at_once_step: AT_ONCE_STEP.resolve(source)?,
         retries: RETRIES.resolve(source)?,
         retry_wait: RETRY_WAIT.resolve(source)?,
         retry_factor: RETRY_FACTOR.resolve(source)?,
@@ -421,7 +466,7 @@ impl Section {
         Ok(())
     }
 
-    pub fn shown(&self) -> [Shown; 19] {
+    pub fn shown(&self) -> [Shown; 22] {
         [
             ENABLED.shown(&self.enabled),
             IN.shown(&self.named),
@@ -436,6 +481,9 @@ impl Section {
             NAMES.shown(&self.names),
             ANSWER_TOKENS.shown(&self.answer_tokens),
             CALLS.shown(&self.calls),
+            AT_ONCE.shown(&self.at_once),
+            AT_ONCE_START.shown(&self.at_once_start),
+            AT_ONCE_STEP.shown(&self.at_once_step),
             RETRIES.shown(&self.retries),
             RETRY_WAIT.shown(&self.retry_wait),
             RETRY_FACTOR.shown(&self.retry_factor),
@@ -499,6 +547,9 @@ mod tests {
         assert!((section.names.value - 0.5).abs() < f64::EPSILON);
         assert_eq!(section.answer_tokens.value, 16_000);
         assert_eq!(section.calls.value, 20);
+        assert_eq!(section.at_once.value, 4);
+        assert_eq!(section.at_once_start.value, 1);
+        assert_eq!(section.at_once_step.value, 1);
         assert_eq!(section.retries.value, 2);
         assert_eq!(section.retry_wait.value, seconds(30));
         assert_eq!(section.retry_factor.value, 2);
@@ -526,6 +577,9 @@ mod tests {
                 "derive.names = 0.5 (default)",
                 "derive.answer_tokens = 16000 (default)",
                 "derive.calls = 20 (default)",
+                "derive.at_once = 4 (default)",
+                "derive.at_once_start = 1 (default)",
+                "derive.at_once_step = 1 (default)",
                 "derive.retries = 2 (default)",
                 "derive.retry_wait = \"30s\" (default)",
                 "derive.retry_factor = 2 (default)",
@@ -551,6 +605,9 @@ mod tests {
                 Some("BILBO_DERIVE_NAMES"),
                 Some("BILBO_DERIVE_ANSWER_TOKENS"),
                 Some("BILBO_DERIVE_CALLS"),
+                Some("BILBO_DERIVE_AT_ONCE"),
+                Some("BILBO_DERIVE_AT_ONCE_START"),
+                Some("BILBO_DERIVE_AT_ONCE_STEP"),
                 Some("BILBO_DERIVE_RETRIES"),
                 Some("BILBO_DERIVE_RETRY_WAIT"),
                 Some("BILBO_DERIVE_RETRY_FACTOR"),
@@ -748,6 +805,12 @@ mod tests {
     #[test]
     fn the_counts_stand_in_their_ranges() {
         integers("derive.calls", &[1, 20, 21, 100_000], &[0, 100_001]);
+        integers("derive.at_once", &[1, 4, 5, 16], &[0, 17, -1]);
+        integers("derive.at_once_start", &[1, 2, 16], &[0, 17, -1]);
+        integers("derive.at_once_step", &[1, 2, 16], &[0, 17, -1]);
+        for text in ["derive.at_once = 1.5", "derive.at_once = \"4\""] {
+            assert!(resolve(&[], text).is_err(), "{text}");
+        }
         integers("derive.retries", &[0, 2, 3, 10], &[-1, 11]);
         integers("derive.retry_factor", &[1, 2, 3, 10], &[0, 11]);
         integers("derive.tries", &[1, 3, 4, 9], &[0, 10]);
@@ -756,7 +819,7 @@ mod tests {
 
     #[test]
     fn the_keys_show_as_toml_that_reads_back() {
-        let text = "derive.enabled = true\nderive.in = [\"a b\", \"c\\\"d\"]\nderive.not_in = [\"x1\"]\nderive.all = [\"session\", \"markdown\"]\nderive.instructions = { plain = \"/a/b.txt\", folded = \"~/c.txt\" }\nderive.quiet = \"90s\"\nderive.window = 1500\nderive.passage = 0\nderive.passage_head = 0.75\nderive.earlier = 7\nderive.names = 0.25\nderive.answer_tokens = 300\nderive.calls = 3\nderive.retries = 0\nderive.retry_wait = \"45s\"\nderive.retry_factor = 3\nderive.retry_limit = \"1h\"\nderive.tries = 9\nderive.failures = 2\n";
+        let text = "derive.enabled = true\nderive.in = [\"a b\", \"c\\\"d\"]\nderive.not_in = [\"x1\"]\nderive.all = [\"session\", \"markdown\"]\nderive.instructions = { plain = \"/a/b.txt\", folded = \"~/c.txt\" }\nderive.quiet = \"90s\"\nderive.window = 1500\nderive.passage = 0\nderive.passage_head = 0.75\nderive.earlier = 7\nderive.names = 0.25\nderive.answer_tokens = 300\nderive.calls = 3\nderive.at_once = 5\nderive.at_once_start = 2\nderive.at_once_step = 3\nderive.retries = 0\nderive.retry_wait = \"45s\"\nderive.retry_factor = 3\nderive.retry_limit = \"1h\"\nderive.tries = 9\nderive.failures = 2\n";
         let section = given(text);
         let literals = [
             "true",
@@ -771,6 +834,9 @@ mod tests {
             "7",
             "0.25",
             "300",
+            "3",
+            "5",
+            "2",
             "3",
             "0",
             "\"45s\"",

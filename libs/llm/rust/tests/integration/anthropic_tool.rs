@@ -1149,3 +1149,197 @@ fn a_name_of_the_reply_reaches_no_sentence() {
         assert!(!format!("{outcome:?}{why:?}").contains("CANARY"));
     }
 }
+
+fn waited_for(file: &Path) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Ok(text) = fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
+            return text;
+        }
+        assert!(std::time::Instant::now() < deadline, "{}", file.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn two_lanes_of_the_tool_run_at_once_each_in_a_folder_of_its_own() {
+    use bilbo_llm::model::Stop;
+    use bilbo_llm::several::Several;
+
+    crate::within(|| {
+        let rig = rig("claude-lanes");
+        let script = rig.scratch.executable(
+            "tool.sh",
+            "dir=${0%/*}\nout=\"$dir/out\"\npwd > \"$out/pwd.$$\"\ncat > /dev/null\nmkdir -p \"$out/marks\"\ntouch \"$out/marks/$$\"\nwhile [ \"$(ls \"$out/marks\" | wc -l)\" -lt 2 ]; do sleep 0.02; done\ncat \"$dir/reply.txt\"",
+        );
+        fs::write(rig.scratch.path().join("reply.txt"), ANSWER).expect("reply");
+        let text = config(
+            "/bin/sh",
+            &script,
+            &AFTER,
+            &format!("project_files = [\"{MARKER}\"]\n"),
+        );
+        let mut model = tool(&text, &rig.work, None);
+        model.prepare().expect("prepare");
+        let stop = Stop::new();
+        let folders = [
+            rig.state.join("derive").join("work-1"),
+            rig.state.join("derive").join("work-2"),
+        ];
+        let lanes = folders
+            .iter()
+            .map(|folder| model.lane(folder, &stop).expect("a lane"))
+            .collect();
+        let mut several = Several::new(2, stop);
+        several.add(lanes).expect("a set");
+        several.start(0, 1, prompt(), limits());
+        several.start(0, 2, prompt(), limits());
+        for _ in 0..2 {
+            let done = several.next(None).expect("a landing");
+            assert!(matches!(done.outcome, Outcome::Answer { .. }), "{done:?}");
+        }
+        let mut ran: Vec<String> = fs::read_dir(&rig.out)
+            .expect("out")
+            .filter_map(|entry| {
+                let path = entry.expect("an entry").path();
+                path.file_name()?
+                    .to_str()?
+                    .starts_with("pwd.")
+                    .then(|| fs::read_to_string(path).expect("pwd").trim_end().to_owned())
+            })
+            .collect();
+        ran.sort();
+        let mut wanted: Vec<String> = folders
+            .iter()
+            .map(|folder| {
+                fs::canonicalize(folder)
+                    .expect("made")
+                    .display()
+                    .to_string()
+            })
+            .collect();
+        wanted.sort();
+        assert_eq!(ran, wanted);
+        for folder in &folders {
+            assert_eq!(
+                fs::metadata(folder).expect("made").permissions().mode() & 0o777,
+                0o700
+            );
+        }
+    });
+}
+
+#[test]
+fn dropping_the_lanes_leaves_no_child_of_a_tool_call_that_is_out() {
+    use bilbo_llm::model::Stop;
+    use bilbo_llm::several::Several;
+
+    crate::within(|| {
+        let rig = rig("claude-drop");
+        let script = rig.scratch.executable(
+            "tool.sh",
+            "out=\"${0%/*}/out\"\necho $$ > \"$out/pid.tmp\"\nmv \"$out/pid.tmp\" \"$out/pid\"\nwhile :; do sleep 1; done",
+        );
+        let text = config(
+            "/bin/sh",
+            &script,
+            &AFTER,
+            &format!("project_files = [\"{MARKER}\"]\n"),
+        );
+        let mut model = tool(&text, &rig.work, None);
+        model.prepare().expect("prepare");
+        let stop = Stop::new();
+        let lane = model
+            .lane(&rig.state.join("derive").join("work-1"), &stop)
+            .expect("a lane");
+        let mut several = Several::new(1, stop.clone());
+        several.add(vec![lane]).expect("a set");
+        several.start(
+            0,
+            1,
+            prompt(),
+            Limits {
+                timeout: Duration::from_secs(600),
+                poll: Duration::from_millis(400),
+                ..limits()
+            },
+        );
+        let pid = waited_for(&rig.out.join("pid"));
+        assert!(crate::signalable(pid.trim()), "{pid} is alive");
+        drop(several);
+        assert!(stop.raised());
+        assert!(!crate::signalable(pid.trim()), "{pid}");
+    });
+}
+
+#[test]
+fn a_lane_sends_what_its_model_sends() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use bilbo_llm::model::Stop;
+
+    let rig = rig("claude-same");
+    let script = rig.scratch.executable(
+        "tool.sh",
+        "dir=${0%/*}\nout=\"$dir/out\"\necho $$ >> \"$out/pids\"\nfor a in \"$@\"; do printf '%s\\000' \"$a\"; done > \"$out/args.$$\"\nenv | sort > \"$out/env.$$\"\ncat > \"$out/stdin.$$\"\ncat \"$dir/reply.txt\"",
+    );
+    fs::write(rig.scratch.path().join("reply.txt"), ANSWER).expect("reply");
+    let tail = format!(
+        "inherit = [\"HOME\", \"TEST_ONE\"]\nproject_files = [\"{MARKER}\"]\n\n[llm.anthropic.tool.environment]\nDISABLE_PROMPT_CACHING = \"1\"\n"
+    );
+    let text = config("/bin/sh", &script, &AFTER, &tail);
+    let file = File::parse(Path::new("/c/config.toml"), text.as_bytes()).expect("toml");
+    let section = tool::section(&Source {
+        var: &|_| None,
+        file: &file,
+    })
+    .expect("a section");
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = Rc::clone(&asked);
+    let home = rig.scratch.path().join("home");
+    let own = variables(Some(&home));
+    let mut model = Claude::new(
+        section,
+        Box::new(move |name| {
+            record.borrow_mut().push(name.to_owned());
+            own(name)
+        }),
+        rig.work.clone(),
+    );
+    model.prepare().expect("prepare");
+    asked.borrow_mut().clear();
+    let called = model.call(&prompt(), &limits());
+    let folder = rig.state.join("derive").join("work-1");
+    let mut lane = model.lane(&folder, &Stop::new()).expect("a lane");
+    let landed = lane.call(&prompt(), &limits());
+    assert!(matches!(called, Outcome::Answer { .. }), "{called:?}");
+    assert_eq!(called, landed);
+    let pids: Vec<String> = fs::read_to_string(rig.out.join("pids"))
+        .expect("pids")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let seen = |kind: &str, pid: &str, folder: &Path| {
+        fs::read_to_string(rig.out.join(format!("{kind}.{pid}")))
+            .expect(kind)
+            .replace(&folder.display().to_string(), "@")
+            .replace(
+                &fs::canonicalize(folder)
+                    .expect("made")
+                    .display()
+                    .to_string(),
+                "@",
+            )
+    };
+    for kind in ["args", "env", "stdin"] {
+        assert_eq!(
+            seen(kind, &pids[0], &rig.work),
+            seen(kind, &pids[1], &folder),
+            "{kind}"
+        );
+    }
+    assert!(asked.borrow().is_empty(), "{:?}", asked.borrow());
+}

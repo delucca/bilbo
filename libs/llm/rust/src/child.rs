@@ -4,8 +4,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,24 @@ pub struct Bounds {
     pub poll: Duration,
 }
 
+static SPAWN: Mutex<()> = Mutex::new(());
+static NEVER: AtomicBool = AtomicBool::new(false);
+
+struct Owned {
+    group: Pid,
+    child: Child,
+    armed: bool,
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        if self.armed {
+            stop(self.group, &mut self.child);
+            let _ = self.child.wait();
+        }
+    }
+}
+
 pub fn run(
     program: &Path,
     args: &[&str],
@@ -48,6 +66,24 @@ pub fn run(
     stdin: &[u8],
     bounds: Bounds,
 ) -> io::Result<Run> {
+    run_until(program, args, environment, folder, stdin, bounds, &NEVER)
+}
+
+pub fn run_until(
+    program: &Path,
+    args: &[&str],
+    environment: Environment<'_>,
+    folder: &Path,
+    stdin: &[u8],
+    bounds: Bounds,
+    raised: &AtomicBool,
+) -> io::Result<Run> {
+    if raised.load(Ordering::SeqCst) {
+        return Ok(Run {
+            end: End::TimedOut,
+            stdout: Vec::new(),
+        });
+    }
     let limit = bounds.limit;
     let mut command = Command::new(program);
     command
@@ -60,7 +96,11 @@ pub fn run(
     if let Environment::Only(variables) = environment {
         command.env_clear().envs(variables.iter().copied());
     }
-    let mut child = match command.spawn() {
+    let spawned = {
+        let _spawning = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+        command.spawn()
+    };
+    let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
             return Ok(Run {
@@ -79,6 +119,11 @@ pub fn run(
         let _ = child.wait();
         return Err(io::Error::other("a pipe of the child is missing"));
     };
+    let mut owned = Owned {
+        group,
+        child,
+        armed: true,
+    };
     let bytes = stdin.to_vec();
     let writer = thread::spawn(move || input.write_all(&bytes));
     let cap = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
@@ -95,15 +140,16 @@ pub fn run(
         }
     });
     let watched = watch(
-        &mut child,
-        &over,
+        &mut owned.child,
+        (&over, raised),
         Instant::now() + bounds.timeout,
         bounds.poll,
     );
     // A tool that exits can leave a process that holds the pipe, so the group is stopped on every end.
-    stop(group, &mut child);
+    stop(group, &mut owned.child);
     let timed_out = matches!(watched, Ok(None)) && !over.load(Ordering::SeqCst);
-    let waited = child.wait();
+    let waited = owned.child.wait();
+    owned.armed = false;
     let written = writer.join();
     let read = reader.join();
     let status = match watched {
@@ -133,14 +179,18 @@ pub fn run(
 
 fn watch(
     child: &mut Child,
-    over: &AtomicBool,
+    (over, raised): (&AtomicBool, &AtomicBool),
     deadline: Instant,
     poll: Duration,
 ) -> io::Result<Option<ExitStatus>> {
     loop {
         let status = child.try_wait()?;
         let left = deadline.saturating_duration_since(Instant::now());
-        if status.is_some() || over.load(Ordering::SeqCst) || left.is_zero() {
+        if status.is_some()
+            || over.load(Ordering::SeqCst)
+            || raised.load(Ordering::SeqCst)
+            || left.is_zero()
+        {
             return Ok(status);
         }
         thread::sleep(poll.min(left));
@@ -231,7 +281,7 @@ mod tests {
 
     use rustix::process::getuid;
 
-    use super::{cleaned, own, owned};
+    use super::{Owned, cleaned, own, owned};
 
     #[test]
     fn a_folder_of_another_user_is_refused() {
@@ -266,5 +316,58 @@ mod tests {
         let metadata = fs::symlink_metadata(&folder).expect("its metadata");
         assert_eq!(own(&folder, &metadata), Ok(()));
         fs::remove_dir(&folder).expect("the folder");
+    }
+
+    #[test]
+    fn a_child_is_stopped_when_its_guard_is_dropped() {
+        use std::io::{BufRead, BufReader, Read};
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use rustix::process::Pid;
+
+        let deadline = Duration::from_secs(20);
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 600 & echo $!; sleep 600"])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("a child");
+        let pid = i32::try_from(child.id()).expect("a pid");
+        let group = Pid::from_raw(pid).expect("a pid");
+        let mut output = child.stdout.take().expect("a pipe");
+        let mut first = String::new();
+        BufReader::new(&mut output)
+            .read_line(&mut first)
+            .expect("the first line");
+        assert!(first.trim().parse::<i32>().is_ok(), "{first}");
+        let owned = Owned {
+            group,
+            child,
+            armed: true,
+        };
+        let (dropped_to, dropped) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(owned);
+            let _ = dropped_to.send(());
+        });
+        dropped.recv_timeout(deadline).expect("the drop returns");
+        let (ended_to, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut rest = Vec::new();
+            let _ = output.read_to_end(&mut rest);
+            let _ = ended_to.send(());
+        });
+        ended
+            .recv_timeout(deadline)
+            .expect("every process of the group that held the pipe is gone");
+        let alive = Command::new("/bin/sh")
+            .args(["-c", "kill -0 \"$1\" 2>/dev/null", "sh", &pid.to_string()])
+            .status()
+            .expect("sh");
+        assert!(!alive.success());
     }
 }

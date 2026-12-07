@@ -6,6 +6,7 @@ use bilbo_settings::duration;
 
 use crate::child::{self, Bounds, End, Environment};
 
+#[derive(Clone)]
 pub struct Secret(String);
 
 impl fmt::Debug for Secret {

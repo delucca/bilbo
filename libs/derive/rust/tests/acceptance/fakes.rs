@@ -1,15 +1,17 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use bilbo_derive::instruction::{self, Instruction, Origin};
 use bilbo_derive::keys::{self, Section};
+use bilbo_derive::lanes::{Landed, Lanes, Which};
 use bilbo_derive::log::Log;
 use bilbo_derive::plan::{self, Asked, Plan, Ports, Rules};
 use bilbo_derive::record::{self, Run};
-use bilbo_derive::run::{self, Clock, Context, Replayed, Report, Sinks};
+use bilbo_derive::run::{self, Clock, Context, One, Replayed, Report, Sinks};
 use bilbo_derive::scope::{Named, Scope, Standing};
 use bilbo_derive::spool::{self, Block, Spool};
 use bilbo_derive::summary::{
@@ -25,7 +27,7 @@ use bilbo_derive::view::{Counter, Format, Paragraph};
 use bilbo_entries::forget::Forgotten;
 use bilbo_entries::reader::{Passage, Reader};
 use bilbo_entries::tokens::{Estimate, Tokens};
-use bilbo_llm::model::{Cause, Limits, Model, Outcome, Prompt, Usage, What};
+use bilbo_llm::model::{Cause, Lane, Limits, Model, Outcome, Prompt, Stop, Usage, What};
 use bilbo_store::entries::{
     Capture, CaptureError, Captured, Change, Cursor, Entries, Generation, Head, Kept, Mark, Meta,
     RecordRange, StoreError,
@@ -672,10 +674,23 @@ impl Scope for Table {
     }
 }
 
+pub type Trace = Rc<RefCell<Vec<String>>>;
+
+fn named(extent: &Extent) -> String {
+    format!("{} {}-{}", extent.parent, extent.first, extent.last)
+}
+
+fn trace(seen: &Option<Trace>, word: &str) {
+    if let Some(seen) = seen {
+        seen.borrow_mut().push(word.to_owned());
+    }
+}
+
 #[derive(Default)]
 pub struct Held {
     pub charges: Vec<(Extent, u8)>,
     pub mark: Option<Id>,
+    pub seen: Option<Trace>,
 }
 
 impl Held {
@@ -697,6 +712,7 @@ impl Tries for Held {
     }
 
     fn charge(&mut self, extent: &Extent) -> io::Result<()> {
+        trace(&self.seen, &format!("tries:charge {}", named(extent)));
         match self.charges.iter_mut().find(|(held, _)| held == extent) {
             Some((_, charges)) => *charges += 1,
             None => self.charges.push((*extent, 1)),
@@ -705,6 +721,7 @@ impl Tries for Held {
     }
 
     fn forget(&mut self, extent: &Extent) -> io::Result<()> {
+        trace(&self.seen, &format!("tries:forget {}", named(extent)));
         self.charges.retain(|(held, _)| held != extent);
         Ok(())
     }
@@ -714,6 +731,13 @@ impl Tries for Held {
     }
 
     fn set_mark(&mut self, entry: Option<Id>) -> io::Result<()> {
+        trace(
+            &self.seen,
+            &format!(
+                "tries:mark {}",
+                entry.map_or("-".to_owned(), |entry| entry.to_string())
+            ),
+        );
         self.mark = entry;
         Ok(())
     }
@@ -725,10 +749,29 @@ pub struct Spooled {
     pub made: usize,
     pub removals: usize,
     pub fail_removal: Option<usize>,
+    pub fail_keep: Option<usize>,
+    pub kept: usize,
+    pub seen: Option<Trace>,
+    pub word: &'static str,
 }
 
 impl Spool for Spooled {
     fn keep(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.seen.is_some() {
+            let first = bytes
+                .split(|byte| *byte == b'\n')
+                .next()
+                .unwrap_or_default();
+            let text = String::from_utf8_lossy(first);
+            let mut fields = text.split('\t');
+            let (magic, entry) = (fields.next().unwrap_or(""), fields.next().unwrap_or(""));
+            trace(&self.seen, &format!("{}:keep {magic} {entry}", self.word));
+        }
+        let kept = self.kept;
+        self.kept += 1;
+        if self.fail_keep == Some(kept) {
+            return Err(io::Error::other("a keep that fails"));
+        }
         self.made += 1;
         self.files
             .push((format!("s{:04}", self.made), bytes.to_vec()));
@@ -763,6 +806,7 @@ pub struct Memo {
     pub asks: Cell<usize>,
     pub answers: usize,
     pub fail_answer: Option<usize>,
+    pub seen: Option<Trace>,
 }
 
 impl Memo {
@@ -788,6 +832,7 @@ impl Default for Memo {
             asks: Cell::new(0),
             answers: 0,
             fail_answer: None,
+            seen: None,
         }
     }
 }
@@ -836,6 +881,7 @@ impl TagsAsked for Memo {
     }
 
     fn charge(&mut self, entry: Id, asking: u64) -> io::Result<()> {
+        trace(&self.seen, &format!("tags:charge {entry} {asking}"));
         let before = self.charges(entry, asking)?;
         self.lines.retain(
             |line| !matches!(line, AskedLine::Charged { entry: held, .. } if *held == entry),
@@ -849,6 +895,10 @@ impl TagsAsked for Memo {
     }
 
     fn answer(&mut self, answered: &Answered, asking: u64) -> io::Result<()> {
+        trace(
+            &self.seen,
+            &format!("tags:answer {} {asking}", answered.entry),
+        );
         self.answers += 1;
         if self.fail_answer == Some(self.answers) {
             return Err(io::Error::other("an answer that fails"));
@@ -863,6 +913,7 @@ impl TagsAsked for Memo {
     }
 
     fn pass(&mut self, entry: Id, asking: u64) -> io::Result<()> {
+        trace(&self.seen, &format!("tags:pass {entry} {asking}"));
         self.lines.retain(|line| match line {
             AskedLine::Passed { .. } | AskedLine::Charged { .. } => of(line) != entry,
             AskedLine::Answered(_) => true,
@@ -878,7 +929,7 @@ pub struct Noted {
     pub writes: usize,
     pub fail_write: Option<usize>,
     pub fail_read: bool,
-    pub seen: Option<Rc<RefCell<Vec<String>>>>,
+    pub seen: Option<Trace>,
 }
 
 impl Default for Noted {
@@ -964,6 +1015,7 @@ impl SummaryAsked for Noted {
     }
 
     fn pass(&mut self, entry: Id, asking: u64) -> io::Result<()> {
+        trace(&self.seen, &format!("summary:pass {entry} {asking}"));
         self.write()?;
         self.lines.retain(|line| entry_of(line) != entry);
         self.lines.push(SummaryLine::Passed { entry, asking });
@@ -971,6 +1023,7 @@ impl SummaryAsked for Noted {
     }
 
     fn settle(&mut self, entry: Id) -> io::Result<()> {
+        trace(&self.seen, &format!("summary:settle {entry}"));
         self.write()?;
         self.lines.retain(|line| entry_of(line) != entry);
         Ok(())
@@ -978,10 +1031,15 @@ impl SummaryAsked for Noted {
 }
 
 #[derive(Default)]
-pub struct Lines(pub Vec<String>);
+pub struct Lines(pub Vec<String>, pub Option<Trace>);
 
 impl Log for Lines {
     fn append(&mut self, line: &str) {
+        let mut fields = line.split('\t');
+        let form = fields.next().unwrap_or("");
+        let verdict = fields.nth(1).unwrap_or("");
+        let entry = fields.nth(1).unwrap_or("");
+        trace(&self.1, &format!("log:{form} {verdict} {entry}"));
         self.0.push(line.to_owned());
     }
 }
@@ -989,6 +1047,7 @@ impl Log for Lines {
 pub struct Watch {
     pub now: Cell<SystemTime>,
     pub slept: RefCell<Vec<Duration>>,
+    pub seen: RefCell<Option<Trace>>,
 }
 
 impl Clock for Watch {
@@ -997,6 +1056,7 @@ impl Clock for Watch {
     }
 
     fn sleep(&self, wait: Duration) {
+        trace(&self.seen.borrow(), &format!("sleep:{}", wait.as_secs()));
         self.slept.borrow_mut().push(wait);
         self.now.set(self.now.get() + wait);
     }
@@ -1014,7 +1074,7 @@ pub struct Script {
     pub refuse_prepare: Option<String>,
     pub refuse_bound: Option<String>,
     pub name: &'static str,
-    pub seen: Option<Rc<RefCell<Vec<String>>>>,
+    pub seen: Option<Trace>,
 }
 
 impl Script {
@@ -1062,6 +1122,10 @@ impl Model for Script {
         self.refuse_bound.clone().map_or(Ok(()), Err)
     }
 
+    fn lane(&self, _work: &Path, _stop: &Stop) -> Result<Box<dyn Lane>, String> {
+        Err("a script makes no lane".to_owned())
+    }
+
     fn call(&mut self, prompt: &Prompt, limits: &Limits) -> Outcome {
         self.record("call");
         self.prompts.push(prompt.clone());
@@ -1082,6 +1146,113 @@ impl Model for Script {
 
     fn describe(&self) -> Vec<String> {
         vec!["a scripted writer".to_owned()]
+    }
+}
+
+pub struct Flight<'a> {
+    pub room: usize,
+    pub writer: &'a mut Script,
+    pub tagger: Option<&'a mut Script>,
+    pub order: VecDeque<usize>,
+    pub elapse: VecDeque<bool>,
+    pub whys: Vec<(u64, &'static str)>,
+    pub most: Vec<usize>,
+    pub waited: Vec<Duration>,
+    pub clock: Option<Rc<Watch>>,
+    pub pace: Vec<(u64, Duration)>,
+    out: Vec<(u64, Outcome)>,
+}
+
+impl<'a> Flight<'a> {
+    pub fn new(room: usize, writer: &'a mut Script) -> Flight<'a> {
+        Flight {
+            room,
+            writer,
+            tagger: None,
+            order: VecDeque::new(),
+            elapse: VecDeque::new(),
+            whys: Vec::new(),
+            most: Vec::new(),
+            waited: Vec::new(),
+            clock: None,
+            pace: Vec::new(),
+            out: Vec::new(),
+        }
+    }
+
+    pub fn out_left(&self) -> usize {
+        self.out.len()
+    }
+
+    fn script(&mut self, which: Which) -> &mut Script {
+        match (which, self.tagger.as_mut()) {
+            (Which::Tagger, Some(tagger)) => tagger,
+            _ => &mut *self.writer,
+        }
+    }
+
+    fn script_ref(&self, which: Which) -> &Script {
+        match (which, self.tagger.as_ref()) {
+            (Which::Tagger, Some(tagger)) => tagger,
+            _ => &*self.writer,
+        }
+    }
+}
+
+impl Lanes for Flight<'_> {
+    fn prepare(&mut self, which: Which) -> Result<(), String> {
+        self.script(which).prepare()
+    }
+
+    fn bound(&self, which: Which) -> Result<(), String> {
+        self.script_ref(which).bound()
+    }
+
+    fn id(&self, which: Which) -> &str {
+        self.script_ref(which).id()
+    }
+
+    fn tagger(&self) -> bool {
+        self.tagger.is_some()
+    }
+
+    fn room(&self) -> usize {
+        self.room
+    }
+
+    fn start(&mut self, which: Which, ticket: u64, prompt: Prompt, limits: Limits) {
+        let outcome = self.script(which).call(&prompt, &limits);
+        self.out.push((ticket, outcome));
+        self.most.push(self.out.len());
+    }
+
+    fn next(&mut self, wait: Option<Duration>) -> Option<Landed> {
+        assert!(!self.out.is_empty(), "next was asked with nothing out");
+        if let Some(wait) = wait {
+            self.waited.push(wait);
+            if self.elapse.pop_front() == Some(true) {
+                return None;
+            }
+        }
+        let at = self.order.pop_front().unwrap_or(0).min(self.out.len() - 1);
+        let (ticket, outcome) = self.out.remove(at);
+        if let (Some(clock), Some((_, by))) = (
+            &self.clock,
+            self.pace.iter().find(|(held, _)| *held == ticket),
+        ) {
+            clock.now.set(clock.now.get() + *by);
+        }
+        let why = self
+            .whys
+            .iter()
+            .find(|(held, _)| *held == ticket)
+            .map(|(_, why)| (*why).to_owned());
+        Some(Landed {
+            ticket,
+            outcome,
+            millis: 0,
+            why,
+        })
     }
 }
 
@@ -1140,7 +1311,7 @@ pub struct World {
     pub spooled: Spooled,
     pub summary_spool: Spooled,
     pub lines: Lines,
-    pub watch: Watch,
+    pub watch: Rc<Watch>,
     pub section: Section,
     pub limits: Limits,
     pub instructions: Vec<Instruction>,
@@ -1214,10 +1385,11 @@ impl World {
             spooled: Spooled::default(),
             summary_spool: Spooled::default(),
             lines: Lines::default(),
-            watch: Watch {
+            watch: Rc::new(Watch {
                 now: Cell::new(at(NOW)),
                 slept: RefCell::new(Vec::new()),
-            },
+                seen: RefCell::new(None),
+            }),
             section,
             limits: Limits {
                 answer_tokens: 16_000,
@@ -1541,6 +1713,24 @@ impl World {
         tagger: Option<&mut Script>,
         plan: &Plan,
     ) -> Result<Report, Box<run::Halted>> {
+        let watch = Rc::clone(&self.watch);
+        let mut lanes = One::new(
+            writer,
+            tagger.map(|tagger| -> &mut dyn Model { tagger }),
+            &*watch,
+        );
+        self.try_through(&mut lanes, plan)
+    }
+
+    pub fn fly(&mut self, flight: &mut Flight<'_>, plan: &Plan) -> Report {
+        self.try_through(flight, plan).expect("calls")
+    }
+
+    pub fn try_through(
+        &mut self,
+        lanes: &mut dyn Lanes,
+        plan: &Plan,
+    ) -> Result<Report, Box<run::Halted>> {
         let reads = Rc::clone(&self.format_reads);
         let counting = move |bytes: &[u8]| {
             reads.set(reads.get() + 1);
@@ -1578,15 +1768,14 @@ impl World {
         run::calls(
             &plan.due,
             Sinks {
-                writer,
-                tagger: tagger.map(|tagger| -> &mut dyn Model { tagger }),
+                lanes,
                 asked: &mut self.memo,
                 spool: &mut self.spooled,
                 summary_spool: &mut self.summary_spool,
                 summarised: &mut self.noted,
                 tries: &mut self.held,
                 log: &mut self.lines,
-                clock: &self.watch,
+                clock: &*self.watch,
             },
             &Context {
                 section: &self.section,
@@ -1599,6 +1788,21 @@ impl World {
                 redo: self.redo,
             },
         )
+    }
+
+    pub fn traced(&mut self, writer: &mut Script) -> Trace {
+        let seen: Trace = Rc::new(RefCell::new(Vec::new()));
+        self.held.seen = Some(Rc::clone(&seen));
+        self.spooled.seen = Some(Rc::clone(&seen));
+        self.spooled.word = "spool";
+        self.summary_spool.seen = Some(Rc::clone(&seen));
+        self.summary_spool.word = "summaries";
+        self.memo.seen = Some(Rc::clone(&seen));
+        self.noted.seen = Some(Rc::clone(&seen));
+        self.lines.1 = Some(Rc::clone(&seen));
+        *self.watch.seen.borrow_mut() = Some(Rc::clone(&seen));
+        writer.seen = Some(Rc::clone(&seen));
+        seen
     }
 
     pub fn replay(&mut self) -> Replayed {

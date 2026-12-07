@@ -6,5 +6,6 @@ pub mod keys;
 pub mod model;
 pub mod openai;
 pub mod secret;
+pub mod several;
 pub mod table;
 pub mod tool;

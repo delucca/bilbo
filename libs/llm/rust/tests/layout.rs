@@ -42,7 +42,9 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ("claude", &[]),
     ("codex", &[]),
 ];
-const CORE: &[&str] = &["child", "http", "keys", "secret", "table", "model"];
+const CORE: &[&str] = &[
+    "child", "http", "keys", "secret", "several", "table", "model",
+];
 const ADAPTERS: &[&str] = &["api", "tool", "anthropic", "openai"];
 const ROOTS: &[&str] = &["crate", "bilbo_llm"];
 const SUITES: &[&str] = &["tests/integration/main.rs", "tests/layout.rs"];

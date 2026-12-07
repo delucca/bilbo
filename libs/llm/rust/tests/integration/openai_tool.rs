@@ -338,6 +338,23 @@ fn t5h(home: &Path, own: &Path) -> String {
     )
 }
 
+fn t5j(own: &Path, work: &Path) -> String {
+    format!(
+        "llm.openai.tool.home: your own codex home, {}, is the folder the tool runs in, {}, or is inside it: bilbo empties that folder before each call",
+        own.display(),
+        work.display()
+    )
+}
+
+fn with_own(rig: &Rig, own: &Path) -> Variables {
+    let user = rig.scratch.path().join("user").display().to_string();
+    vars(
+        Some(&test_path()),
+        Some(&user),
+        Some(&own.display().to_string()),
+    )
+}
+
 fn t5i(home: &Path, work: &Path) -> String {
     format!(
         "llm.openai.tool.home: {} and the folder the tool runs in, {}, are one folder or one is inside the other",
@@ -1145,15 +1162,6 @@ fn a_home_that_clashes_with_the_users_own_or_with_the_work_folder_starts_no_chil
         let mut writer = adapter_with(&config(script, &tail), rig, variables);
         writer.prepare().unwrap_err()
     };
-    let with_own = |rig: &Rig, own: &Path| {
-        let user = rig.scratch.path().join("user").display().to_string();
-        vars(
-            Some(&test_path()),
-            Some(&user),
-            Some(&own.display().to_string()),
-        )
-    };
-
     let rig = rig("openai-clash");
     let script = script(&rig);
     let own = root(&rig, "own");
@@ -1455,4 +1463,149 @@ fn a_program_that_is_slow_or_prints_too_much_when_asked_says_which_key() {
             calls(&rig)
         );
     }
+}
+
+#[test]
+fn a_lane_of_a_program_that_changed_starts_no_call() {
+    use bilbo_llm::model::Stop;
+
+    let rig = rig("openai-lane-changed");
+    let script = script(&rig);
+    let writer = start(&config(&script, ""), &rig);
+    let mut lane = writer
+        .lane(&rig.state.join("derive").join("work-1"), &Stop::new())
+        .expect("a lane");
+    let again = script_of(
+        &rig,
+        "tool.sh",
+        VERSION,
+        &models(&rig),
+        &format!("{}\necho more", standard(&rig, 0)),
+    );
+    assert_eq!(again, script);
+    assert_eq!(
+        lane.call(&prompt(), &limits()),
+        Outcome::Stopped(Cause::new(What::NotStarted))
+    );
+    assert_eq!(lane.why(), Some(t8d(&script).as_str()));
+    assert_eq!(calls(&rig), ["--version", "debug"]);
+}
+
+#[test]
+fn a_lane_sends_what_its_model_sends() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use bilbo_llm::model::Stop;
+
+    let rig = rig("openai-lane-same");
+    let script = rig.scratch.executable(
+        "tool.sh",
+        "dir=${0%/*}\nout=\"$dir/out\"\necho \"$1\" >> \"$out/calls\"\ncase \"$1\" in\n  --version) echo \"codex-cli 0.169.0\" ;;\n  debug) cat \"$dir/models.json\" ;;\n  exec)\n    echo $$ >> \"$out/pids\"\n    for a in \"$@\"; do printf '%s\\000' \"$a\"; done > \"$out/args.$$\"\n    env | sort > \"$out/env.$$\"\n    cat > \"$out/stdin.$$\"\n    cp catalog.json \"$out/catalog.$$\"\n    cp instruction.txt \"$out/instruction.$$\"\n    cat \"$dir/reply.txt\" ;;\nesac",
+    );
+    let asked = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = Rc::clone(&asked);
+    let inner = variables(&rig);
+    let mut model = adapter_with(
+        &config(&script, ""),
+        &rig,
+        Box::new(move |name| {
+            record.borrow_mut().push(name.to_owned());
+            inner(name)
+        }),
+    );
+    model.prepare().expect("prepare");
+    let called = model.call(&prompt(), &limits());
+    let before = asked.borrow().len();
+    let folder = rig.state.join("derive").join("work-1");
+    let mut lane = model.lane(&folder, &Stop::new()).expect("a lane");
+    let landed = lane.call(&prompt(), &limits());
+    assert_eq!(answered(&called), ANSWER_TEXT);
+    assert_eq!(called, landed);
+    assert_eq!(asked.borrow().len(), before, "{:?}", asked.borrow());
+    assert_eq!(
+        calls(&rig),
+        [
+            "--version",
+            "debug",
+            "--version",
+            "exec",
+            "--version",
+            "exec"
+        ]
+    );
+    let pids: Vec<String> = fs::read_to_string(rig.out.join("pids"))
+        .expect("pids")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let seen = |kind: &str, pid: &str, folder: &Path| {
+        fs::read_to_string(rig.out.join(format!("{kind}.{pid}")))
+            .expect(kind)
+            .replace(&folder.display().to_string(), "@")
+            .replace(
+                &fs::canonicalize(folder)
+                    .expect("made")
+                    .display()
+                    .to_string(),
+                "@",
+            )
+    };
+    for kind in ["args", "env", "stdin", "catalog", "instruction"] {
+        assert_eq!(
+            seen(kind, &pids[0], &rig.work),
+            seen(kind, &pids[1], &folder),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn the_users_own_home_in_the_folder_the_tool_runs_in_starts_no_child() {
+    let rig = rig("openai-own-work");
+    let script = script(&rig);
+    let apart = rig.scratch.path().join("apart");
+    login(&apart);
+    let tail = format!("home = {:?}\n", apart.display().to_string());
+    let mut model = adapter_with(&config(&script, &tail), &rig, with_own(&rig, &rig.state));
+    assert_eq!(model.prepare(), Ok(()));
+    assert_eq!(calls(&rig), ["--version", "debug"]);
+
+    let refused = |own: &Path| {
+        adapter_with(&config(&script, ""), &rig, with_own(&rig, own))
+            .prepare()
+            .unwrap_err()
+    };
+    login(&rig.work);
+    assert_eq!(refused(&rig.work), t5j(&rig.work, &rig.work));
+    assert!(rig.work.join("auth.json").exists());
+    let inside = rig.work.join("mine");
+    login(&inside);
+    assert_eq!(refused(&inside), t5j(&inside, &rig.work));
+    assert!(rig.work.join("auth.json").exists());
+    assert!(inside.join("auth.json").exists());
+    let door = rig.scratch.path().join("door");
+    symlink(&rig.work, &door).expect("link");
+    assert_eq!(refused(&door), t5j(&door, &rig.work));
+    assert_eq!(calls(&rig), ["--version", "debug"]);
+}
+
+#[test]
+fn a_lane_whose_folder_is_the_users_own_home_starts_no_call_and_empties_nothing() {
+    use bilbo_llm::model::Stop;
+
+    let rig = rig("openai-own-lane");
+    let script = script(&rig);
+    let folder = rig.state.join("derive").join("work-1");
+    login(&folder);
+    let mut model = adapter_with(&config(&script, ""), &rig, with_own(&rig, &folder));
+    assert_eq!(model.prepare(), Ok(()));
+    let mut lane = model.lane(&folder, &Stop::new()).expect("a lane");
+    assert_eq!(
+        lane.call(&prompt(), &limits()),
+        Outcome::Stopped(Cause::new(What::NotStarted))
+    );
+    assert_eq!(lane.why(), Some(t5j(&folder, &folder).as_str()));
+    assert!(folder.join("auth.json").exists());
+    assert_eq!(calls(&rig), ["--version", "debug"]);
 }
