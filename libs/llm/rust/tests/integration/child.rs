@@ -274,7 +274,7 @@ fn a_raised_flag_ends_the_wait_and_stops_the_childs_group() {
         let scratch = Scratch::new("child");
         let script = scratch.script(
             "tool.sh",
-            "sleep 600 &\necho $! > \"$1\"\necho $$ >> \"$1\"\nsleep 600",
+            "sleep 600 &\nsleep 600 &\necho $! > \"$1\"\necho $$ >> \"$1\"\nwait",
         );
         let pidfile = scratch.path().join("pids");
         let raised = Arc::new(AtomicBool::new(false));

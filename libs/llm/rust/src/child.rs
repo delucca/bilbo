@@ -330,7 +330,7 @@ mod tests {
 
         let deadline = Duration::from_secs(20);
         let mut child = Command::new("/bin/sh")
-            .args(["-c", "sleep 600 & echo $!; sleep 600"])
+            .args(["-c", "sleep 600 & sleep 600 & echo $!; wait"])
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
