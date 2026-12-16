@@ -46,6 +46,7 @@
 
 ## Rust
 
+- Consider a stable, well-maintained library before writing something by hand: adopt it when it fits, and read its current documentation first. In any other case, talk with the owner and decide together before going on: a library that is not stable or not maintained, a heavy dependency, a new toolchain or a departure from a rule of this file.
 - After changing `Cargo.toml` or `Cargo.lock`, repin with `CARGO_BAZEL_REPIN=1 nix develop -c bazel build @crates//:all`, then run a plain `nix develop -c bazel build //apps/cli` before committing: the repin records `CARGO_BAZEL_REPIN` in `MODULE.bazel.lock`, and only a plain build reverts it. `ureq` brings `ring`, which needs a C compiler where bilbo is built.
 - `apple_support` stays a `bazel_dep` in `MODULE.bazel` though no target names it: on macOS its `wrapped_clang` is the C compiler of every build script and the linker of every binary, and without the line an older version is resolved. No test holds it.
 - Lint with `nix develop -c bazel build //... --config=lint` (clippy with `-D warnings`, and rustfmt; format with `nix develop -c bazel run @rules_rust//:rustfmt`). Every Rust target sets `lint_config` to the `extract_cargo_lints` target of its Cargo package; without it `[workspace.lints]` silently does not apply.
