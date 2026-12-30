@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use bilbo_entries::reader::{Passage, Piece, Reader};
 use bilbo_search::analyze::{Detect, Language, MAX_LABEL_WORDS, Omit, label_words};
@@ -1027,6 +1028,29 @@ fn the_use_case_reads_no_clock() {
     late.at = at(4_000_000_000);
     let (_, kept) = ask(&log, &index, &late);
     assert_eq!(fields(&kept)[1], "4000000000");
+}
+
+#[test]
+fn the_logged_milliseconds_are_asked_for_after_the_hits_are_read() {
+    struct Read<'a>(&'a Log, Logged);
+    impl QueryLog for Read<'_> {
+        fn elapsed(&self) -> Duration {
+            Duration::from_millis(self.0.reads.borrow().len() as u64)
+        }
+
+        fn append(&mut self, line: &str) -> std::io::Result<()> {
+            self.1.append(line)
+        }
+    }
+    let log = shelf_of_six();
+    let index = index_of(&log);
+    log.reads.borrow_mut().clear();
+    let mut kept = Read(&log, Logged::default());
+    let finished = ask_with(&log, &index, &request("bilbo index format"), &mut kept);
+    assert!(!finished.result.expect("a run").hits.is_empty());
+    let reads = log.reads.borrow().len();
+    assert!(reads > 0);
+    assert_eq!(kept.1.0[0].split('\t').nth(3), Some(&*reads.to_string()));
 }
 
 #[test]

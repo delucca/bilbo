@@ -481,6 +481,7 @@ fn the_typo_keys_reach_the_search() {
             &recording(&seen),
             bilbo_cli::detect(),
             &[query],
+            &mut Env::quiet(),
         )
         .expect("the run ends");
         let near = seen.near.lock().expect("near").clone();
@@ -540,6 +541,7 @@ fn the_pair_weight_key_reaches_the_search() {
             &recording(&seen),
             bilbo_cli::detect(),
             &["release", "checklist"],
+            &mut Env::quiet(),
         )
         .expect("the run ends");
         let stdout = done.stdout(&View::PLAIN);
@@ -1061,6 +1063,7 @@ fn a_recall_waits_for_a_writer_as_read_does() {
             "bilbo: another bilbo is writing the store"
         ]
     );
+    assert!(!sandbox.log().exists(), "a run that gave up was logged");
     drop(locks);
     let free = sandbox.run_with(&["recall", "carrots"], &[("BILBO_STORE_WAIT", "0s")]);
     assert_eq!(free.code, 0, "{:?}", free.stderr);
@@ -1069,35 +1072,37 @@ fn a_recall_waits_for_a_writer_as_read_does() {
 #[test]
 fn the_logged_milliseconds_hold_the_wait_for_the_stores_lock() {
     let sandbox = Sandbox::filled("recall_log_millis");
-    let lock = fs::File::options()
-        .read(true)
-        .write(true)
-        .open(state_folder(&sandbox).join("store.lock"))
-        .expect("the lock file");
-    lock.lock().expect("hold it as a writer does");
-    let vars = sandbox.vars();
-    let (done, ended) = mpsc::channel();
-    let runner = thread::spawn(move || {
-        let run = bilbo(vars, &["recall", "carrots"]);
-        done.send(run).expect("a result");
+    let state = state_folder(&sandbox);
+    let mut locks = Some(["store.lock", "store.writer"].map(|name| {
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(state.join(name))
+            .expect("a lock file");
+        file.lock().expect("hold it as a writer does");
+        file
+    }));
+    let mut env = Env::quiet();
+    env.notice = Box::new(move |_| {
+        thread::sleep(Duration::from_millis(1500));
+        drop(locks.take());
     });
-    assert!(
-        ended.recv_timeout(Duration::from_millis(1500)).is_err(),
-        "the run ended while the store was locked"
+    let done = run_with_settings(
+        &sandbox.settings(),
+        &runner::shared_tokenizer,
+        &|path| bilbo_cli::lookup(path, &bilbo_search::keys::defaults()),
+        bilbo_cli::detect(),
+        &["carrots"],
+        &mut env,
     );
-    lock.unlock().expect("let go");
-    let run = ended
-        .recv_timeout(Duration::from_secs(60))
-        .expect("the run ends");
-    runner.join().expect("the thread");
-    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(done.expect("a run").exit_code(), 0);
     let log = fs::read_to_string(sandbox.log()).expect("the query log");
     let millis: u64 = log
         .split('\t')
         .nth(3)
         .and_then(|field| field.parse().ok())
         .expect("whole milliseconds");
-    assert!(millis >= 1000, "{log}");
+    assert!(millis >= 1500, "{log}");
 }
 
 #[test]
@@ -1544,7 +1549,14 @@ fn run_with_detector(
     detect: &dyn bilbo_search::analyze::Detect,
     query: &[&str],
 ) -> Result<bilbo_cli::console::outcome::Outcome, Failure> {
-    run_with_settings(&sandbox.settings(), loader, lookup, detect, query)
+    run_with_settings(
+        &sandbox.settings(),
+        loader,
+        lookup,
+        detect,
+        query,
+        &mut Env::quiet(),
+    )
 }
 
 fn run_with_settings(
@@ -1553,6 +1565,7 @@ fn run_with_settings(
     lookup: &dyn Fn(&std::path::Path) -> Box<dyn bilbo_search::lookup::Lookup>,
     detect: &dyn bilbo_search::analyze::Detect,
     query: &[&str],
+    env: &mut Env,
 ) -> Result<bilbo_cli::console::outcome::Outcome, Failure> {
     let readers = bilbo_cli::readers(settings).expect("the readers");
     let render = bilbo_cli::rendering(settings).expect("the rendering");
@@ -1575,7 +1588,7 @@ fn run_with_settings(
     bilbo_cli::recall::run(
         &bilbo_cli::bilbo(),
         &args,
-        &mut Env::quiet(),
+        env,
         settings,
         &reading,
     )
