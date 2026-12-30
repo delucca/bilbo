@@ -1585,13 +1585,7 @@ fn run_with_settings(
         budget: None,
         page: None,
     };
-    bilbo_cli::recall::run(
-        &bilbo_cli::bilbo(),
-        &args,
-        env,
-        settings,
-        &reading,
-    )
+    bilbo_cli::recall::run(&bilbo_cli::bilbo(), &args, env, settings, &reading)
 }
 
 #[test]
