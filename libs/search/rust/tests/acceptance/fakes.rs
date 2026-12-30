@@ -1238,6 +1238,10 @@ impl Ranker for Scripted {
 pub struct Logged(pub Vec<String>);
 
 impl QueryLog for Logged {
+    fn elapsed(&self) -> Duration {
+        Duration::from_micros(1_234_999)
+    }
+
     fn append(&mut self, line: &str) -> std::io::Result<()> {
         self.0.push(line.to_owned());
         Ok(())
@@ -1271,6 +1275,10 @@ impl Reader for Never {
 }
 
 impl QueryLog for Broken {
+    fn elapsed(&self) -> Duration {
+        Duration::ZERO
+    }
+
     fn append(&mut self, _line: &str) -> std::io::Result<()> {
         Err(std::io::Error::other("the disk is full"))
     }

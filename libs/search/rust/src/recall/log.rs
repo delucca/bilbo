@@ -1,5 +1,5 @@
 use std::fmt::Write;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bilbo_entries::read::refs::Locator;
 
@@ -7,6 +7,8 @@ use super::hit::Hit;
 use crate::rank::Expanded;
 
 pub trait QueryLog {
+    /// The time since the run began, its wait for the store's lock included.
+    fn elapsed(&self) -> Duration;
     fn append(&mut self, line: &str) -> std::io::Result<()>;
 }
 
@@ -37,6 +39,7 @@ impl Ended {
 pub struct Record<'a> {
     pub at: SystemTime,
     pub ended: Ended,
+    pub millis: u64,
     pub searched: u64,
     pub kinds: &'a [String],
     pub scope: &'a [String],
@@ -93,8 +96,9 @@ pub fn line(record: &Record<'_>) -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |after| after.as_secs());
     format!(
-        "q4\t{seconds}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        "q5\t{seconds}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         record.ended.word(),
+        record.millis,
         record.searched,
         joined(record.kinds.iter().cloned()),
         joined(record.scope.iter().map(|each| value(each))),
@@ -160,6 +164,7 @@ mod tests {
         Record {
             at: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             ended,
+            millis: 42,
             searched: 7,
             kinds,
             scope: &[],
@@ -173,7 +178,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_its_eleven_fields_in_order() {
+    fn a_line_has_its_twelve_fields_in_order() {
         let kinds = ["markdown".to_owned(), "session".to_owned()];
         let hits = [hit(FIRST, 3, 1, false), hit(SECOND, 2, 5, true)];
         for (ended, word) in [
@@ -187,13 +192,13 @@ mod tests {
             assert_eq!(
                 line(&record(ended, &kinds, &hits, "release checklist")),
                 format!(
-                    "q4\t1700000000\t{word}\t7\tmarkdown,session\t-\t-\t1\t{FIRST}#r3,{SECOND}#r2-6!\t-\trelease checklist\n"
+                    "q5\t1700000000\t{word}\t42\t7\tmarkdown,session\t-\t-\t1\t{FIRST}#r3,{SECOND}#r2-6!\t-\trelease checklist\n"
                 )
             );
         }
         assert_eq!(
             line(&record(Ended::Nothing, &[], &[], "x")),
-            "q4\t1700000000\tnothing\t7\t-\t-\t-\t1\t-\t-\tx\n"
+            "q5\t1700000000\tnothing\t42\t7\t-\t-\t-\t1\t-\t-\tx\n"
         );
         let scope = ["bilbo".to_owned(), "notes".to_owned()];
         let mut scoped = record(Ended::Hits, &kinds[..1], &hits[1..], "x");
@@ -202,7 +207,7 @@ mod tests {
         assert_eq!(
             line(&scoped),
             format!(
-                "q4\t1700000000\thits\t7\tmarkdown\tbilbo,notes\t12\t1\t{SECOND}#r2-6!\t-\tx\n"
+                "q5\t1700000000\thits\t42\t7\tmarkdown\tbilbo,notes\t12\t1\t{SECOND}#r2-6!\t-\tx\n"
             )
         );
         let mut nothing = record(Ended::Nothing, &[], &[], "x");
@@ -210,13 +215,13 @@ mod tests {
         nothing.named = Some(0);
         assert_eq!(
             line(&nothing),
-            "q4\t1700000000\tnothing\t7\t-\tbilbo\t0\t1\t-\t-\tx\n"
+            "q5\t1700000000\tnothing\t42\t7\t-\tbilbo\t0\t1\t-\t-\tx\n"
         );
         let mut failed = record(Ended::Failed, &[], &[], "x");
         failed.scope = &scope[..1];
         assert_eq!(
             line(&failed),
-            "q4\t1700000000\tfailed\t7\t-\tbilbo\t-\t1\t-\t-\tx\n"
+            "q5\t1700000000\tfailed\t42\t7\t-\tbilbo\t-\t1\t-\t-\tx\n"
         );
         let carot = Expanded {
             term: "carot".to_owned(),
@@ -231,14 +236,16 @@ mod tests {
         typos.expanded = &one;
         assert_eq!(
             line(&typos),
-            format!("q4\t1700000000\thits\t7\t-\t-\t-\t1\t{FIRST}#r3\tcarot>carrot\tcarot setin\n")
+            format!(
+                "q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t{FIRST}#r3\tcarot>carrot\tcarot setin\n"
+            )
         );
         let two = [carot, setin];
         typos.expanded = &two;
         assert_eq!(
             line(&typos),
             format!(
-                "q4\t1700000000\thits\t7\t-\t-\t-\t1\t{FIRST}#r3\tcarot>carrot,setin>set+setton\tcarot setin\n"
+                "q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t{FIRST}#r3\tcarot>carrot,setin>set+setton\tcarot setin\n"
             )
         );
     }
@@ -251,17 +258,17 @@ mod tests {
         both.apart = &apart;
         assert_eq!(
             line(&both),
-            format!("q4\t1700000000\thits\t7\t-\t-\t-\t1\t{FIRST}#r3,{SECOND}#r2-6!\t-\tx\n")
+            format!("q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t{FIRST}#r3,{SECOND}#r2-6!\t-\tx\n")
         );
         let mut alone = record(Ended::Hits, &[], &[], "x");
         alone.apart = &apart;
         assert_eq!(
             line(&alone),
-            format!("q4\t1700000000\thits\t7\t-\t-\t-\t1\t{SECOND}#r2-6!\t-\tx\n")
+            format!("q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t{SECOND}#r2-6!\t-\tx\n")
         );
         assert_eq!(
             line(&record(Ended::Hits, &[], &main, "x")),
-            format!("q4\t1700000000\thits\t7\t-\t-\t-\t1\t{FIRST}#r3\t-\tx\n")
+            format!("q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t{FIRST}#r3\t-\tx\n")
         );
     }
 
@@ -281,10 +288,10 @@ mod tests {
             let text = line(&each);
             assert_eq!(
                 text,
-                format!("q4\t1700000000\thits\t7\t-\t{written},z\t1\t1\t-\t-\tx\n")
+                format!("q5\t1700000000\thits\t42\t7\t-\t{written},z\t1\t1\t-\t-\tx\n")
             );
             assert_eq!(text.matches('\n').count(), 1, "{given:?}");
-            assert_eq!(text.split('\t').count(), 11, "{given:?}");
+            assert_eq!(text.split('\t').count(), 12, "{given:?}");
         }
     }
 
@@ -306,10 +313,10 @@ mod tests {
             let text = line(&record(Ended::Hits, &[], &[], query));
             assert_eq!(
                 text,
-                format!("q4\t1700000000\thits\t7\t-\t-\t-\t1\t-\t-\t{written}\n")
+                format!("q5\t1700000000\thits\t42\t7\t-\t-\t-\t1\t-\t-\t{written}\n")
             );
             assert_eq!(text.matches('\n').count(), 1, "{query:?}");
-            assert_eq!(text.split('\t').count(), 11, "{query:?}");
+            assert_eq!(text.split('\t').count(), 12, "{query:?}");
         }
         let long = "word ".repeat(10_000);
         let text = line(&record(Ended::Hits, &[], &[], &long));
@@ -320,24 +327,24 @@ mod tests {
     fn a_time_before_1970_is_second_0() {
         let mut before = record(Ended::Nothing, &[], &[], "x");
         before.at = UNIX_EPOCH - Duration::from_secs(5);
-        assert!(line(&before).starts_with("q4\t0\t"));
+        assert!(line(&before).starts_with("q5\t0\t"));
         before.at = UNIX_EPOCH;
-        assert!(line(&before).starts_with("q4\t0\t"));
+        assert!(line(&before).starts_with("q5\t0\t"));
     }
 
     #[test]
-    fn a_line_is_q4_with_the_page_before_the_hits() {
+    fn a_line_is_q5_with_the_page_before_the_hits() {
         let hits = [hit(FIRST, 3, 1, false)];
         for page in [1, 3] {
             let mut paged = record(Ended::Hits, &[], &hits, "x");
             paged.page = page;
             let text = line(&paged);
             let fields: Vec<&str> = text.trim_end_matches('\n').split('\t').collect();
-            assert_eq!(fields.len(), 11, "{text:?}");
-            assert_eq!(fields[0], "q4");
-            assert_eq!(fields[7], page.to_string());
-            assert_eq!(fields[8], format!("{FIRST}#r3"));
-            assert_eq!(fields[10], "x");
+            assert_eq!(fields.len(), 12, "{text:?}");
+            assert_eq!(fields[0], "q5");
+            assert_eq!(fields[8], page.to_string());
+            assert_eq!(fields[9], format!("{FIRST}#r3"));
+            assert_eq!(fields[11], "x");
         }
     }
 }

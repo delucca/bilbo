@@ -397,7 +397,7 @@ fn recall_writes_no_file_but_the_query_log() {
         .lines()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
-            assert_eq!((fields[0], fields.len()), ("q4", 11), "{log}");
+            assert_eq!((fields[0], fields.len()), ("q5", 12), "{log}");
             fields[2]
         })
         .collect();
@@ -457,8 +457,8 @@ fn a_misspelt_query_finds_its_note_and_says_so() {
         .lines()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
-            assert_eq!((fields[0], fields.len()), ("q4", 11), "{log}");
-            (fields[9].to_owned(), fields[10].to_owned())
+            assert_eq!((fields[0], fields.len()), ("q5", 12), "{log}");
+            (fields[10].to_owned(), fields[11].to_owned())
         })
         .collect();
     assert_eq!(
@@ -1012,11 +1012,11 @@ fn recall_with_a_scope_writes_no_file_but_the_query_log() {
     assert_eq!(
         fields
             .iter()
-            .map(|line| (line[0], line[5]))
+            .map(|line| (line[0], line[6]))
             .collect::<Vec<_>>(),
-        [("q4", "notes"), ("q4", "claude"), ("q4", "nowhere")]
+        [("q5", "notes"), ("q5", "claude"), ("q5", "nowhere")]
     );
-    assert_eq!(fields[2][6], "0", "a value that named nothing: {log}");
+    assert_eq!(fields[2][7], "0", "a value that named nothing: {log}");
 }
 
 #[test]
@@ -1064,6 +1064,40 @@ fn a_recall_waits_for_a_writer_as_read_does() {
     drop(locks);
     let free = sandbox.run_with(&["recall", "carrots"], &[("BILBO_STORE_WAIT", "0s")]);
     assert_eq!(free.code, 0, "{:?}", free.stderr);
+}
+
+#[test]
+fn the_logged_milliseconds_hold_the_wait_for_the_stores_lock() {
+    let sandbox = Sandbox::filled("recall_log_millis");
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(state_folder(&sandbox).join("store.lock"))
+        .expect("the lock file");
+    lock.lock().expect("hold it as a writer does");
+    let vars = sandbox.vars();
+    let (done, ended) = mpsc::channel();
+    let runner = thread::spawn(move || {
+        let run = bilbo(vars, &["recall", "carrots"]);
+        done.send(run).expect("a result");
+    });
+    assert!(
+        ended.recv_timeout(Duration::from_millis(1500)).is_err(),
+        "the run ended while the store was locked"
+    );
+    lock.unlock().expect("let go");
+    let run = ended
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the run ends");
+    runner.join().expect("the thread");
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let log = fs::read_to_string(sandbox.log()).expect("the query log");
+    let millis: u64 = log
+        .split('\t')
+        .nth(3)
+        .and_then(|field| field.parse().ok())
+        .expect("whole milliseconds");
+    assert!(millis >= 1000, "{log}");
 }
 
 #[test]
@@ -3130,12 +3164,12 @@ fn the_log_says_which_page_a_run_printed() {
     let mine = &fields[fields.len() - 3..];
     assert_eq!(
         mine.iter()
-            .map(|line| (line[0], line[2], line[7]))
+            .map(|line| (line[0], line[2], line[8]))
             .collect::<Vec<_>>(),
         [
-            ("q4", "hits", "1"),
-            ("q4", "hits", "2"),
-            ("q4", "nothing", past.as_str())
+            ("q5", "hits", "1"),
+            ("q5", "hits", "2"),
+            ("q5", "nothing", past.as_str())
         ]
     );
     for (n, (line, run)) in mine.iter().zip([&first, &second]).enumerate() {
@@ -3145,14 +3179,14 @@ fn the_log_says_which_page_a_run_printed() {
             .iter()
             .map(|hit| hit.reference.clone())
             .collect();
-        assert_eq!(line[8].split(',').count(), shown.len(), "{log}");
+        assert_eq!(line[9].split(',').count(), shown.len(), "{log}");
         for reference in &shown {
             let locator = &reference[reference.find('#').expect("a ref")..];
-            assert!(line[8].contains(locator), "{reference} in {}", line[8]);
+            assert!(line[9].contains(locator), "{reference} in {}", line[9]);
         }
     }
-    assert_ne!(mine[0][8], mine[1][8]);
-    assert_eq!(mine[2][8], "-");
+    assert_ne!(mine[0][9], mine[1][9]);
+    assert_eq!(mine[2][9], "-");
 }
 
 #[test]

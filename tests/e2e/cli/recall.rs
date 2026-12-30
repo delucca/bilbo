@@ -231,12 +231,12 @@ fn every_recall_adds_one_line_to_the_query_log() {
         .collect();
     assert_eq!(
         fields.iter().map(|f| (f[0], f[2])).collect::<Vec<_>>(),
-        [("q4", "hits"), ("q4", "nothing"), ("q4", "hits")]
+        [("q5", "hits"), ("q5", "nothing"), ("q5", "hits")]
     );
-    assert_eq!(fields[2][4], "markdown");
-    assert_eq!(fields[2][5], "-");
-    assert_eq!(fields[2][9], "-");
-    assert_eq!(fields[2][10], "heading");
+    assert_eq!(fields[2][5], "markdown");
+    assert_eq!(fields[2][6], "-");
+    assert_eq!(fields[2][10], "-");
+    assert_eq!(fields[2][11], "heading");
     assert_eq!(
         fs::metadata(&log).expect("the log").permissions().mode() & 0o777,
         0o600

@@ -185,9 +185,11 @@ pub fn run(
             )
         }
     };
+    let millis = u64::try_from(log.elapsed().as_millis()).unwrap_or(u64::MAX);
     let line = log::line(&Record {
         at: request.at,
         ended,
+        millis,
         searched,
         kinds: &request.query.kinds,
         scope: &request.scope,
