@@ -22,13 +22,11 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Tags};
 use bilbo_store::segments::{Options, Step, Store};
 
-mod note_line;
-mod notes;
-mod runner;
-mod sandbox;
-mod scratch;
-
-use runner::{Run, Sandbox};
+use crate::note_line;
+use crate::notes;
+use crate::runner::{self, Run};
+use crate::sandbox;
+use crate::scratch;
 
 const PLAIN: &[u8] =
     include_bytes!("../../../libs/entries/rust/fixtures/markdown/no-frontmatter.md");
@@ -44,6 +42,16 @@ fn tune(
 ) -> bilbo_cli::console::indexing::Indexing<'_> {
     indexing.tokenizer = &runner::shared_tokenizer;
     indexing
+}
+
+struct Sandbox {
+    dir: PathBuf,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl Sandbox {

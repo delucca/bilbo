@@ -15,10 +15,8 @@ use bilbo_cli::console::settings;
 use bilbo_cli::console::view::View;
 use bilbo_pages::held::{Record, Stem};
 
-mod runner;
-mod scratch;
-
-use runner::{Run, Sandbox};
+use crate::runner::{self, Run};
+use crate::scratch;
 
 const MAIN_HTML: &str = include_str!("../../../libs/pages/rust/fixtures/pages/main.html");
 const MAIN_MD: &str = include_str!("../../../libs/pages/rust/fixtures/pages/main.md");
@@ -39,6 +37,16 @@ fn tune(
 ) -> bilbo_cli::console::indexing::Indexing<'_> {
     indexing.tokenizer = &runner::shared_tokenizer;
     indexing
+}
+
+struct Sandbox {
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl Sandbox {

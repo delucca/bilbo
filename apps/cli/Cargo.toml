@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 repository = "https://github.com/delucca/bilbo"
 publish.workspace = true
+autotests = false
 description = "The bilbo command line."
 
 [[bin]]
@@ -34,6 +35,30 @@ proc-macro2.workspace = true
 runfiles.workspace = true
 syn.workspace = true
 zstd.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"
+
+[[test]]
+name = "snapshot"
+path = "tests/snapshot.rs"
+
+[[test]]
+name = "derive"
+path = "tests/derive.rs"
+
+[[test]]
+name = "plugin"
+path = "tests/plugin.rs"
+
+[[test]]
+name = "recall"
+path = "tests/recall.rs"
+
+[[test]]
+name = "timer"
+path = "tests/timer.rs"
 
 [[test]]
 name = "cli"

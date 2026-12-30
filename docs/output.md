@@ -174,7 +174,7 @@ A long run shows one line on standard error: `looking for files under <path>`, `
 
 ## What the guard holds and what it cannot see
 
-`//apps/cli:look` reads every `.human.ansi` baseline, and what it checks depends on the baseline's family, which its list gives with the width the baseline was drawn at:
+`apps/cli/tests/look.rs`, part of `//apps/cli:snapshot`, reads every `.human.ansi` baseline, and what it checks depends on the baseline's family, which its list gives with the width the baseline was drawn at:
 
 | Family of the baseline | What is checked |
 |---|---|

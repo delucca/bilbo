@@ -2,27 +2,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use bilbo_cli::setup::carried::{FILES, clear, id, place};
 use bilbo_store::layout::Layout;
 
-static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Bazel gives each test its scratch folder in TEST_TMPDIR"
-)]
-fn scratch_dir(test: &str) -> PathBuf {
-    let base = std::env::var_os("TEST_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from);
-    base.canonicalize()
-        .expect("canonical scratch base")
-        .join(format!(
-            "{test}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ))
-}
+use crate::scratch::scratch_dir;
 
 struct Disk {
     base: PathBuf,

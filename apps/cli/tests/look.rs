@@ -34,7 +34,7 @@ enum Family {
     Mixed,
 }
 
-mod outside;
+use crate::outside;
 
 struct Baseline {
     name: &'static str,

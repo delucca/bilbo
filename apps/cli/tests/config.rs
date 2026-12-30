@@ -12,7 +12,7 @@ use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings;
 use bilbo_cli::console::view::View;
 
-mod scratch;
+use crate::scratch;
 
 struct Run {
     code: u8,
