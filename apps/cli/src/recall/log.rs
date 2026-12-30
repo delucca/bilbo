@@ -1,4 +1,5 @@
 use std::io;
+use std::time::{Duration, Instant};
 
 use bilbo_search::recall::log::QueryLog;
 use bilbo_store::segments::State;
@@ -9,15 +10,20 @@ const NAME: &str = "queries.log";
 
 pub struct File<'a> {
     state: Option<&'a State>,
+    started: Instant,
 }
 
 impl<'a> File<'a> {
-    pub fn at(state: Option<&'a State>) -> File<'a> {
-        File { state }
+    pub fn at(state: Option<&'a State>, started: Instant) -> File<'a> {
+        File { state, started }
     }
 }
 
 impl QueryLog for File<'_> {
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
     fn append(&mut self, line: &str) -> io::Result<()> {
         let state = self
             .state

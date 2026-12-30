@@ -1,7 +1,7 @@
 pub mod log;
 pub mod view;
 
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use bilbo_search::position::Manifest;
 use bilbo_search::rank::{Expanded, Query, Ranker};
@@ -100,6 +100,7 @@ pub fn run(
     settings: &Settings,
     reading: &Reading<'_>,
 ) -> Result<Outcome, Failure> {
+    let started = Instant::now();
     let known: Vec<&str> = reading.readers.iter().map(|reader| reader.kind()).collect();
     if let Some(unknown) = args
         .kind
@@ -209,7 +210,7 @@ pub fn run(
         &*tokenizer.tokens,
         access,
         &view::hit,
-        &mut log::File::at(store.state()),
+        &mut log::File::at(store.state(), started),
     );
     let holding = if matches!(cache, Cache::Unlocked) {
         store.holding()

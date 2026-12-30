@@ -249,8 +249,9 @@ fn fields(kept: &Logged) -> Vec<String> {
     assert_eq!(kept.0.len(), 1, "one line a query: {:?}", kept.0);
     let line = kept.0[0].strip_suffix('\n').expect("a whole line");
     let fields: Vec<String> = line.split('\t').map(str::to_owned).collect();
-    assert_eq!(fields.len(), 11, "{line:?}");
-    assert_eq!(fields[0], "q4");
+    assert_eq!(fields.len(), 12, "{line:?}");
+    assert_eq!(fields[0], "q5");
+    assert_eq!(fields[3], "1234", "whole milliseconds: {line:?}");
     fields
 }
 
@@ -860,11 +861,11 @@ fn every_query_is_logged_also_one_that_matches_nothing() {
         assert_eq!(&fields[2], ended);
         assert_eq!(fields[1], "1700000000");
     }
-    assert_eq!(fields(&cases[0].1)[3], "6");
-    assert_eq!(fields(&cases[1].1)[3], "6");
-    assert_eq!(fields(&cases[2].1)[3], "0");
-    assert!(fields(&cases[0].1)[8].starts_with(&id(2).to_string()));
-    assert_eq!(fields(&cases[1].1)[8], "-");
+    assert_eq!(fields(&cases[0].1)[4], "6");
+    assert_eq!(fields(&cases[1].1)[4], "6");
+    assert_eq!(fields(&cases[2].1)[4], "0");
+    assert!(fields(&cases[0].1)[9].starts_with(&id(2).to_string()));
+    assert_eq!(fields(&cases[1].1)[9], "-");
 }
 
 #[test]
@@ -913,10 +914,10 @@ fn an_index_that_fails_at_any_read_ends_the_run_with_its_error_and_a_logged_line
         let fields = fields(&kept);
         assert_eq!(fields[1], "1700000000", "{method}");
         assert_eq!(fields[2], "failed", "{method}");
-        assert_eq!(fields[3], "0", "{method}");
-        assert_eq!(fields[8], "-", "{method}");
+        assert_eq!(fields[4], "0", "{method}");
         assert_eq!(fields[9], "-", "{method}");
-        assert_eq!(fields[10], "bilbo index format", "{method}");
+        assert_eq!(fields[10], "-", "{method}");
+        assert_eq!(fields[11], "bilbo index format", "{method}");
     }
     let mut unreadable = shelf_of_six();
     let index = index_of(&unreadable);
@@ -965,7 +966,7 @@ fn an_index_the_caller_withholds_is_not_read_and_the_query_is_logged() {
     assert!(log.reads.borrow().is_empty());
     let fields = fields(&kept);
     assert_eq!(fields[2], "withheld");
-    assert_eq!(fields[10], "release\\tchecklist");
+    assert_eq!(fields[11], "release\\tchecklist");
 }
 
 #[test]
@@ -1587,17 +1588,17 @@ fn the_query_log_holds_the_values_and_how_many_entries_they_named() {
         &scoped("release checklist", &["shed", "garden"]),
     );
     let line = fields(&kept);
-    assert_eq!(line[5], "shed,garden");
-    assert_eq!(line[6], "3");
+    assert_eq!(line[6], "shed,garden");
+    assert_eq!(line[7], "3");
     let (_, kept) = ask(&log, &index, &scoped("release checklist", &["nowhere"]));
     let line = fields(&kept);
     assert_eq!(
-        (line[2].as_str(), line[5].as_str(), line[6].as_str()),
+        (line[2].as_str(), line[6].as_str(), line[7].as_str()),
         ("nothing", "nowhere", "0")
     );
     let (_, kept) = ask(&log, &index, &request("release checklist"));
     let line = fields(&kept);
-    assert_eq!((line[5].as_str(), line[6].as_str()), ("-", "-"));
+    assert_eq!((line[6].as_str(), line[7].as_str()), ("-", "-"));
     let mut kept = Logged::default();
     let finished = run(
         &scoped("release checklist", &["shed", "garden"]),
@@ -1614,7 +1615,7 @@ fn the_query_log_holds_the_values_and_how_many_entries_they_named() {
     assert!(finished.result.is_ok());
     let line = fields(&kept);
     assert_eq!(
-        (line[2].as_str(), line[5].as_str(), line[6].as_str()),
+        (line[2].as_str(), line[6].as_str(), line[7].as_str()),
         ("no-index", "shed,garden", "-")
     );
 }
@@ -1634,7 +1635,7 @@ fn a_store_that_fails_while_a_scope_resolves_ends_the_run_logged() {
     assert!(matches!(finished.result, Err(Error::Store(_))));
     let line = fields(&kept);
     assert_eq!(
-        (line[2].as_str(), line[5].as_str(), line[6].as_str()),
+        (line[2].as_str(), line[6].as_str(), line[7].as_str()),
         ("failed", "shed", "-")
     );
 }
@@ -1664,8 +1665,8 @@ fn a_word_taken_for_a_typo_is_in_the_output_and_in_the_log() {
     );
     let line = fields(&kept);
     assert_eq!(line[2], "hits");
-    assert_eq!(line[9], "carot>carrot");
-    assert_eq!(line[10], "carot soup");
+    assert_eq!(line[10], "carot>carrot");
+    assert_eq!(line[11], "carot soup");
     let mut kept = Logged::default();
     let finished = ask_with_rule(
         &log,
@@ -1675,7 +1676,7 @@ fn a_word_taken_for_a_typo_is_in_the_output_and_in_the_log() {
         default_rule(),
     );
     assert_eq!(finished.result.expect("a run").expanded, []);
-    assert_eq!(fields(&kept)[9], "-");
+    assert_eq!(fields(&kept)[10], "-");
     let mut kept = Logged::default();
     let finished = ask_with_rule(
         &log,
@@ -1685,7 +1686,7 @@ fn a_word_taken_for_a_typo_is_in_the_output_and_in_the_log() {
         typo::Rule::OFF,
     );
     assert_eq!(finished.result.expect("a run").expanded, []);
-    assert_eq!(fields(&kept)[9], "-");
+    assert_eq!(fields(&kept)[10], "-");
 }
 
 #[test]
@@ -1702,8 +1703,8 @@ fn a_near_that_fails_ends_the_run_as_failed() {
     assert!(error.to_string().contains("near failed"));
     let line = fields(&kept);
     assert_eq!(line[2], "failed");
-    assert_eq!(line[9], "-");
-    assert_eq!(line[10], "carot");
+    assert_eq!(line[10], "-");
+    assert_eq!(line[11], "carot");
     let mut kept = Logged::default();
     let finished = ask_with_rule(
         &log,
@@ -1769,7 +1770,7 @@ fn a_pairs_that_fails_ends_the_run_as_failed() {
     assert!(error.to_string().contains("pairs failed"));
     let line = fields(&kept);
     assert_eq!(line[2], "failed");
-    assert_eq!(line[10], "alpha beta");
+    assert_eq!(line[11], "alpha beta");
     let mut kept = Logged::default();
     let finished = ask_weighted(
         &log,
@@ -2080,7 +2081,7 @@ fn a_hit_in_either_list_is_hits_and_none_in_both_is_nothing() {
     assert_eq!(apart_entries(&output), [id(1)]);
     let logged = fields(&kept);
     assert_eq!(logged[2], "hits");
-    assert!(logged[8].starts_with(&id(1).to_string()), "{logged:?}");
+    assert!(logged[9].starts_with(&id(1).to_string()), "{logged:?}");
     let (output, kept) = ask(&log, &index, &with_apart("zzzzzz"));
     assert!(output.hits.is_empty() && output.apart.is_empty());
     assert_eq!(fields(&kept)[2], "nothing");
@@ -2458,7 +2459,7 @@ fn a_later_pages_counts_are_of_the_whole_walk_and_its_log_line_of_its_own_hits()
     let (second, kept) = ask_lists(&log, &index, &ranked, &on_page(&asked, 2));
     assert_eq!(entries_of(&second), [id(9), id(10)]);
     assert_eq!((second.skipped.copies, second.left_out), (3, 3));
-    let hits = &fields(&kept)[8];
+    let hits = &fields(&kept)[9];
     assert!(hits.contains(&id(9).to_string()) && hits.contains(&id(10).to_string()));
     assert!(!hits.contains(&id(1).to_string()) && !hits.contains(&id(5).to_string()));
 }
