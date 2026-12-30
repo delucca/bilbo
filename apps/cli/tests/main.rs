@@ -1,5 +1,6 @@
-// A child process holds every open file of this program until it executes, another test's `store.lock`
-// included: a file whose tests start one is a program of its own, in Cargo.toml and BUILD.bazel.
+// A child process holds every open file of this program until it executes, another test's
+// `store.lock` included: a file whose tests start one is a program of its own, in Cargo.toml and
+// BUILD.bazel.
 mod carried;
 mod cite;
 mod config;
