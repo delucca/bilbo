@@ -17,15 +17,10 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
-mod keeping;
-mod sandbox;
-mod scratch;
-mod stores;
-
-use keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
-use sandbox::{Run, run, write};
-use scratch::{scratch_dir, vars};
-use stores::{backdate, layout};
+use crate::keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
+use crate::sandbox::{Run, run, write};
+use crate::scratch::{scratch_dir, vars};
+use crate::stores::{backdate, layout};
 
 const MAIN: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
 const OTHER: &str = "9b1d2c3e-4f5a-4b6c-8d7e-0f1a2b3c4d5e";

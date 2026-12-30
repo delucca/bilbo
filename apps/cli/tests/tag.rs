@@ -19,10 +19,8 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Tag, Tags};
 use bilbo_store::segments::{Options, Store};
 
-mod runner;
-mod scratch;
-
-use runner::{Run, Sandbox};
+use crate::runner::{self, Run};
+use crate::scratch;
 
 const ID_A: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DE";
 const ID_B: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DF";
@@ -50,6 +48,16 @@ fn tune(
 ) -> bilbo_cli::console::indexing::Indexing<'_> {
     indexing.tokenizer = &runner::shared_tokenizer;
     indexing
+}
+
+struct Sandbox {
+    dir: PathBuf,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl Sandbox {

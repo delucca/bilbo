@@ -65,30 +65,60 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
-    name = "layout",
-    srcs = ["tests/layout.rs"],
+    name = "tests",
+    size = "large",
+    srcs = [
+        "tests/carried.rs",
+        "tests/cite.rs",
+        "tests/config.rs",
+        "tests/digest.rs",
+        "tests/forget.rs",
+        "tests/keeping/mod.rs",
+        "tests/layout.rs",
+        "tests/main.rs",
+        "tests/note_line/mod.rs",
+        "tests/notes/mod.rs",
+        "tests/page.rs",
+        "tests/read.rs",
+        "tests/readback.rs",
+        "tests/readers/mod.rs",
+        "tests/reindex.rs",
+        "tests/release.rs",
+        "tests/remember.rs",
+        "tests/runner/mod.rs",
+        "tests/sandbox/mod.rs",
+        "tests/scratch/mod.rs",
+        "tests/scripted/mod.rs",
+        "tests/sessions.rs",
+        "tests/setup.rs",
+        "tests/stores/mod.rs",
+        "tests/summaries/mod.rs",
+        "tests/tag.rs",
+        "tests/terminal.rs",
+    ],
+    compile_data = [
+        "Cargo.toml",
+        "tests/snapshots/setup-failed.txt",
+        "//:.github/workflows/audit.yml",
+        "//:.github/workflows/ci.yml",
+        "//:.github/workflows/release.yml",
+        "//:.github/workflows/wiki.yml",
+        "//:Cargo.toml",
+        "//:MODULE.bazel",
+        "//:dist-workspace.toml",
+        "//:rust-toolchain.toml",
+        "//libs/entries/rust:markdown_fixtures",
+        "//libs/entries/rust:session_fixtures",
+        "//libs/pages/rust:page_fixtures",
+        "//tools/bazel:version.bzl",
+    ],
+    crate_root = "tests/main.rs",
     data = glob([
         "src/**/*.rs",
         "tests/**/*.rs",
     ]),
     env = {"LAYOUT_ROOT": "$(rlocationpath src/lib.rs)"},
     layer = "integration",
-    lint_config = ":lints",
-    deps = all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "snapshot",
-    srcs = [
-        "tests/outside/mod.rs",
-        "tests/snapshot.rs",
-    ],
-    compile_data = glob(["tests/snapshots/*"]) + [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:note_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "snapshot",
     lint_config = ":lints",
     version = BILBO_VERSION,
     deps = [
@@ -101,78 +131,39 @@ bilbo_rust_test(
         "//libs/settings:rust",
         "//libs/setup:rust",
         "//libs/store:rust",
-    ],
-)
-
-bilbo_rust_test(
-    name = "look",
-    srcs = [
-        "tests/look.rs",
-        "tests/outside/mod.rs",
-    ],
-    data = glob(["tests/snapshots/*"]),
-    env = {"SNAPSHOTS": "$(rlocationpath tests/snapshots/overview.human.ansi)"},
-    layer = "snapshot",
-    lint_config = ":lints",
-    deps = all_crate_deps(normal_dev = True) + [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/setup:rust",
-    ],
-)
-
-bilbo_rust_test(
-    name = "remember",
-    srcs = [
-        "tests/keeping/mod.rs",
-        "tests/readers/mod.rs",
-        "tests/remember.rs",
-        "tests/sandbox/mod.rs",
-        "tests/scratch/mod.rs",
-        "tests/stores/mod.rs",
-    ],
-    crate_root = "tests/remember.rs",
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-    ],
-)
-
-bilbo_rust_test(
-    name = "config",
-    srcs = [
-        "tests/config.rs",
-        "tests/scratch/mod.rs",
-    ],
-    crate_root = "tests/config.rs",
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/settings:rust",
-        "//libs/store:rust",
+        "//tools/rust/provider",
+        "//tools/rust/screen",
+        "@crates//:rustix",
+        "@crates//:serde_json",
     ] + all_crate_deps(normal_dev = True),
 )
 
 bilbo_rust_test(
-    name = "setup",
+    name = "snapshot",
+    size = "medium",
     srcs = [
-        "tests/scratch/mod.rs",
-        "tests/scripted/mod.rs",
-        "tests/setup.rs",
+        "tests/look.rs",
+        "tests/outside/mod.rs",
+        "tests/snapshot.rs",
     ],
-    compile_data = ["tests/snapshots/setup-failed.txt"],
-    crate_root = "tests/setup.rs",
-    layer = "integration",
+    compile_data = glob(["tests/snapshots/*"]) + [
+        "//libs/entries/rust:markdown_fixtures",
+        "//libs/entries/rust:note_fixtures",
+        "//libs/entries/rust:session_fixtures",
+    ],
+    crate_root = "tests/snapshot.rs",
+    data = glob(["tests/snapshots/*"]),
+    env = {"SNAPSHOTS": "$(rlocationpath tests/snapshots/overview.human.ansi)"},
+    layer = "snapshot",
     lint_config = ":lints",
+    version = BILBO_VERSION,
     deps = [
         ":bilbo_cli",
+        "//libs/derive:rust",
         "//libs/entries:rust",
         "//libs/llm:rust",
+        "//libs/pages:rust",
+        "//libs/search:rust",
         "//libs/settings:rust",
         "//libs/setup:rust",
         "//libs/store:rust",
@@ -212,168 +203,6 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
-    name = "sessions",
-    srcs = [
-        "tests/keeping/mod.rs",
-        "tests/sandbox/mod.rs",
-        "tests/scratch/mod.rs",
-        "tests/sessions.rs",
-        "tests/stores/mod.rs",
-    ],
-    crate_root = "tests/sessions.rs",
-    compile_data = ["//libs/entries/rust:session_fixtures"],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "read",
-    srcs = [
-        "tests/read.rs",
-        "tests/note_line/mod.rs",
-        "tests/notes/mod.rs",
-        "tests/summaries/mod.rs",
-    ],
-    crate_root = "tests/read.rs",
-    compile_data = [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/store:rust",
-    ],
-)
-
-bilbo_rust_test(
-    name = "digest",
-    srcs = [
-        "tests/digest.rs",
-        "tests/note_line/mod.rs",
-        "tests/notes/mod.rs",
-        "tests/runner/mod.rs",
-        "tests/sandbox/mod.rs",
-        "tests/scratch/mod.rs",
-        "tests/summaries/mod.rs",
-    ],
-    crate_root = "tests/digest.rs",
-    compile_data = [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "page",
-    srcs = [
-        "tests/page.rs",
-        "tests/runner/mod.rs",
-        "tests/scratch/mod.rs",
-    ],
-    compile_data = ["//libs/pages/rust:page_fixtures"],
-    crate_root = "tests/page.rs",
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/pages:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-        "//tools/rust/provider",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "tag",
-    srcs = [
-        "tests/tag.rs",
-        "tests/runner/mod.rs",
-        "tests/scratch/mod.rs",
-    ],
-    crate_root = "tests/tag.rs",
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "cite",
-    srcs = [
-        "tests/cite.rs",
-        "tests/note_line/mod.rs",
-        "tests/notes/mod.rs",
-        "tests/readers/mod.rs",
-        "tests/runner/mod.rs",
-        "tests/sandbox/mod.rs",
-        "tests/scratch/mod.rs",
-        "tests/stores/mod.rs",
-        "tests/summaries/mod.rs",
-    ],
-    crate_root = "tests/cite.rs",
-    compile_data = [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/derive:rust",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "forget",
-    srcs = [
-        "tests/forget.rs",
-        "tests/note_line/mod.rs",
-        "tests/notes/mod.rs",
-        "tests/runner/mod.rs",
-        "tests/sandbox/mod.rs",
-        "tests/scratch/mod.rs",
-    ],
-    crate_root = "tests/forget.rs",
-    compile_data = [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/derive:rust",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
     name = "recall",
     srcs = [
         "tests/recall.rs",
@@ -400,28 +229,6 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
-    name = "reindex",
-    srcs = [
-        "tests/reindex.rs",
-        "tests/notes/mod.rs",
-    ],
-    crate_root = "tests/reindex.rs",
-    compile_data = [
-        "//libs/entries/rust:markdown_fixtures",
-        "//libs/entries/rust:session_fixtures",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/search:rust",
-        "//libs/store:rust",
-        "@crates//:serde_json",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
     name = "plugin",
     srcs = ["tests/plugin.rs"],
     data = [
@@ -440,36 +247,6 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
-    name = "carried",
-    srcs = ["tests/carried.rs"],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/store:rust",
-    ] + all_crate_deps(normal_dev = True),
-)
-
-bilbo_rust_test(
-    name = "release",
-    srcs = ["tests/release.rs"],
-    compile_data = [
-        "//:.github/workflows/audit.yml",
-        "//:.github/workflows/ci.yml",
-        "//:.github/workflows/release.yml",
-        "//:.github/workflows/wiki.yml",
-        "//:Cargo.toml",
-        "//:MODULE.bazel",
-        "//:dist-workspace.toml",
-        "//:rust-toolchain.toml",
-        "//tools/bazel:version.bzl",
-    ],
-    layer = "integration",
-    lint_config = ":lints",
-    version = BILBO_VERSION,
-)
-
-bilbo_rust_test(
     name = "timer",
     srcs = ["tests/timer.rs"],
     compile_data = [
@@ -483,29 +260,4 @@ bilbo_rust_test(
     ],
     layer = "integration",
     lint_config = ":lints",
-)
-
-bilbo_rust_test(
-    name = "readback",
-    srcs = ["tests/readback.rs"],
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//libs/entries:rust",
-        "//libs/store:rust",
-    ],
-)
-
-bilbo_rust_test(
-    name = "terminal",
-    srcs = ["tests/terminal.rs"],
-    crate_root = "tests/terminal.rs",
-    layer = "integration",
-    lint_config = ":lints",
-    deps = [
-        ":bilbo_cli",
-        "//tools/rust/screen",
-        "@crates//:rustix",
-    ],
 )

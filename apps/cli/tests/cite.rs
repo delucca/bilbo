@@ -14,17 +14,14 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
-mod note_line;
-mod notes;
-mod readers;
-mod runner;
-mod sandbox;
-mod scratch;
-mod stores;
-mod summaries;
-
-use readers::{Asked, Breaking};
-use runner::{Run, Sandbox};
+use crate::note_line;
+use crate::notes;
+use crate::readers::{Asked, Breaking};
+use crate::runner::{self, Run, Sandbox};
+use crate::sandbox;
+use crate::scratch;
+use crate::stores;
+use crate::summaries;
 
 const SECTIONS: &[u8] = include_bytes!("../../../libs/entries/rust/fixtures/markdown/sections.md");
 const SESSION: &[u8] = include_bytes!(
