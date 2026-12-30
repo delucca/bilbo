@@ -7,7 +7,6 @@ use super::hit::Hit;
 use crate::rank::Expanded;
 
 pub trait QueryLog {
-    /// The time since the run began, its wait for the store's lock included.
     fn elapsed(&self) -> Duration;
     fn append(&mut self, line: &str) -> std::io::Result<()>;
 }
