@@ -210,6 +210,7 @@ fn withdraw_gone(
         files,
         entries,
     )?;
+    gone.retain(|(path, ..)| *path != plan.target);
     gone.sort_by(|a, b| {
         a.0.as_os_str()
             .as_encoded_bytes()

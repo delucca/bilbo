@@ -154,7 +154,9 @@ Cause: every note of a followed Markdown folder was moved or deleted, or the fol
 Fix: when the disk is only not mounted, mount it, and do nothing else. When the notes are gone for good, take them out in one of two ways:
 
 - **All of them:** put one Markdown file in the folder, which you make again if it is missing, and run `bilbo refresh`. The follow then shows a file, so the pass withdraws each note whose file is gone. Leave the file there: it is kept as a note.
-- **One of them:** run `bilbo forget <ref>`, with what comes before the `#` in the ref of its `recall` hit. For a follow of one file, this is the only way.
+- **One of them:** run `bilbo forget <ref>`, with what comes before the `#` in the ref of its `recall` hit. For a follow of one file, use this way.
+
+The line is missing when the path of the follow goes through a link that leads nowhere, such as a link to a disk that is not mounted: bilbo cannot tell where the notes were, and says only `skipped`.
 
 Taking the follow out of the config file takes no note out of `recall`: it only ends the line. [A file that is gone](reference/commands.md#a-file-that-is-gone) has the rule.
 
