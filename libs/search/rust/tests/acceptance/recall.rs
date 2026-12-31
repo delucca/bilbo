@@ -31,7 +31,6 @@ use crate::fakes::{
     at, id,
 };
 
-/// The kind ranked in a pass of its own.
 const CHAT: &str = "chat";
 
 const SIZE: Size = Size {
@@ -250,7 +249,6 @@ fn ask_weighted(
     )
 }
 
-/// Ranks with the given rankers, whatever index recall hands over.
 fn ranks<'a>(
     rankers: &'a [&'a dyn Ranker],
 ) -> impl Fn(&dyn Lookup, &Query, usize) -> Result<Vec<Ranked>, IndexError> + 'a {
@@ -2648,8 +2646,6 @@ fn a_note_that_waited_is_judged_again_against_the_chunks_of_its_page() {
 const FROM_A_SESSION: &str = "meeting moved to thursday at nine in the small room";
 const FROM_A_CHAT: &str = "bring the red ladder and the blue bucket to the yard";
 
-/// The same store with and without chats. The chats take the lowest ids and the first documents,
-/// so that leaving them out renumbers every other document.
 fn mixed(others: bool, notes: bool, chats: bool) -> (Log, Docs) {
     let mut log = Log::new();
     let mut deleted = Vec::new();
@@ -2738,7 +2734,6 @@ fn without_solo(request: &Request) -> Request {
     }
 }
 
-/// A run with the typo rule and the pair bonus of the defaults, and what each pass ranked.
 fn passes(log: &Log, lookup: &dyn Lookup, request: &Request) -> (Output, Vec<Ranked>, String) {
     let ranked = RefCell::new(Vec::new());
     let mut kept = Logged::default();
@@ -2819,7 +2814,6 @@ fn a_solo_kind_changes_nothing_of_the_other_lists_on_any_page() {
         &["note", CHAT],
         &["memo", "session"],
     ];
-    // Every limit with every room, then every scope with every kind.
     let mut cases = Vec::new();
     for limits in [OFF, PASS, tight] {
         for room in rooms {
@@ -2864,7 +2858,6 @@ fn a_solo_kind_changes_nothing_of_the_other_lists_on_any_page() {
                 let followers = &with.apart[base.apart.len()..];
                 assert!(followers.iter().all(|hit| hit.found.kind == CHAT), "{case}");
                 assert_eq!(with.skipped, base.skipped, "{case}");
-                // With the solo kind alone, the first pass is not run.
                 if named == [CHAT] {
                     assert_eq!(with.expanded, [], "{case}");
                 } else {

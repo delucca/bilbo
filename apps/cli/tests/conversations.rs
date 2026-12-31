@@ -118,7 +118,6 @@ impl Sandbox {
             .stdout(&View::HUMAN)
     }
 
-    /// The counts line of `remember` over the conversations' folder.
     fn keep(&self) -> String {
         let run = self.run(&["remember", &self.path("chats")]);
         assert_eq!(run.code, 0, "{:?}", run.stderr);
@@ -160,7 +159,6 @@ struct Hit {
     lines: Vec<String>,
 }
 
-/// Reads what `recall` printed by the count in each header, as its help page tells an agent to.
 fn hits(stdout: &str) -> Vec<Hit> {
     let mut lines = stdout.split('\n');
     let mut found = Vec::new();
@@ -393,7 +391,6 @@ fn a_conversation_whose_file_is_gone_is_still_recalled() {
         "chats/orders.bilbo-conversation.jsonl",
         &chat("C1", "Orders", &["the pump arrives on Monday"]),
     );
-    // Only a pass over the follows withdraws an entry whose file is gone.
     let follow = format!(
         "[[follow]]\npath = \"{}\"\nkind = \"conversation\"\n",
         sandbox.path("chats")
@@ -456,7 +453,6 @@ fn read_opens_with_the_caution_and_cite_and_tag_take_a_conversation() {
     assert_eq!(hits(&tagged.stdout).len(), 1, "{:?}", tagged.stderr);
 }
 
-/// Sessions and files, a note a person kept, and `query` run over each page.
 fn answers(sandbox: &Sandbox, query: &[&str]) -> Vec<Run> {
     ["1", "2", "3"]
         .iter()

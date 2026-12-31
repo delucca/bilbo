@@ -884,7 +884,6 @@ pub struct Docs {
     pub events: Events,
     pub commit_fault: Fault,
     pub pairs_asked: RefCell<Vec<(String, String)>>,
-    /// Documents deleted but still numbered, as a segment holds them until it is merged away.
     pub dead: Vec<u32>,
 }
 

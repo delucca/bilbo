@@ -16,7 +16,6 @@ impl<'a> Alone<'a> {
         Ok(view)
     }
 
-    /// For a caller that already holds the index's `bound`, so that it is not read again.
     pub(crate) fn within(
         inner: &'a dyn Lookup,
         kinds: &[String],

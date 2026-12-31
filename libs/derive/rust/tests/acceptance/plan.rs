@@ -836,11 +836,9 @@ fn an_entry_that_holds_a_charge_is_cut_wherever_it_stands() {
     assert!(!saw(&seen, "aaaa"));
 }
 
-/// The kind held back, and a word only its entries hold.
 const HELD: &str = "chat";
 const SECRET: &str = "zebrafish";
 
-/// Every derive feature on, an instruction for the kind held back, and one entry due of another.
 fn holding_a_kind_back() -> (World, Id) {
     let mut world = summarising();
     with_tags(&mut world);
@@ -861,7 +859,6 @@ fn least(world: &mut World) {
     world.summary.as_mut().expect("on").least.value = 0;
 }
 
-/// Matched by `derive.in` through a folder, a tag and its own reference.
 fn named_every_way(world: &mut World, entry: Id) {
     for value in ["a-folder", "tag:allotment", "its-reference"] {
         world.table.names.push((value.to_owned(), vec![entry]));
@@ -869,8 +866,6 @@ fn named_every_way(world: &mut World, entry: Id) {
     }
 }
 
-/// An entry to write notes of, and one whose notes are complete, so that its tags and its summary
-/// are what is left to ask.
 fn chats(world: &mut World) -> [Id; 2] {
     let unwritten = world.entry(HELD, &[&format!("the {SECRET} tank was cleaned")]);
     let written = world.entry(HELD, &[&format!("who feeds the {SECRET} on sunday")]);
@@ -894,7 +889,6 @@ fn answering() -> Script {
     })
 }
 
-/// The instructions of the requests that held the word.
 fn told(writer: &Script) -> Vec<&str> {
     writer
         .prompts
@@ -984,7 +978,6 @@ fn an_entry_of_a_kind_held_back_is_not_counted_as_named() {
     );
 }
 
-/// Takes the entry's reference out of `derive.in` and puts `value` there in its place.
 fn in_only_as(world: &mut World, entry: Id, value: &str) {
     unnamed(world, entry);
     world.table.names.push((value.to_owned(), vec![entry]));

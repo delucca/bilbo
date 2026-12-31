@@ -70,7 +70,6 @@ pub trait Reader: Sync {
     fn entry_labels(&self, _records: &[&[u8]]) -> Vec<String> {
         Vec::new()
     }
-    /// A fixed sentence `read` prints above the text; it never depends on a record.
     fn caution(&self) -> Option<&'static str> {
         None
     }

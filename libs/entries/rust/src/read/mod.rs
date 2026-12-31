@@ -159,7 +159,6 @@ pub struct Output {
     pub asked: RecordRange,
     pub body: Body,
     pub more: Option<RecordRange>,
-    /// The reader's sentence, for the caller to print first.
     pub caution: Option<&'static str>,
 }
 

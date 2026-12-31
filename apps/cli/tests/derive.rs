@@ -7975,8 +7975,6 @@ const ONLY_IN_THE_CHAT: [&str; 4] = [
     "120363041234567890",
 ];
 
-/// A session and a conversation, both finished. The conversation is named by `derive.in` through
-/// its folder, its tag and its own reference, it has an instruction, and every feature is on.
 fn with_a_chat(test: &str, url: &str, all: &str) -> (Sandbox, Id) {
     let sandbox = Sandbox::filled(test, false);
     sandbox.write(CHAT_FILE, CHAT.as_bytes());

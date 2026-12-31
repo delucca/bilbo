@@ -100,7 +100,6 @@ impl Tokens for Wide {
     }
 }
 
-/// `Lines`, with a sentence of its own for `read` to print first.
 struct Cautious;
 
 const CAUTION: &str = "strangers";
@@ -1137,7 +1136,6 @@ fn the_most_labels_a_reader_can_give_are_bounded_at_the_smallest_budget() {
     assert_eq!(lines(&output).1, [(257, "user: a note")]);
 }
 
-/// Each block's locator, text and newline as `read` prints them.
 fn cost(output: &Output) -> usize {
     blocks(output)
         .iter()
@@ -1200,7 +1198,6 @@ fn the_lines_of_an_outline_get_what_the_callers_caution_leaves() {
 
 #[test]
 fn the_budget_a_cut_names_holds_the_caution_and_prints_the_record_whole() {
-    // 52 characters: whole under 1000 tokens alone, and not beside the caution.
     let long: &'static str = "user: the whole of a long line that a page must cut.";
     assert_eq!(long.len(), 52);
     let shelf = cautious(&[&[long], &["user: new"]]);
@@ -1220,7 +1217,6 @@ fn a_reader_with_no_caution_spends_no_budget_on_one() {
         let page = run_with(&shelf, &reference, false, 400).expect("a page");
         (page.caution, blocks(&page).len())
     };
-    // A block is 194 tokens: two fit 400, and one beside the 145 of the caution.
     assert_eq!(printed(2), (None, 2));
     assert_eq!(printed(1), (Some(CAUTION), 1));
 }

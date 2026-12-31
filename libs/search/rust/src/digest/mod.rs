@@ -36,7 +36,6 @@ pub struct List<'a> {
     pub old_after: Option<Duration>,
     pub lists_belonging: bool,
     pub lists_parts: bool,
-    /// A row names its entry and quotes nothing of it, and no note or summary is looked up.
     pub names_only: bool,
 }
 
