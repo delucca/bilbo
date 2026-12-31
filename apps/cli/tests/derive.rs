@@ -7315,6 +7315,26 @@ fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
 }
 
 #[test]
+fn a_derive_run_that_serves_another_bilbos_pass_forgets_what_exclude_names() {
+    let _alone = alone();
+    let sandbox = Sandbox::filled("derive-excluded-again", false);
+    let first = sandbox.session(FIRST);
+    let provider = Provider::start(vec![answer(NOTE_TEXT)]);
+    let rule = format!("exclude = [{{ path = \"{}\" }}]\n", sandbox.path("notes"));
+    sandbox.configure(&only_ids(&provider.url(), &[first], &rule));
+    let flag = stores::layout(&sandbox.vars()).state.join("store.again");
+    fs::write(flag, b"1").expect("the flag");
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let forgot = format!("bilbo: forgot {}/", sandbox.path("notes"));
+    assert!(
+        run.stderr.iter().any(|line| line.starts_with(&forgot)),
+        "{:?}",
+        run.stderr
+    );
+}
+
+#[test]
 fn derive_sends_nothing_for_what_was_forgotten() {
     let _alone = alone();
     let sandbox = Sandbox::filled("derive-forgotten", false);
