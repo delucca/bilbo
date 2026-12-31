@@ -795,7 +795,12 @@ fn a_moved_entry_is_named_by_the_words_of_its_new_path_and_not_of_its_old() {
 
     let after = sandbox.run(&["recall", "--in", "greenhouse-plan", "--", "trellis"]);
     assert_eq!(after.code, 0, "{:?}", after.stderr);
-    assert_eq!(hits(&after.stdout)[0].reference, reference);
+    let moved = &hits(&after.stdout)[0];
+    assert_eq!(moved.reference, reference);
+    assert_eq!(
+        moved.extras,
+        [format!("file:{}", sandbox.path("notes/greenhouse-plan.md"))]
+    );
     let stale = sandbox.run(&["recall", "--in", "shed-plan", "--", "trellis"]);
     assert_eq!(stale.code, 1, "{}", stale.stdout);
     assert!(

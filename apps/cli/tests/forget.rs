@@ -403,6 +403,8 @@ fn a_forget_stopped_between_its_two_writes_is_finished_by_the_next() {
     let (hit, searched) = sandbox.searched(&["frontmatter"]);
     assert_eq!(hit.code, 0, "{:?}", hit.stderr);
     assert!(hit.stdout.contains("No frontmatter"), "{}", hit.stdout);
+    let header = hit.stdout.lines().next().expect("a header");
+    assert_eq!(header.split('\t').nth(2), Some(label.as_str()), "{header}");
     assert_eq!(searched, 1);
 
     sandbox.forget(id);

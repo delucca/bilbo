@@ -706,6 +706,19 @@ fn an_entry_the_store_cannot_read_back_is_left_out_and_the_rest_come() {
 }
 
 #[test]
+fn a_hit_that_shows_its_label_is_left_out_when_the_store_cannot_give_it() {
+    let mut log = Log::new();
+    log.put(1, "fenced", &[RELEASE]);
+    log.put(2, "fenced", &[RELEASE]);
+    log.put(3, "note", &[RELEASE]);
+    let index = index_of(&log);
+    log.meta_fails = Some(id(1));
+    let (output, _) = ask(&log, &index, &request("release checklist"));
+    assert_eq!(entries_of(&output), [id(2), id(3)]);
+    assert_eq!(output.left_out, 1);
+}
+
+#[test]
 fn left_out_hits_make_room_for_the_next_candidates() {
     let mut log = Log::new();
     log.put(1, "note", &[RELEASE]);

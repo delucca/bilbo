@@ -169,7 +169,7 @@ A file's row of `bilbo digest` carries the label already.
 
 ## Check that a file is kept
 
-This check is quick and can be wrong both ways, so read it as a hint and not as proof. Give a word the file holds, since with another word there may be no hit for the read that confirms it.
+This check is quick and can be wrong both ways, so read it as a hint and not as proof. Give a word the file holds, since with another word there may be no hit, and it is a hit's header that confirms it.
 
 ```sh
 resolved=$(realpath /home/me/vault/projects/greenhouse/order.md) || exit 1

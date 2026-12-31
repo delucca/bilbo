@@ -4,7 +4,7 @@ use bilbo_search::recall::hit::Hit;
 use bilbo_store::labels::CaptureLabel;
 
 use crate::console::body::body;
-use crate::console::message::{entry_ref, line, renders_as_written, shell_word};
+use crate::console::message::{self, entry_ref, renders_as_written, shell_word};
 use crate::console::theme::{Style, paint};
 use crate::console::view::View;
 
@@ -47,18 +47,14 @@ fn header(hit: &Hit, content: &str) -> Header {
 
 fn header_line(header: &Header, view: &View) -> String {
     let note = |text: &str| paint(view, Style::Note, text);
-    let capture = header
-        .capture
-        .as_ref()
-        .map(|label| note(&line(view, label.as_str())));
     let mut line = format!(
         "{} {}\t{}",
         note("==="),
         paint(view, Style::Name, &header.reference),
         note(&header.lines),
     );
-    if let Some(capture) = &capture {
-        line = format!("{line}\t{capture}");
+    if let Some(label) = &header.capture {
+        line = format!("{line}\t{}", note(&message::line(view, label.as_str())));
     }
     if let Some(kind) = &header.kind {
         line = format!("{line}\t{}", note(kind));
