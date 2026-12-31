@@ -393,10 +393,19 @@ fn a_conversation_whose_file_is_gone_is_still_recalled() {
         "chats/orders.bilbo-conversation.jsonl",
         &chat("C1", "Orders", &["the pump arrives on Monday"]),
     );
-    sandbox.keep();
-    fs::remove_file(sandbox.dir.join(GARDEN)).expect("the file is removed");
-    let run = sandbox.run(&["remember", &sandbox.path("chats"), "--kind", "conversation"]);
-    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    // Only a pass over the follows withdraws an entry whose file is gone.
+    let follow = format!(
+        "[[follow]]\npath = \"{}\"\nkind = \"conversation\"\n",
+        sandbox.path("chats")
+    );
+    fs::write(sandbox.dir.join("config/config.toml"), follow).expect("a follow");
+    for gone in [false, true] {
+        if gone {
+            fs::remove_file(sandbox.dir.join(GARDEN)).expect("the file is removed");
+        }
+        let run = sandbox.run(&["refresh"]);
+        assert_eq!((run.code, &run.stderr), (0, &Vec::new()), "gone: {gone}");
+    }
     assert!(sandbox.holds("mangueira"));
 }
 
