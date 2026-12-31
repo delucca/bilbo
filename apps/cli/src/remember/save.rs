@@ -135,9 +135,6 @@ pub fn save_with(
     var: &dyn Fn(&str) -> Option<OsString>,
     hook: &mut dyn FnMut(Saving),
 ) -> Result<Saved, Refusal> {
-    if let Some(reason) = ruled(&settings.exclude.value, &follow.path) {
-        return Ok(Saved::Excluded(reason));
-    }
     let config = &settings.config.value;
     let refusal = |reason: String, remedy: Remedy| Refusal {
         config: config.clone(),
@@ -162,6 +159,9 @@ pub fn save_with(
     let kind: Vec<_> = settings.kind.iter().map(|(key, _)| *key).collect();
     let current = settings::load(var, &edit::read_regular, &kind, &settings.group)
         .map_err(|error| refusal(error.to_string(), first_lines.clone()))?;
+    if let Some(reason) = ruled(&current.exclude.value, &follow.path) {
+        return Ok(Saved::Excluded(reason));
+    }
     if current.follow.value.iter().any(|declared| {
         fs::canonicalize(&declared.path).unwrap_or_else(|_| declared.path.clone()) == follow.path
     }) {
@@ -331,6 +331,31 @@ mod tests {
              /h/private/notes"
         );
         assert_eq!(fs::read_to_string(&config).expect("the file"), old);
+    }
+
+    #[test]
+    fn a_rule_written_while_a_save_waits_for_the_lock_is_heeded() {
+        let dir = std::env::temp_dir().join(format!("bilbo-save-late-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let config = dir.join("config.toml");
+        fs::write(&config, "follow = []\n").expect("a config");
+        let var = |name: &str| match name {
+            "BILBO_CONFIG" => Some(config.clone().into_os_string()),
+            "HOME" => Some("/h".into()),
+            _ => None,
+        };
+        let loaded =
+            settings::load(&var, &|path| fs::read(path), &crate::kind_keys(), &[]).expect("loads");
+        let ruled = "follow = []\n[[exclude]]\npath = \"/h/private\"\n";
+
+        let saved = save_with(&loaded, &follow("/h/private", None), &var, &mut |step| {
+            if step == super::Saving::Locking {
+                fs::write(&config, ruled).expect("a rule");
+            }
+        });
+
+        assert!(matches!(saved, Ok(Saved::Excluded(_))), "{saved:?}");
+        assert_eq!(fs::read_to_string(&config).expect("the file"), ruled);
     }
 
     #[test]

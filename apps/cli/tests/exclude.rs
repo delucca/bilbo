@@ -564,6 +564,64 @@ fn a_saved_page_from_an_excluded_file_is_refused() {
 }
 
 #[test]
+fn a_page_of_an_excluded_sessions_subagent_is_refused() {
+    let sandbox = Sandbox::new("exclude-page-subagent");
+    let (main, child) = session_files(&sandbox);
+    let main = main.to_str().expect("UTF-8");
+    sandbox.configure(&sandbox.rule(main));
+
+    let child = child.to_str().expect("UTF-8");
+    let run = sandbox.run(&["remember", child, "--origin", "doc:child"]);
+
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    let refused = format!("bilbo: refused doc:child: {}", sandbox.by_path(main));
+    assert_eq!(run.stderr, [refused]);
+}
+
+#[test]
+fn a_rule_on_a_packed_session_keeps_its_new_subagents_out() {
+    let sandbox = Sandbox::new("exclude-packed-parent");
+    let (main, child) = session_files(&sandbox);
+    let packed = main.with_extension("jsonl.zst");
+    fs::rename(&main, &packed).expect("packed");
+    let followed = format!(
+        "[[follow]]\npath = \"{}\"\nkind = \"session\"\n\n",
+        sandbox.path("home/.claude/projects").display()
+    );
+    let packed = packed.to_str().expect("UTF-8");
+    sandbox.config(&format!("{followed}{}", sandbox.rule(packed)));
+
+    let run = sandbox.refresh();
+
+    let excluded = format!("bilbo: excluded 2 files: {}", sandbox.by_path(packed));
+    assert!(said(&run, &excluded), "{:?}", run.stderr);
+    assert_eq!(sandbox.entry(&child), None);
+}
+
+#[test]
+fn a_rule_through_a_link_to_the_home_folder_forgets_nothing() {
+    let sandbox = Sandbox::new("exclude-home-link");
+    let held = sandbox.write("home/walnut.md", PUBLIC);
+    let kept = sandbox.run(&["remember", held.to_str().expect("UTF-8")]);
+    assert_eq!(kept.code, 0, "{:?}", kept.stderr);
+    symlink(sandbox.path("home"), sandbox.path("vault")).expect("a link to home");
+    sandbox.configure(&sandbox.rule("vault"));
+
+    let run = sandbox.run(&["refresh"]);
+
+    assert_ne!(run.code, 0, "{:?}", run.stderr);
+    assert!(
+        run.stderr
+            .iter()
+            .any(|line| line.contains("your whole home folder")),
+        "{:?}",
+        run.stderr
+    );
+    sandbox.configure("");
+    assert!(sandbox.entry(&held).is_some());
+}
+
+#[test]
 fn a_pass_run_again_for_another_bilbo_sweeps_too() {
     for verb in ["note", "tag", "reindex", "forget"] {
         let sandbox = Sandbox::new(&format!("exclude-again-{verb}"));
@@ -789,6 +847,25 @@ fn an_unreadable_folder_a_rule_names_is_excluded_and_not_refused() {
         sandbox.by_path("notes/private")
     );
     assert_eq!(run.stderr, [excluded]);
+}
+
+#[test]
+fn a_folder_a_rule_names_that_cannot_be_read_is_no_file_the_follow_shows() {
+    let sandbox = Sandbox::new("exclude-locked-alone");
+    let walnut = sandbox.write("notes/walnut.md", "# Walnut plan\n\nThe walnut bed.\n");
+    sandbox.configure(&sandbox.rule("notes/private"));
+    sandbox.refresh();
+    fs::remove_file(&walnut).expect("gone");
+    let private = sandbox.path("notes/private");
+    let mode = |mode| fs::set_permissions(&private, fs::Permissions::from_mode(mode));
+    mode(0o000).expect("a mode");
+
+    let run = sandbox.run(&["refresh"]);
+    mode(0o700).expect("a mode");
+
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let (found, _) = sandbox.recall("walnut");
+    assert_eq!(found.code, 0, "{:?} {:?}", run.stderr, found.stderr);
 }
 
 #[test]
