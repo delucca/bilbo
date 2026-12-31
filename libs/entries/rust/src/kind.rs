@@ -73,6 +73,22 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    pub name: String,
+    pub values: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fields {
+    Told(Vec<Field>),
+    /// `text` is the part that could not be told.
+    Untold {
+        reason: String,
+        text: String,
+    },
+}
+
 pub trait Kind {
     fn name(&self) -> &'static str;
     /// The entries under `target` this kind takes, in a stable order, one per label. `target` is
@@ -91,6 +107,10 @@ pub trait Kind {
     }
     fn keeps_identity(&self) -> bool {
         false
+    }
+    /// How the fields of a document are read; `None` for a kind whose documents have none.
+    fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
+        None
     }
 }
 

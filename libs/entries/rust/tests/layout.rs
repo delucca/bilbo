@@ -21,13 +21,14 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ),
     ("time", &["src/", "tests/"]),
     ("OffsetDateTime", &["src/conversation/file.rs"]),
+    ("granit_parser", &["src/markdown/"]),
     ("zstd", &["src/session/"]),
     ("bilbo_settings", &["src/", "tests/"]),
     ("bilbo_store", &["src/", "tests/"]),
 ];
 const CORE: &[&str] = &[
-    "cite", "day", "fake", "files", "follows", "forget", "kind", "read", "reader", "remember",
-    "tag", "tokens",
+    "cite", "day", "exclude", "fake", "files", "follows", "forget", "kind", "read", "reader",
+    "remember", "tag", "tokens",
 ];
 const ADAPTERS: &[&str] = &["conversation", "markdown", "note", "session"];
 const ROOTS: &[&str] = &["crate", "bilbo_entries"];

@@ -1,0 +1,422 @@
+//! What bilbo never keeps and never sends. The only code that judges with the rules.
+
+use std::io;
+use std::path::{Component, Path, PathBuf};
+
+use bilbo_settings::fault;
+
+use crate::files::Files;
+use crate::kind::{Claim, Fields, Kind};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    Path(PathBuf),
+    Field { name: String, values: Vec<String> },
+}
+
+/// The rules of a run, ready to judge with.
+#[derive(Debug, Default)]
+pub struct Rules {
+    paths: Vec<PathRule>,
+    fields: Vec<FieldRule>,
+}
+
+#[derive(Debug)]
+struct PathRule {
+    written: PathBuf,
+    resolved: PathBuf,
+    unfound: Option<String>,
+}
+
+#[derive(Debug)]
+struct FieldRule {
+    name: String,
+    folded: String,
+    /// Each as folded and as written.
+    values: Vec<(String, String)>,
+}
+
+/// For a caller with no rule. A static, since a temporary would not outlive a `Plan`.
+pub static NONE: Rules = Rules {
+    paths: Vec::new(),
+    fields: Vec::new(),
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Clear,
+    /// The words that name the rule.
+    Excluded(String),
+    /// Why nobody can say.
+    Untold(String),
+}
+
+fn fold(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+impl Rules {
+    #[must_use]
+    pub fn new(rules: &[Rule], files: &dyn Files) -> Rules {
+        let mut made = Rules::default();
+        for rule in rules {
+            match rule {
+                Rule::Path(written) => {
+                    let (resolved, unfound) = resolve(written, files);
+                    made.paths.push(PathRule {
+                        written: written.clone(),
+                        resolved,
+                        unfound,
+                    });
+                }
+                Rule::Field { name, values } => made.fields.push(FieldRule {
+                    folded: fold(name),
+                    name: name.clone(),
+                    values: values
+                        .iter()
+                        .map(|value| (fold(value), value.clone()))
+                        .collect(),
+                }),
+            }
+        }
+        made
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.fields.is_empty()
+    }
+
+    /// Each rule path that could not be looked at, with why.
+    pub fn unfound(&self) -> impl Iterator<Item = (&Path, &str)> {
+        self.paths.iter().filter_map(|rule| {
+            rule.unfound
+                .as_deref()
+                .map(|why| (rule.written.as_path(), why))
+        })
+    }
+
+    #[must_use]
+    pub fn path(&self, path: &Path) -> Verdict {
+        self.paths
+            .iter()
+            .find(|rule| path.starts_with(&rule.written) || path.starts_with(&rule.resolved))
+            .map_or(Verdict::Clear, |rule| {
+                Verdict::Excluded(format!("exclude names the path {}", rule.written.display()))
+            })
+    }
+
+    #[must_use]
+    pub fn claim(&self, claim: &Claim) -> Verdict {
+        std::iter::once(claim.label())
+            .chain(claim.files().iter().map(PathBuf::as_path))
+            .chain(claim.belongs_to())
+            .map(|path| self.path(path))
+            .find(|verdict| *verdict != Verdict::Clear)
+            .unwrap_or(Verdict::Clear)
+    }
+
+    /// Whether a document of this kind must be read to be judged.
+    #[must_use]
+    pub fn reads(&self, kind: &dyn Kind) -> bool {
+        !self.fields.is_empty() && kind.fields().is_some()
+    }
+
+    #[must_use]
+    pub fn document(&self, kind: &dyn Kind, bytes: &[u8]) -> Verdict {
+        let Some(read) = kind.fields().filter(|_| !self.fields.is_empty()) else {
+            return Verdict::Clear;
+        };
+        match read(bytes) {
+            Fields::Told(told) => {
+                for rule in &self.fields {
+                    let held = told
+                        .iter()
+                        .filter(|field| fold(&field.name) == rule.folded)
+                        .flat_map(|field| &field.values)
+                        .find_map(|value| {
+                            let value = fold(value);
+                            rule.values.iter().find(|(folded, _)| *folded == value)
+                        });
+                    if let Some((_, value)) = held {
+                        return Verdict::Excluded(format!(
+                            "exclude names the field {} with the value {value}",
+                            rule.name
+                        ));
+                    }
+                }
+                Verdict::Clear
+            }
+            Fields::Untold { reason, text } => {
+                let text = text.to_lowercase();
+                if self
+                    .fields
+                    .iter()
+                    .any(|rule| is_written(&text, &rule.folded))
+                {
+                    Verdict::Untold(reason)
+                } else {
+                    Verdict::Clear
+                }
+            }
+        }
+    }
+}
+
+/// Whether `text` holds the name as a key, with `:` or `=` since it may be no YAML. The bare word is
+/// not enough: a `---` can be a rule across a page.
+fn is_written(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let rest = &text[at + name.len()..];
+        rest.strip_prefix(['"', '\''])
+            .unwrap_or(rest)
+            .trim_start()
+            .starts_with([':', '='])
+    })
+}
+
+/// The path as the disk spells it, which is how a label spells it. What is not there stands on its
+/// nearest folder that is, so a rule can name a folder before it is made or mounted.
+fn resolve(path: &Path, files: &dyn Files) -> (PathBuf, Option<String>) {
+    for above in path.ancestors() {
+        match files.canonical(above) {
+            Ok(mut resolved) => {
+                let rest = path.strip_prefix(above).unwrap_or(Path::new(""));
+                let missing = !rest.as_os_str().is_empty();
+                for component in rest.components() {
+                    match component {
+                        Component::ParentDir => {
+                            resolved.pop();
+                        }
+                        Component::CurDir => {}
+                        other => resolved.push(other),
+                    }
+                }
+                return (resolved, missing.then(|| NOT_THERE.to_owned()));
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) => {}
+            Err(error) => return (path.to_path_buf(), Some(fault::words(&error))),
+        }
+    }
+    (path.to_path_buf(), Some(NOT_THERE.to_owned()))
+}
+
+const NOT_THERE: &str = "no such file or folder";
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{NONE, Rule, Rules, Verdict};
+    use crate::files::{Files, Memory};
+    use crate::kind::{Claim, Claims, Field, Fields, Kind, Proposal, Refusal};
+    use bilbo_store::id::Id;
+
+    /// A document of one `name=value` a line, or `?` and what could not be told.
+    struct Lines;
+
+    fn lines(bytes: &[u8]) -> Fields {
+        let text = String::from_utf8_lossy(bytes).into_owned();
+        if let Some(text) = text.strip_prefix('?') {
+            return Fields::Untold {
+                reason: "it cannot be told".into(),
+                text: text.into(),
+            };
+        }
+        Fields::Told(
+            text.lines()
+                .filter_map(|line| line.split_once('='))
+                .map(|(name, value)| Field {
+                    name: name.into(),
+                    values: vec![value.into()],
+                })
+                .collect(),
+        )
+    }
+
+    impl Kind for Lines {
+        fn name(&self) -> &'static str {
+            "lines"
+        }
+
+        fn claims(&self, _: &dyn Files, _: &Path) -> Claims {
+            Claims::default()
+        }
+
+        fn split(&self, bytes: &[u8]) -> Result<Vec<usize>, Refusal> {
+            Ok(vec![bytes.len()])
+        }
+
+        fn propose(&self, _: &Claim, _: &[u8], _: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+            Proposal::default()
+        }
+
+        fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
+            Some(lines)
+        }
+    }
+
+    fn paths(rules: &[&str], files: &Memory) -> Rules {
+        let rules: Vec<Rule> = rules.iter().map(|path| Rule::Path(path.into())).collect();
+        Rules::new(&rules, files)
+    }
+
+    fn field(name: &str, values: &[&str]) -> Rule {
+        Rule::Field {
+            name: name.into(),
+            values: values.iter().map(|&value| value.to_owned()).collect(),
+        }
+    }
+
+    fn excluded(rules: &Rules, path: &str) -> bool {
+        matches!(rules.path(Path::new(path)), Verdict::Excluded(_))
+    }
+
+    #[test]
+    fn a_path_rule_covers_whole_components_alone() {
+        let files = Memory::new().folder("/v/private").folder("/v/private-old");
+        let rules = paths(&["/v/private"], &files);
+        assert!(excluded(&rules, "/v/private"));
+        assert!(excluded(&rules, "/v/private/a.md"));
+        assert!(excluded(&rules, "/v/private/deep/a.md"));
+        assert!(!excluded(&rules, "/v/private-old/a.md"));
+        assert!(!excluded(&rules, "/v/a.md"));
+        assert_eq!(
+            rules.path(Path::new("/v/private/a.md")),
+            Verdict::Excluded("exclude names the path /v/private".into())
+        );
+        assert_eq!(rules.unfound().count(), 0);
+    }
+
+    #[test]
+    fn a_rule_through_a_link_covers_what_the_link_names() {
+        let files = Memory::new()
+            .folder("/disk/private")
+            .alias("/home/link", "/disk/private");
+        let rules = paths(&["/home/link"], &files);
+        assert!(excluded(&rules, "/disk/private/a.md"));
+        assert!(excluded(&rules, "/home/link/a.md"));
+        assert_eq!(
+            rules.path(Path::new("/disk/private/a.md")),
+            Verdict::Excluded("exclude names the path /home/link".into())
+        );
+    }
+
+    #[test]
+    fn a_rule_for_a_folder_that_is_not_there_still_covers_its_labels() {
+        let files = Memory::new().folder("/disk/v").alias("/home/v", "/disk/v");
+        let rules = paths(&["/home/v/later/private"], &files);
+        assert!(excluded(&rules, "/disk/v/later/private/a.md"));
+        assert_eq!(
+            rules.unfound().collect::<Vec<_>>(),
+            [(Path::new("/home/v/later/private"), "no such file or folder")]
+        );
+        let up = paths(&["/home/v/later/../private"], &files);
+        assert!(excluded(&up, "/disk/v/private/a.md"));
+    }
+
+    #[test]
+    fn a_rule_path_that_cannot_be_looked_at_is_kept_as_spelt_and_said() {
+        let files = Memory::new().denied("/locked/private");
+        let rules = paths(&["/locked/private"], &files);
+        assert!(excluded(&rules, "/locked/private/a.md"));
+        let said: Vec<(&Path, &str)> = rules.unfound().collect();
+        assert_eq!(said.len(), 1);
+        assert_ne!(said[0].1, "no such file or folder");
+    }
+
+    #[test]
+    fn no_rule_asks_the_disk_nothing_and_judges_everything_clear() {
+        let rules = Rules::new(&[], &Memory::new().denied("/"));
+        assert!(rules.is_empty());
+        assert!(NONE.is_empty());
+        assert!(!rules.reads(&Lines));
+        assert_eq!(rules.path(Path::new("/v/a")), Verdict::Clear);
+        assert_eq!(
+            rules.document(&Lines, b"sensitivity=restricted"),
+            Verdict::Clear
+        );
+    }
+
+    #[test]
+    fn a_claim_is_judged_by_its_label_its_files_and_what_it_belongs_to() {
+        let files = Memory::new();
+        let claim = Claim::file(PathBuf::from("/t/a"))
+            .or(PathBuf::from("/t/packed/a.z"))
+            .belonging_to(PathBuf::from("/t/parent/main"));
+        for rule in ["/t/a", "/t/packed/a.z", "/t/packed", "/t/parent"] {
+            assert!(
+                matches!(paths(&[rule], &files).claim(&claim), Verdict::Excluded(_)),
+                "{rule}"
+            );
+        }
+        assert_eq!(paths(&["/t/b"], &files).claim(&claim), Verdict::Clear);
+    }
+
+    #[test]
+    fn names_and_values_compare_without_case_or_space_and_are_said_as_written() {
+        let rules = Rules::new(
+            &[field("Sensitivity", &["secret", "Restricted"])],
+            &Memory::new(),
+        );
+        assert_eq!(
+            rules.document(&Lines, b" SENSITIVITY = rEstricted "),
+            Verdict::Excluded(
+                "exclude names the field Sensitivity with the value Restricted".into()
+            )
+        );
+        for clear in [
+            &b"sensitivity=public"[..],
+            b"other=restricted",
+            b"sensitivity=restricted data",
+        ] {
+            assert_eq!(rules.document(&Lines, clear), Verdict::Clear);
+        }
+    }
+
+    #[test]
+    fn a_document_that_cannot_be_told_is_doubted_only_when_it_writes_a_ruled_name() {
+        let rules = Rules::new(&[field("status", &["private"])], &Memory::new());
+        for doubted in [
+            "?status: x",
+            "?\"Status\" : x",
+            "?'status':",
+            "?a\nstatus\n: x",
+            "?status = 1",
+            "?\"status\"\n=1",
+        ] {
+            assert_eq!(
+                rules.document(&Lines, doubted.as_bytes()),
+                Verdict::Untold("it cannot be told".into()),
+                "{doubted}"
+            );
+        }
+        for clear in [
+            "?the prototype status of it",
+            "?statuses: 1",
+            "?status, x",
+            "?",
+        ] {
+            assert_eq!(
+                rules.document(&Lines, clear.as_bytes()),
+                Verdict::Clear,
+                "{clear}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_field_rule_reads_a_document() {
+        let files = Memory::new().folder("/v");
+        assert!(!paths(&["/v"], &files).reads(&Lines));
+        assert!(Rules::new(&[field("a", &["b"])], &files).reads(&Lines));
+        assert!(
+            !Rules::new(&[field("a", &["b"])], &files)
+                .reads(&crate::fake::Suffix::new("one", ".one"))
+        );
+    }
+}
