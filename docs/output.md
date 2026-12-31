@@ -64,6 +64,11 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | a follow saved whose folder could not be synced | `▲` on its own line, and the summary is `▲`; the exit code stays the run's own |
 | | a target that names a kind and no file of that kind is under it | `▲  nothing to keep: <kind> claims no file under <path>` by hand, exit 1; `○` for a follow of a pass |
 | | a pass whose follow's folder is not there | `○  skipped <path>: no such file or folder`, a note of the pass, exit 0 |
+| | files a rule of `exclude` names, and a rule path that is not there | `●  excluded <path>: <why>`, or `●  excluded <n> files: <why>`, one line a rule, and `●  exclude names <path>: <reason>` |
+| | a run by hand in which `exclude` left out everything claimed | `▲  nothing to keep: exclude leaves out <path>`, or `... every file under <folder>`, exit 1 |
+| | an entry a pass forgot under `exclude` | `●  forgot <path>: <why>`, with the command that keeps it again or prints what it held; it counts among the updated entries |
+| | a rule that is or holds a followed path | `■  exclude names the path <rule>, which is or holds the followed <follow>: take one of the two out of the config`, exit 1 |
+| | an entry the pass could not ask `exclude` about | `▲  cannot ask exclude of entry <id>: <reason>` |
 | | a target that cannot be read | `■  cannot read <path>: <reason>`, exit 1 |
 | | a file refused | `▲  refused <path>: <reason>` |
 | | a page kept (a URL, or a saved file with `--origin`) | the summary of an entry kept, `◆  remembered 1 entry`, with the line that says it was kept as a note, `●  kept <origin> as <id>`; `▲` when the run warned of its title or its headings, or the pair a keep of lines used could not be removed |
@@ -79,6 +84,8 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | no write and no trouble | `◇` |
 | | a call refused or failed, the run ended early, a replay dropped work or stopped part way, calls not logged, a close refused or failed | `▲`, and the exit code is the run's own (0 when only the log failed) |
 | | derive is off | `○  derive is off: <why>` |
+| | a ref on the command line that `exclude` names | `▲  <ref> is left out by exclude` |
+| | an answer dropped at the replay because `exclude` now names its entry | `▲  dropped a run kept for <id>: exclude leaves it out`, and the same with `the tags kept` and `the summary kept` |
 | `forget` | something forgotten / only what belonged / nothing new | `◆` / `◆` / `◇`; `▲` after a close refused or failed |
 | `tag` | tags changed / nothing changed | `◆` / `◇`; `▲` after a close refused or failed |
 | | no tag in the store | `○  no entry carries a tag`, exit 0 |
