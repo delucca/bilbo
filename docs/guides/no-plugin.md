@@ -101,7 +101,7 @@ Build the JSON with something that escapes the text, since a prompt can hold a q
 ```console
 $ bilbo recall what did we decide about the greenhouse glass
 bilbo: searched 35 entries
-=== 7H2D4F6GRN#r1-6	8 lines
+=== 7H2D4F6GRN#r1-6	8 lines	file:/home/me/vault/projects/greenhouse/order.md
 ---
 id: 01JC5Q3V7XKM4P8R7H2D4F6GRN
 ---
@@ -143,9 +143,9 @@ bilbo: see 'bilbo recall --help'
 
 ## Find the file behind a hit
 
-A hit's header holds a ref and no path.
+The header of a Markdown file's hit holds the path the file was last kept under, after `file:`. A page's has `url:<url>` or `doc:<name>` there. The header of a session's hit holds no path.
 
-`bilbo read` of the ref without its `#` part prints the entry's labels. For a Markdown file, the first, marked `(capture)`, is `file:` and the path the file was last kept under:
+For any hit, `bilbo read` of the ref without its `#` part prints the entry's labels. The first, marked `(capture)`, is the one a Markdown file's header holds:
 
 ```console
 $ bilbo read 7H2D4F6GRN
@@ -206,7 +206,7 @@ bilbo: searched 37 entries
 bilbo: --in kept 2 entries and left out none of the best 1
 ```
 
-To be sure, read the hit's entry with the ref up to its `#`, not the ref as the hit prints it, since a read of records prints no label. `bilbo read <the ref without its # part>` prints `label: file:<path> (capture)`, the path that entry was kept from.
+To be sure, read the hit's header: after the count of lines it holds `file:<path>`, the path that entry was kept from.
 
 This check is for a Markdown file: a session file can be kept under another file's label ([Packed sessions](../reference/commands.md#packed-sessions)).
 
@@ -250,7 +250,7 @@ records 1, raw bytes 81, stored bytes 335
 ## What you do not get
 
 - `remember` has no line for each file it kept.
-- `recall`'s header has no path and no date.
+- `recall`'s header has no date, and a path for a Markdown file alone.
 - Your agent gets no digest unless it runs `bilbo digest` itself: the plugin's hooks are written for Claude Code, Codex and Antigravity.
 - No reminder tells your agent to save notes after a compaction: the plugin's reminder is a `SessionStart` hook with the matcher `compact`.
 

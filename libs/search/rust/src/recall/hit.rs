@@ -4,6 +4,7 @@ use bilbo_entries::reader::{Passage, Reader};
 use bilbo_entries::tokens::Tokens;
 use bilbo_store::entries::{Entries, Generation, RecordRange};
 use bilbo_store::id::Id;
+use bilbo_store::labels::CaptureLabel;
 
 use crate::chunk::{self, Size};
 use crate::lookup::Found;
@@ -11,6 +12,7 @@ use crate::lookup::Found;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
     pub found: Found,
+    pub capture: Option<CaptureLabel>,
     pub preface: Option<String>,
     pub text: String,
     pub cut: bool,
@@ -21,6 +23,7 @@ pub struct Hit {
 
 struct Held {
     generation: Generation,
+    capture: Option<CaptureLabel>,
     passages: Vec<Passage>,
     preface: Option<String>,
 }
@@ -39,8 +42,14 @@ fn load(entries: &dyn Entries, reader: &dyn Reader, id: Id) -> Option<Held> {
         .read(id, generation, RecordRange { first: 1, count })
         .ok()?;
     let records: Vec<&[u8]> = records.iter().map(Vec::as_slice).collect();
+    let capture = if reader.appends_only() {
+        None
+    } else {
+        entries.meta(id).ok()??.labels.capture
+    };
     Some(Held {
         generation,
+        capture,
         passages: reader.passages(&records),
         preface: reader.preface(&records),
     })
@@ -88,6 +97,7 @@ impl<'a> Readback<'a> {
             return None;
         }
         Some(Hit {
+            capture: held.capture.clone(),
             preface: held.preface.clone(),
             text: chunk.text,
             cut: false,

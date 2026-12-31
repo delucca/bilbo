@@ -594,6 +594,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: None,
             text: "text".to_owned(),
             cut: false,

@@ -40,7 +40,11 @@ fn a_remembered_store_is_recalled_and_a_hits_ref_reads() {
         Some(10),
         "{header}"
     );
-    assert_eq!(fields.len(), 2, "no kind, no date: {header}");
+    assert_eq!(
+        fields[2..],
+        [capture_label_of(&scratch, reference).as_str()],
+        "the file's label, no kind, no date: {header}"
+    );
     assert!(
         !fields.iter().any(|field| field.starts_with("part ")),
         "the fixtures hold no record too long for a chunk: {header}"

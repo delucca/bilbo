@@ -203,6 +203,7 @@ mod tests {
     fn hit(entry: u8, first: u64, count: u64, part: u32, digest: u64, text: &str) -> Hit {
         Hit {
             found: found(entry, first, count, part, digest),
+            capture: None,
             preface: None,
             text: text.to_owned(),
             cut: false,

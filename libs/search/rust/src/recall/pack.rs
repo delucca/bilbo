@@ -34,7 +34,7 @@ impl Place {
 
     pub fn pack<E>(
         &mut self,
-        hits: impl Iterator<Item = Result<Hit, E>>,
+        mut hits: impl Iterator<Item = Result<Hit, E>>,
         tokens: &dyn Tokens,
         shown: &dyn Fn(&Hit) -> String,
         keep: &mut dyn FnMut(&Hit) -> bool,
@@ -44,10 +44,10 @@ impl Place {
         if self.ended {
             return Ok(packed);
         }
-        let mut hits = self.held.take().into_iter().map(Ok).chain(hits);
+        let mut waiting = self.held.take();
         let mut left = budget;
         while left > 0 {
-            let Some(next) = hits.next() else {
+            let Some(next) = waiting.take().map(Ok).or_else(|| hits.next()) else {
                 self.ended = true;
                 break;
             };
@@ -62,10 +62,16 @@ impl Place {
             }
             let whole = hit.clone();
             if !cut(&mut hit, tokens, shown, left) {
-                if left == budget {
-                    self.ended = true;
-                } else {
+                if left < budget {
                     self.held = Some(whole);
+                } else if whole.capture.is_some() {
+                    waiting = Some(Hit {
+                        capture: None,
+                        ..whole
+                    });
+                    continue;
+                } else {
+                    self.ended = true;
                 }
                 break;
             }
@@ -118,6 +124,7 @@ mod tests {
     use bilbo_entries::tokens::Tokens;
     use bilbo_store::entries::{Generation, RecordRange};
     use bilbo_store::id::Id;
+    use bilbo_store::labels::CaptureLabel;
 
     use super::{Hit, Place, pack};
     use crate::index::Extent;
@@ -144,6 +151,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: None,
             text: text.to_owned(),
             cut: false,
@@ -245,6 +253,47 @@ mod tests {
         );
         assert_eq!(texts(&unheaded), texts(&plain));
         assert!(unheaded[0].cut);
+    }
+
+    #[test]
+    fn a_label_that_leaves_no_room_for_text_in_a_whole_budget_is_left_out() {
+        let labelled = |text: &str| Hit {
+            capture: CaptureLabel::new("file:/a.md".to_owned()),
+            ..hit(text)
+        };
+        let shown = |hit: &Hit| {
+            let label = hit.capture.as_ref().map_or("", CaptureLabel::as_str);
+            format!("{label}{}", shown(hit))
+        };
+        let run = |place: &mut Place, hits: Vec<Hit>, budget: usize| {
+            let Ok(packed) = place.pack(
+                hits.into_iter().map(Ok::<Hit, Infallible>),
+                &Bytes,
+                &shown,
+                &mut |_| true,
+                budget,
+            );
+            packed
+        };
+        let fits = run(&mut Place::default(), vec![labelled("bbbb")], 15);
+        assert_eq!(texts(&fits), ["b"]);
+        assert!(fits[0].cut && fits[0].capture.is_some());
+        let bare = run(
+            &mut Place::default(),
+            vec![labelled("bbbb"), labelled("c")],
+            14,
+        );
+        assert_eq!(texts(&bare), ["bbbb"]);
+        assert!(!bare[0].cut && bare[0].capture.is_none());
+        let mut place = Place::default();
+        assert_eq!(
+            texts(&run(&mut place, vec![hit("aaaa"), labelled("bbbb")], 14)),
+            ["aaaa"]
+        );
+        assert!(place.holds() && !place.ended());
+        let next = run(&mut place, Vec::new(), 14);
+        assert_eq!(texts(&next), ["bbbb"]);
+        assert!(next[0].capture.is_none());
     }
 
     #[test]

@@ -3,7 +3,7 @@ Session started 2026-11-07 08:01 UTC:
 user: Thin the carrot rows.
 assistant: Done.
 === 2T6W9YB0DF#r1	1 line
-=== 01JC5Q3V7XKM4P8R2T6W9YB0DG#r8	4 lines	part 2/3
+=== 01JC5Q3V7XKM4P8R2T6W9YB0DG#r8	4 lines	file:/home/me/notes/garden.md	part 2/3
 ## Beds
 
 The north bed holds the carrots.

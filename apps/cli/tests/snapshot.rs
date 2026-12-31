@@ -1191,6 +1191,9 @@ fn recalled() -> bilbo_search::recall::Output {
             },
             digest: 0,
         },
+        capture: (kind == "markdown")
+            .then(|| "file:/home/me/notes/garden.md".to_owned())
+            .and_then(CaptureLabel::new),
         preface: preface.map(str::to_owned),
         text: text.to_owned(),
         cut,
@@ -1303,6 +1306,7 @@ fn recalled_with_notes() -> bilbo_search::recall::Output {
             },
             digest: 0,
         },
+        capture: None,
         preface: None,
         text: text.to_owned(),
         cut,
