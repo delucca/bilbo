@@ -13,7 +13,7 @@ use bilbo_store::segments::{Closed, Held, Options, Store};
 use super::disk::Disk;
 use super::excluded;
 use super::index::update;
-use super::messages::{for_person, moves, passed, refusals, stopped, withdrawals};
+use super::messages::{for_person, left, moves, passed, refusals, stopped, withdrawals};
 use super::view;
 use crate::console::closing::Closing;
 use crate::console::env::Env;
@@ -115,7 +115,7 @@ impl<'k> Pass<'k> {
             round.labelled,
             store,
         )?;
-        follows::keep_into(&self.planned, &Disk, store, &mut kept.outputs)
+        follows::keep_into(&self.planned, round.kinds, &Disk, store, &mut kept.outputs)
     }
 }
 
@@ -172,6 +172,7 @@ pub fn run(
         diagnostics.extend(moves(&kept.outputs));
         diagnostics.extend(withdrawals(&kept.outputs));
         diagnostics.extend(passed(&kept.outputs));
+        diagnostics.extend(left(&kept.outputs));
     }
     diagnostics.extend(closing.messages);
     Ok(outcome(
@@ -232,6 +233,7 @@ pub fn close(
                         lines.extend(moves(&kept.outputs));
                         lines.extend(withdrawals(&kept.outputs));
                         lines.extend(passed(&kept.outputs));
+                        lines.extend(left(&kept.outputs));
                         said.push((closing.messages.len(), lines));
                         closing.messages.push(again_line(&totals));
                         progress.kept += totals.kept();

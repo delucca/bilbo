@@ -354,6 +354,7 @@ fn remembered() -> Output {
         raw_bytes: 56789,
         stored_bytes: 12345,
         tagged: 0,
+        left_in_recall: 0,
     }
 }
 
@@ -1195,6 +1196,9 @@ fn recalled() -> bilbo_search::recall::Output {
             },
             digest: 0,
         },
+        capture: (kind == "markdown")
+            .then(|| "file:/home/me/notes/garden.md".to_owned())
+            .and_then(CaptureLabel::new),
         preface: preface.map(str::to_owned),
         text: text.to_owned(),
         cut,
@@ -1307,6 +1311,7 @@ fn recalled_with_notes() -> bilbo_search::recall::Output {
             },
             digest: 0,
         },
+        capture: None,
         preface: None,
         text: text.to_owned(),
         cut,
@@ -2608,6 +2613,7 @@ fn a_refusal_for_a_held_id_in_both_views() {
         raw_bytes: 0,
         stored_bytes: 0,
         tagged: 0,
+        left_in_recall: 0,
     };
     let said = bilbo_cli::remember::messages::refusals(&[output]);
     let lines = |view: &View| both(&said.iter().flat_map(|m| m.lines(view)).collect::<Vec<_>>());
@@ -2811,6 +2817,7 @@ fn summary_output(items: Vec<Item>, claimed: u64, sizes: (u64, u64, u64)) -> Out
         raw_bytes: sizes.1,
         stored_bytes: sizes.2,
         tagged: 0,
+        left_in_recall: 0,
     }
 }
 
@@ -2916,6 +2923,32 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
             files.asked()
         );
     }
+    let mut notes = nothing.clone();
+    notes.target = PathBuf::from("/bilbo-no-such-folder/notes");
+    notes.left_in_recall = 1240;
+    let mut vault = nothing.clone();
+    vault.target = PathBuf::from("/bilbo-no-such-folder/vault");
+    vault.left_in_recall = 1;
+    let left = [notes, vault];
+    let mut said = gone.messages.clone();
+    said.extend(bilbo_cli::remember::messages::left(&left));
+    let stale = bilbo_cli::remember::follows::outcome(
+        &Kept {
+            outputs: left.to_vec(),
+            ..Kept::default()
+        },
+        said,
+        gone.failed,
+    );
+    assert_eq!(
+        streams(&stale, &View::HUMAN),
+        include_str!("snapshots/refresh-left.human.ansi")
+    );
+    assert_eq!(
+        streams(&stale, &View::PLAIN),
+        include_str!("snapshots/refresh-left.txt")
+    );
+    assert_eq!(stale.exit_code(), 0);
     let unknown = [
         follow("/bilbo-no-such-folder/notes", None),
         follow("/", Some("pdf")),

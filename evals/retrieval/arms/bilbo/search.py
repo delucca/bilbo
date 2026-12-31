@@ -31,7 +31,7 @@ BILBO = "/usr/local/bin/bilbo"
 VARIANT_CONFIG = Path("/tmp/bilbo-question-words.toml")
 QUESTIONS = Path("/work/questions.jsonl")
 OUT = Path("/work/search.jsonl")
-HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d+)(?:-(\d+))?)\t(\d+) lines?(?:\t(?!cut(?:\t|$))([a-z]+))?(?:\tpart (\d+)/(\d+))?(\tcut)?$")
+HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d+)(?:-(\d+))?)\t(\d+) lines?(?:\t(?:(?!cut(?:\t|$))([a-z]+)|(?:file|url|doc):[^\t]+))?(?:\tpart (\d+)/(\d+))?(\tcut)?$")
 SEARCHED = re.compile(r"^bilbo: searched [\d,]+ entr(?:y|ies)$")
 PASSED_OVER = re.compile(r"^bilbo: passed over: .+$")
 TYPOS = re.compile(r"^bilbo: typos: (.+)$")
@@ -304,9 +304,12 @@ def loop():
 
 HEADER_TAKEN = [("", (None, None, False)), ("note", ("note", None, False)), ("part 1/2", (None, [0, 2], False)),
                 ("cut", (None, None, True)), ("note\tpart 1/2", ("note", [0, 2], False)), ("note\tcut", ("note", None, True)),
-                ("part 1/2\tcut", (None, [0, 2], True)), ("note\tpart 1/2\tcut", ("note", [0, 2], True))]
+                ("part 1/2\tcut", (None, [0, 2], True)), ("note\tpart 1/2\tcut", ("note", [0, 2], True)),
+                ("file:/a/the beds.md", (None, None, False)), ("url:https://example.org/beds\tcut", (None, None, True)),
+                ("doc:beds\tpart 1/2\tcut", (None, [0, 2], True))]
 HEADER_REFUSED = ["note\tcut\tpart 1/2\tcut", "part 1/2\tpart 2/2", "cut\tcut", "note\tnote", "cut\tpart 1/2",
-                  "part 1/2\tnote", "cut\tnote", "Note", "note\t", "note\tcut\tpart 1/2"]
+                  "part 1/2\tnote", "cut\tnote", "Note", "note\t", "note\tcut\tpart 1/2",
+                  "file:", "/a/beds.md", "file:/a/beds.md\tnote", "note\tfile:/a/beds.md", "cut\tfile:/a/beds.md"]
 
 
 def header_lines():

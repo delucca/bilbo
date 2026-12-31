@@ -796,7 +796,12 @@ fn a_moved_entry_is_named_by_the_words_of_its_new_path_and_not_of_its_old() {
 
     let after = sandbox.run(&["recall", "--in", "greenhouse-plan", "--", "trellis"]);
     assert_eq!(after.code, 0, "{:?}", after.stderr);
-    assert_eq!(hits(&after.stdout)[0].reference, reference);
+    let moved = &hits(&after.stdout)[0];
+    assert_eq!(moved.reference, reference);
+    assert_eq!(
+        moved.extras,
+        [format!("file:{}", sandbox.path("notes/greenhouse-plan.md"))]
+    );
     let stale = sandbox.run(&["recall", "--in", "shed-plan", "--", "trellis"]);
     assert_eq!(stale.code, 1, "{}", stale.stdout);
     assert!(
@@ -1829,6 +1834,72 @@ fn a_kind_narrows_the_hits_of_a_query_both_kinds_match() {
             found.len()
         );
     }
+}
+
+#[test]
+fn a_markdown_hits_header_carries_its_capture_label_and_no_other_does() {
+    let sandbox = with_notes("recall_label", 1).sandbox;
+    let run = sandbox.run(&["recall", "carrot", "rows", "garden"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let mut kinds = std::collections::BTreeSet::new();
+    for hit in hits(&run.stdout) {
+        let kind = meta_of(&sandbox, &hit).kind;
+        let labels: Vec<&String> = hit
+            .extras
+            .iter()
+            .filter(|extra| extra.contains(':'))
+            .collect();
+        if kind == "markdown" {
+            assert_eq!(hit.extras[0], capture_of(&sandbox, &hit));
+            assert_eq!(labels.len(), 1, "{:?}", hit.extras);
+        } else {
+            assert!(labels.is_empty(), "{kind}: {:?}", hit.extras);
+        }
+        kinds.insert(kind);
+    }
+    assert_eq!(
+        kinds.into_iter().collect::<Vec<_>>(),
+        ["markdown", "note", "session"]
+    );
+}
+
+#[test]
+fn a_markdown_files_name_never_breaks_its_hits_header() {
+    let sandbox = Sandbox::new("recall_label_escaped");
+    sandbox.write("notes/a\tb\n=== c.md", b"# Beds\n\nturnips\n");
+    sandbox.remember(&["notes"]);
+    let run = sandbox.run(&["recall", "turnips"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let found = hits(&run.stdout);
+    assert_eq!(found.len(), 1, "{}", run.stdout);
+    assert_eq!(
+        found[0].extras,
+        [format!("file:{}", sandbox.path("notes/a\\tb\\n=== c.md"))]
+    );
+}
+
+#[test]
+fn a_file_whose_path_fills_the_budget_is_still_a_hit() {
+    let sandbox = Sandbox::new("recall_label_long");
+    let folder: Vec<String> = (0..60).map(|n| format!("q{n}x7z{n}k")).collect();
+    let name = format!("notes/{}/beds.md", folder.join("/"));
+    sandbox.write(&name, b"# Beds\n\nturnips\n");
+    sandbox.remember(&["notes"]);
+    let label = format!("file:{}", sandbox.path(&name));
+    let whole = sandbox.run(&["recall", "turnips"]);
+    assert_eq!(hits(&whole.stdout)[0].extras, std::slice::from_ref(&label));
+    assert!(
+        Shared.count(&label) > 256,
+        "the label alone is over the room"
+    );
+    let small = sandbox.run_with(
+        &["recall", "--budget", "256", "turnips"],
+        &[("BILBO_RECALL_NOTES_BUDGET", "0")],
+    );
+    assert_eq!(small.code, 0, "{:?}", small.stderr);
+    let found = hits(&small.stdout);
+    assert!(found[0].extras.is_empty(), "{}", small.stdout);
+    assert_eq!(found[0].content, hits(&whole.stdout)[0].content);
 }
 
 #[test]
@@ -2977,26 +3048,6 @@ fn a_tag_no_entry_carries_is_said_and_nothing_is_searched() {
     );
 }
 
-const PAGE_ONE: &str = "\
-=== AS2KVMSCAF#r5-37\t16 lines\tpart 1/3\tcut\n\
-# Turnips\n\
-\n\
-turnips row 1 of the north bed is thinned and weeded.\n\
-turnips row 2 of the north bed is thinned and weeded.\n\
-turnips row 3 of the north bed is thinned and weeded.\n\
-turnips row 4 of the north bed is thinned and weeded.\n\
-turnips row 5 of the north bed is thinned and weeded.\n\
-turnips row 6 of the north bed is thinned and weeded.\n\
-turnips row 7 of the north bed is thinned and weeded.\n\
-turnips row 8 of the north bed is thinned and weeded.\n\
-turnips row 9 of the north bed is thinned and weeded.\n\
-turnips row 10 of the north bed is thinned and weeded.\n\
-turnips row 11 of the north bed is thinned and weeded.\n\
-turnips row 12 of the north bed is thinned and weeded.\n\
-turnips row 13 of the north bed is thinned and weeded.\n\
-turnips row 14 of the north bed is thinned and\n\
-";
-
 const SMALL_PAGE: [(&str, &str); 1] = [("BILBO_RECALL_NOTES_BUDGET", "0")];
 
 fn next_page(word: &str, page: usize) -> String {
@@ -3088,10 +3139,19 @@ fn the_last_line_of_a_page_that_goes_on_is_more() {
     fixed.remember(&["notes"]);
     let page = fixed.run_with(&["recall", "--budget", "256", "turnips"], &SMALL_PAGE);
     assert_eq!(page.code, 0, "{:?}", page.stderr);
-    assert_eq!(
-        page.stdout,
-        format!("{PAGE_ONE}more: bilbo recall --page 2 --budget 256 -- turnips\n")
+    let shown = hits_trailed(
+        &page.stdout,
+        "more: bilbo recall --page 2 --budget 256 -- turnips",
     );
+    assert_eq!(shown.len(), 1, "{}", page.stdout);
+    let hit = &shown[0];
+    assert_eq!(hit.reference, "AS2KVMSCAF#r5-37");
+    let label = format!("file:{}", fixed.path("notes/page-one.md"));
+    assert_eq!(hit.extras, [label.as_str(), "part 1/3", "cut"]);
+    let text = &note[note.find("# Turnips").expect("the heading")..];
+    assert!(text.starts_with(&hit.content), "{}", hit.content);
+    let cost = Shared.count(&hit.printed);
+    assert!((250..=256).contains(&cost), "{cost}: {}", hit.printed);
 }
 
 #[test]

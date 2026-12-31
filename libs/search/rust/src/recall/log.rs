@@ -145,6 +145,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: None,
             text: String::new(),
             cut,

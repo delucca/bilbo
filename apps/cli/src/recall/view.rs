@@ -1,9 +1,10 @@
 use bilbo_entries::read::refs::Locator;
 use bilbo_search::recall::Output;
 use bilbo_search::recall::hit::Hit;
+use bilbo_store::labels::CaptureLabel;
 
 use crate::console::body::body;
-use crate::console::message::{entry_ref, renders_as_written, shell_word};
+use crate::console::message::{self, entry_ref, renders_as_written, shell_word};
 use crate::console::theme::{Style, paint};
 use crate::console::view::View;
 
@@ -17,6 +18,7 @@ fn content(hit: &Hit) -> String {
 struct Header {
     reference: String,
     lines: String,
+    capture: Option<CaptureLabel>,
     kind: Option<String>,
     part: Option<String>,
     cut: bool,
@@ -32,6 +34,7 @@ fn header(hit: &Hit, content: &str) -> Header {
     Header {
         reference: format!("{entry}{locator}"),
         lines: format!("{lines} {}", if lines == 1 { "line" } else { "lines" }),
+        capture: hit.capture.clone(),
         kind: hit.apart.then(|| hit.found.kind.clone()),
         part: hit
             .found
@@ -50,6 +53,9 @@ fn header_line(header: &Header, view: &View) -> String {
         paint(view, Style::Name, &header.reference),
         note(&header.lines),
     );
+    if let Some(label) = &header.capture {
+        line = format!("{line}\t{}", note(&message::line(view, label.as_str())));
+    }
     if let Some(kind) = &header.kind {
         line = format!("{line}\t{}", note(kind));
     }
@@ -151,6 +157,7 @@ mod tests {
     use bilbo_search::recall::{Output, Stand};
     use bilbo_store::entries::{Generation, RecordRange};
     use bilbo_store::id::Id;
+    use bilbo_store::labels::CaptureLabel;
 
     use super::{Asked, hit, human, plain};
     use crate::console::view::View;
@@ -179,6 +186,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: preface.map(str::to_owned),
             text: text.to_owned(),
             cut,
@@ -332,6 +340,42 @@ mod tests {
             &Asked::default(),
         );
         assert_eq!(unpainted, hit(&apart(None, false)));
+    }
+
+    #[test]
+    fn a_hit_with_a_capture_label_carries_it_escaped_after_the_line_count() {
+        let labelled = |label: &str, part, cut| Hit {
+            capture: CaptureLabel::new(label.to_owned()),
+            ..made(4, 1, part, None, "a\nb", cut)
+        };
+        for label in [
+            "file:/home/me/notes/the beds.md",
+            "url:https://example.org/garden/beds",
+            "doc:beds",
+        ] {
+            assert_eq!(
+                hit(&labelled(label, None, false)),
+                format!("=== {SHORT}#r4\t2 lines\t{label}\na\nb\n")
+            );
+            assert_eq!(
+                hit(&labelled(label, Some((1, 3)), true)),
+                format!("=== {SHORT}#r4\t2 lines\t{label}\tpart 2/3\tcut\na\nb\n")
+            );
+        }
+        let hostile = labelled("file:/a\tb\n=== c\\d\u{1b}[2J\u{202e}.md", None, false);
+        assert_eq!(
+            hit(&hostile),
+            format!(
+                "=== {SHORT}#r4\t2 lines\tfile:/a\\tb\\n=== c\\d\\u{{1b}}[2J\u{202e}.md\na\nb\n"
+            )
+        );
+        assert_eq!(
+            human(&output(vec![hostile]), &View::HUMAN, &Asked::default()),
+            format!(
+                "\u{1b}[2m===\u{1b}[22m \u{1b}[1m{SHORT}#r4\u{1b}[22m\t\u{1b}[2m2 lines\u{1b}[22m\t\
+                 \u{1b}[2mfile:/a\\tb\\n=== c\\d\\u{{1b}}[2J\\u{{202e}}.md\u{1b}[22m\na\nb\n"
+            )
+        );
     }
 
     #[test]

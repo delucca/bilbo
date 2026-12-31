@@ -298,9 +298,10 @@ pack's size can end the answer before `pack.py` has its tokens.
 
 `search.py` and `check.py` parse what recall prints and stop on a line they do not know:
 
-- **A hit's header** is `=== <ref>\t<n> line(s)`, then a kind word such as `\tnote`, `\tpart k/m` and `\tcut` when
-  they apply. `<ref>` is `<id>#r<a>[-<b>]`, where `<id>` is the entry's short id (10 characters) or, when two
-  entries of a store end alike, its whole id (26 characters).
+- **A hit's header** is `=== <ref>\t<n> line(s)`, then a Markdown hit's capture label (`\tfile:<path>`, `\turl:<url>`
+  or `\tdoc:<name>`) or a kind word such as `\tnote`, `\tpart k/m` and `\tcut` when they apply. `<ref>` is
+  `<id>#r<a>[-<b>]`, where `<id>` is the entry's short id (10 characters) or, when two entries of a store end alike,
+  its whole id (26 characters).
 - **A hit's entry** is the row of `entries.jsonl` with that whole id, or the one row of the store whose id ends with
   the short one. A short ref that two rows of one store end with stops the search, since bilbo must have printed
   the whole id. A note's entry is the parent its first line names.

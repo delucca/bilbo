@@ -422,6 +422,7 @@ pub struct Log {
     pub entries: Vec<Held>,
     pub log: Vec<Change>,
     pub changes_fail: bool,
+    pub meta_fails: Option<Id>,
     pub reads: RefCell<Vec<Id>>,
     pub shorts: RefCell<Vec<usize>>,
     pub events: Events,
@@ -452,6 +453,7 @@ impl Log {
             entries: Vec::new(),
             log: Vec::new(),
             changes_fail: false,
+            meta_fails: None,
             reads: RefCell::new(Vec::new()),
             shorts: RefCell::new(Vec::new()),
             events: Events::default(),
@@ -635,6 +637,9 @@ impl Entries for Log {
     }
 
     fn meta(&self, id: Id) -> Result<Option<Meta>, StoreError> {
+        if self.meta_fails == Some(id) {
+            return Err(StoreError::Poisoned);
+        }
         Ok(self
             .entries
             .iter()

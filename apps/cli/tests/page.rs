@@ -439,7 +439,10 @@ fn a_pages_tags_stand_and_recall_in_the_tag_finds_it() {
         found.stderr
     );
     let short = &id[id.len() - 10..];
-    assert!(found.stdout.contains(short), "{}", found.stdout);
+    let header = found.stdout.lines().next().expect("a header");
+    let fields: Vec<&str> = header.split('\t').collect();
+    assert!(fields[0].starts_with(&format!("=== {short}#r")), "{header}");
+    assert_eq!(fields[2..], [format!("url:{COMPOST}")]);
 }
 
 fn usage_after(reason: &str) -> Vec<String> {

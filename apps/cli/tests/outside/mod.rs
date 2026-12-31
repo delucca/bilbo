@@ -129,6 +129,10 @@ pub const VALUES: &[(&str, &[&str])] = &[
         &["/home/me/notes/private/seeds.md", "/home/me/notes/private"],
     ),
     (
+        "refresh-left",
+        &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
+    ),
+    (
         "refresh-nothing",
         &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
     ),

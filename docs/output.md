@@ -64,6 +64,7 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | a follow saved whose folder could not be synced | `▲` on its own line, and the summary is `▲`; the exit code stays the run's own |
 | | a target that names a kind and no file of that kind is under it | `▲  nothing to keep: <kind> claims no file under <path>` by hand, exit 1; `○` for a follow of a pass |
 | | a pass whose follow's folder is not there | `○  skipped <path>: no such file or folder`, a note of the pass, exit 0 |
+| | a pass whose follow kept no file, with entries under it whose files are gone | `●  recall still gives <n> entries whose file is gone from <path>; a follow that keeps no file withdraws nothing`, beside the follow's own line, exit 0 |
 | | files a rule of `exclude` names, and a rule path that is not there | `●  excluded <path>: <why>`, or `●  excluded <n> files: <why>`, one line a rule, and `●  exclude names <path>: <reason>` |
 | | a run by hand in which `exclude` left out everything claimed | `▲  nothing to keep: exclude leaves out <path>`, or `... every file under <folder>`, exit 1 |
 | | an entry a pass forgot under `exclude` | `●  forgot <path>: <why>`, with the command that keeps it again or prints what it held; it counts among the updated entries |

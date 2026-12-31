@@ -222,6 +222,7 @@ mod tests {
             raw_bytes: 40,
             stored_bytes: 50,
             tagged: 0,
+            left_in_recall: 0,
         }
     }
 

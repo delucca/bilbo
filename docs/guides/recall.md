@@ -28,7 +28,7 @@ A small, made-up garden shows it. A folder of Markdown notes is followed, and th
 ```console
 $ bilbo recall what did we decide about the greenhouse glass
 bilbo: searched 35 entries
-=== 7H2D4F6GRN#r1-6	8 lines
+=== 7H2D4F6GRN#r1-6	8 lines	file:/home/me/vault/projects/greenhouse/order.md
 ---
 id: 01JC5Q3V7XKM4P8R7H2D4F6GRN
 ---
@@ -39,7 +39,7 @@ The glass for the greenhouse must be ordered before 15 January, or the supplier 
 
 ```
 
-The header holds a ref and no path. `bilbo read` of the ref, without its `#` part, prints the entry's labels, and the one marked `(capture)` is the file's path, here in `projects/greenhouse/` of the followed folder:
+The header holds a ref and the file's path, here in `projects/greenhouse/` of the followed folder. `bilbo read` of the ref, without its `#` part, prints what else the entry holds:
 
 ```console
 $ bilbo read 7H2D4F6GRN
@@ -61,7 +61,7 @@ A misspelt word still finds it. Two words are misspelt here, and standard error 
 $ bilbo recall grenhouse suplier
 bilbo: searched 35 entries
 bilbo: typos: grenhous as greenhous; suplier as supplier
-=== 7H2D4F6GRN#r1-6	8 lines
+=== 7H2D4F6GRN#r1-6	8 lines	file:/home/me/vault/projects/greenhouse/order.md
 ---
 id: 01JC5Q3V7XKM4P8R7H2D4F6GRN
 ---
@@ -94,12 +94,12 @@ A query bilbo reads as Portuguese can lose that language's function words. [The 
 
 ## Read a hit
 
-A hit starts with a header: `=== `, the ref, a tab and the number of lines. After the header come exactly as many lines as it says.
+A hit starts with a header: `=== `, the ref, a tab and the number of lines. A Markdown file's hit then has a tab and where the file is: `file:<path>`, or `url:<url>` or `doc:<name>` for a page. After the header come exactly as many lines as it says.
 
 ```console
 $ bilbo recall felt shed roof
 bilbo: searched 35 entries
-=== 5N3K8QW1ZX#r1-6	8 lines
+=== 5N3K8QW1ZX#r1-6	8 lines	file:/home/me/notes/shed-roof.md
 ---
 id: 01JC5Q3V7XKM4P8R5N3K8QW1ZX
 ---
@@ -191,7 +191,7 @@ Four endings exit 1, and their words are on standard error:
 
 The ranking looks at words and not at dates: nothing ranks an entry higher for being newer, so a newer note can rank below an older one that says the opposite.
 
-The header carries no path. For a Markdown file, `bilbo read` of the ref without its `#` part prints it on the `label:` line.
+The header of a session's hit carries no path. `bilbo read` of the ref without its `#` part prints it on the `label:` line.
 
 "Each query that reaches the store is logged in `queries.log` in the state folder", and the file "holds your questions".
 

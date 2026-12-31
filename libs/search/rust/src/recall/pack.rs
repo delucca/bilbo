@@ -52,6 +52,7 @@ impl Place {
                 break;
             };
             let mut hit = next?;
+            fit_label(&mut hit, tokens, shown, budget);
             let cost = tokens.count(&shown(&hit));
             if cost <= left {
                 if keep(&hit) {
@@ -91,6 +92,18 @@ pub fn pack<E>(
     Place::default().pack(hits, tokens, shown, keep, budget)
 }
 
+/// Leaves half of a whole budget to a hit's text, whatever the length of its label.
+fn fit_label(hit: &mut Hit, tokens: &dyn Tokens, shown: &dyn Fn(&Hit) -> String, budget: usize) {
+    if hit.capture.is_none() {
+        return;
+    }
+    let text = std::mem::take(&mut hit.text);
+    if tokens.count(&shown(hit)) > budget / 2 {
+        hit.capture = None;
+    }
+    hit.text = text;
+}
+
 fn cut(hit: &mut Hit, tokens: &dyn Tokens, shown: &dyn Fn(&Hit) -> String, left: usize) -> bool {
     hit.cut = true;
     let first_line = hit.text.find('\n').unwrap_or(hit.text.len());
@@ -118,6 +131,7 @@ mod tests {
     use bilbo_entries::tokens::Tokens;
     use bilbo_store::entries::{Generation, RecordRange};
     use bilbo_store::id::Id;
+    use bilbo_store::labels::CaptureLabel;
 
     use super::{Hit, Place, pack};
     use crate::index::Extent;
@@ -144,6 +158,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: None,
             text: text.to_owned(),
             cut: false,
@@ -245,6 +260,51 @@ mod tests {
         );
         assert_eq!(texts(&unheaded), texts(&plain));
         assert!(unheaded[0].cut);
+    }
+
+    #[test]
+    fn a_label_whose_header_takes_more_than_half_of_a_whole_budget_is_left_out() {
+        let labelled = |text: &str| Hit {
+            capture: CaptureLabel::new("file:/a.md".to_owned()),
+            ..hit(text)
+        };
+        let shown = |hit: &Hit| {
+            let label = hit.capture.as_ref().map_or("", CaptureLabel::as_str);
+            format!("{label}{}", shown(hit))
+        };
+        let run = |place: &mut Place, hits: Vec<Hit>, budget: usize| {
+            let Ok(packed) = place.pack(
+                hits.into_iter().map(Ok::<Hit, Infallible>),
+                &Bytes,
+                &shown,
+                &mut |_| true,
+                budget,
+            );
+            packed
+        };
+        let long = "b".repeat(30);
+
+        let half = run(&mut Place::default(), vec![labelled(&long)], 26);
+        assert_eq!(texts(&half), ["b".repeat(12)]);
+        assert!(half[0].cut && half[0].capture.is_some());
+
+        let over = run(&mut Place::default(), vec![labelled(&long)], 25);
+        assert_eq!(texts(&over), ["b".repeat(21)]);
+        assert!(over[0].cut && over[0].capture.is_none());
+
+        let whole = run(&mut Place::default(), vec![labelled("bbbb")], 25);
+        assert_eq!(texts(&whole), ["bbbb"]);
+        assert!(!whole[0].cut && whole[0].capture.is_none());
+
+        assert!(run(&mut Place::default(), vec![labelled("bbbb")], 4).is_empty());
+
+        let mut place = Place::default();
+        let first = run(&mut place, vec![hit(&"a".repeat(15)), labelled("bbbb")], 26);
+        assert_eq!(texts(&first), ["a".repeat(15)]);
+        assert!(place.holds() && !place.ended());
+        let next = run(&mut place, Vec::new(), 26);
+        assert_eq!(texts(&next), ["bbbb"]);
+        assert!(next[0].capture.is_some());
     }
 
     #[test]

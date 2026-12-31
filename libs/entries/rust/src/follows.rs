@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use bilbo_store::entries::{Capture, CaptureError, Captured, Entries};
+use bilbo_store::entries::{Capture, CaptureError, Captured, Entries, Head};
 use bilbo_store::id::Id;
-use bilbo_store::labels::Tags;
+use bilbo_store::labels::{CaptureLabel, Tags};
 
 use crate::exclude::Rules;
 use crate::files::{At, Files, Node, at};
@@ -56,16 +56,18 @@ pub fn plan<'k>(
 
 pub fn keep(
     planned: &[Planned<'_>],
+    kinds: &[Box<dyn Kind>],
     files: &dyn Files,
     entries: &mut dyn Entries,
 ) -> Result<Vec<Output>, Error> {
     let mut outputs = Vec::new();
-    keep_into(planned, files, entries, &mut outputs)?;
+    keep_into(planned, kinds, files, entries, &mut outputs)?;
     Ok(outputs)
 }
 
 pub fn keep_into(
     planned: &[Planned<'_>],
+    kinds: &[Box<dyn Kind>],
     files: &dyn Files,
     entries: &mut dyn Entries,
     outputs: &mut Vec<Output>,
@@ -89,7 +91,97 @@ pub fn keep_into(
     for (plan, output) in plans.into_iter().zip(outputs[start..].iter_mut()) {
         withdraw_gone(plan, output, &protected, files, entries)?;
     }
+    let left = |target: &Path, named: Option<&str>| -> Result<u64, Error> {
+        let kinds: Vec<&str> = kinds
+            .iter()
+            .filter(|kind| kind.withdraws_gone())
+            .map(|kind| kind.name())
+            .filter(|name| named.is_none_or(|named| named == *name))
+            .collect();
+        let gone = gone_under(target, &kinds, &BTreeSet::new(), &protected, files, entries)?;
+        Ok(gone.len() as u64)
+    };
+    for output in &mut outputs[start..] {
+        if !kept_a_file(output) {
+            output.left_in_recall = left(&output.target, output.kind.as_deref())?;
+        }
+    }
+    for planned in planned {
+        if let Planned::Missing(follow) = planned {
+            let target = resolved(&follow.path, files);
+            let left = left(&target, follow.kind.as_deref())?;
+            if left > 0 {
+                outputs.push(Output {
+                    target,
+                    kind: follow.kind.clone(),
+                    claimed: 0,
+                    items: Vec::new(),
+                    records: 0,
+                    raw_bytes: 0,
+                    stored_bytes: 0,
+                    tagged: 0,
+                    left_in_recall: left,
+                });
+            }
+        }
+    }
     Ok(())
+}
+
+fn kept_a_file(output: &Output) -> bool {
+    output
+        .items
+        .iter()
+        .any(|item| !matches!(item.outcome, Outcome::Refused(_) | Outcome::Excluded(_)))
+}
+
+/// Capture labels hold canonical paths, and a missing path has none of its own.
+fn resolved(path: &Path, files: &dyn Files) -> PathBuf {
+    path.ancestors()
+        .skip(1)
+        .find_map(|above| {
+            let folder = files.canonical(above).ok()?;
+            Some(folder.join(path.strip_prefix(above).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+fn gone_under(
+    target: &Path,
+    kinds: &[&str],
+    claimed: &BTreeSet<&OsStr>,
+    protected: &BTreeSet<Id>,
+    files: &dyn Files,
+    entries: &dyn Entries,
+) -> Result<Vec<(PathBuf, CaptureLabel, Head)>, Error> {
+    let mut gone = Vec::new();
+    let Some(part) = target.to_str().filter(|_| !kinds.is_empty()) else {
+        return Ok(gone);
+    };
+    for (id, label) in entries.captures_with(part)? {
+        let Some(path) = label.path() else {
+            continue;
+        };
+        if !path.starts_with(target)
+            || claimed.contains(path.as_os_str())
+            || protected.contains(&id)
+        {
+            continue;
+        }
+        if entries
+            .meta(id)?
+            .is_none_or(|meta| !kinds.contains(&meta.kind.as_str()))
+        {
+            continue;
+        }
+        let Some(head) = entries.by_capture(&label)?.filter(|head| head.records > 0) else {
+            continue;
+        };
+        if matches!(at(files, path), At::Nothing | At::Elsewhere(_)) {
+            gone.push((path.to_path_buf(), label, head));
+        }
+    }
+    Ok(gone)
 }
 
 fn withdraw_gone(
@@ -102,14 +194,7 @@ fn withdraw_gone(
     let Some(kind) = plan.kind.filter(|kind| kind.withdraws_gone()) else {
         return Ok(());
     };
-    let seen = output
-        .items
-        .iter()
-        .any(|item| !matches!(item.outcome, Outcome::Refused(_)));
-    let Some(target) = plan.target.to_str().filter(|_| seen) else {
-        return Ok(());
-    };
-    if !matches!(files.node(&plan.target), Ok(Node::Folder)) {
+    if !kept_a_file(output) || !matches!(files.node(&plan.target), Ok(Node::Folder)) {
         return Ok(());
     }
     let claimed: BTreeSet<&OsStr> = plan
@@ -117,32 +202,15 @@ fn withdraw_gone(
         .iter()
         .map(|claim| claim.label().as_os_str())
         .collect();
-    let mut gone = Vec::new();
-    for (id, label) in entries.captures_with(target)? {
-        let Some(path) = label.path() else {
-            continue;
-        };
-        if !path
-            .strip_prefix(&plan.target)
-            .is_ok_and(|rest| !rest.as_os_str().is_empty())
-            || claimed.contains(path.as_os_str())
-            || protected.contains(&id)
-        {
-            continue;
-        }
-        if entries
-            .meta(id)?
-            .is_none_or(|meta| meta.kind != kind.name())
-        {
-            continue;
-        }
-        let Some(head) = entries.by_capture(&label)?.filter(|head| head.records > 0) else {
-            continue;
-        };
-        if matches!(at(files, path), At::Nothing | At::Elsewhere(_)) {
-            gone.push((path.to_path_buf(), label, head));
-        }
-    }
+    let mut gone = gone_under(
+        &plan.target,
+        &[kind.name()],
+        &claimed,
+        protected,
+        files,
+        entries,
+    )?;
+    gone.retain(|(path, ..)| *path != plan.target);
     gone.sort_by(|a, b| {
         a.0.as_os_str()
             .as_encoded_bytes()

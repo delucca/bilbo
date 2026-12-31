@@ -66,7 +66,7 @@ fn pass(
     let paths: Vec<Follow> = paths.iter().map(|path| follow(path)).collect();
     let planned = follows::plan(&paths, &kinds, rules, files);
     let swept = sweep(rules, &kinds, &planned, files, &labelled, entries)?;
-    let outputs = follows::keep(&planned, files, entries)?;
+    let outputs = follows::keep(&planned, &kinds, files, entries)?;
     Ok((swept, outputs))
 }
 

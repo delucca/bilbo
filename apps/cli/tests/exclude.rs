@@ -301,6 +301,62 @@ fn a_rule_that_names_nothing_there_and_a_rule_over_a_follow_say_so() {
 }
 
 #[test]
+fn a_follow_left_with_no_file_withdraws_nothing_and_counts_no_forgotten_entry() {
+    let sandbox = Sandbox::new("exclude-left");
+    let walnut = sandbox.write("vault/walnut.md", RESTRICTED);
+    let secret = sandbox.write("vault/secret.md", PUBLIC);
+    let hazel = sandbox.write("vault/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");
+    sandbox.write("notes/beet.md", PUBLIC);
+    let vault = sandbox.path("vault");
+    let follows = format!(
+        "{}[[follow]]\npath = \"{}\"\nkind = \"markdown\"\n\n",
+        sandbox.follow(),
+        vault.display()
+    );
+    sandbox.config(&follows);
+    sandbox.refresh();
+    fs::remove_file(&secret).expect("gone");
+    fs::remove_file(&hazel).expect("gone");
+    let rules = format!("{}\n{FIELD}", sandbox.rule("vault/secret.md"));
+    sandbox.config(&format!("{follows}{rules}"));
+
+    let run = sandbox.refresh();
+    let left = format!(
+        "bilbo: recall still gives 1 entry whose file is gone from {}; a follow that keeps no file withdraws nothing",
+        vault.display()
+    );
+    assert!(said(&run, &left), "{:?}", run.stderr);
+    for file in [&walnut, &secret] {
+        let forgot = format!("bilbo: forgot {}: ", file.display());
+        assert!(
+            run.stderr.iter().any(|line| line.starts_with(&forgot)),
+            "{:?}",
+            run.stderr
+        );
+    }
+    assert!(
+        !run.stderr.iter().any(|line| line.contains("withdrew")),
+        "{:?}",
+        run.stderr
+    );
+    let (found, _) = sandbox.recall("hazel");
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+
+    let rules = format!("{rules}\n{}", sandbox.rule("vault/hazel.md"));
+    sandbox.config(&format!("{follows}{rules}"));
+    let run = sandbox.refresh();
+    assert!(
+        !run.stderr
+            .iter()
+            .any(|line| line.contains("recall still gives")),
+        "{:?}",
+        run.stderr
+    );
+    let (found, _) = sandbox.recall("hazel");
+    assert_eq!(found.code, 1, "{:?}", found.stdout);
+}
+
+#[test]
 fn an_excluded_file_named_by_hand_says_which_rule_named_it() {
     let sandbox = Sandbox::new("exclude-by-hand");
     let secret = sandbox.write("notes/private/walnut.md", PUBLIC);

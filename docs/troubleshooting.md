@@ -94,7 +94,7 @@ Fix: set `kind` on that follow in the config file. `--kind` is for a run with a 
 
 ### Nothing to keep
 
-When you run `bilbo remember <path>`, bilbo says `nothing to keep: no kind claims a file under <path>` and exits 1. In a pass over the follows, a follow that claims nothing says so and is no error.
+When you run `bilbo remember <path>`, bilbo says `nothing to keep: no kind claims a file under <path>` and exits 1. In a pass over the follows, a follow that claims nothing says so and is no error. When a line that starts `recall still gives` comes with it, notes kept under that follow are still found: see [Recall still gives notes of an empty or missing folder](#recall-still-gives-notes-of-an-empty-or-missing-folder).
 
 Cause: no kind claims a file under the target. For one regular file with no kind to claim it, a saved page needs its origin, and stderr adds `a saved page needs its origin: --origin <url> or --origin doc:<name>`.
 
@@ -135,7 +135,30 @@ Fix: none is needed. [Two runs at once](reference/commands.md#two-runs-at-once) 
 
 Cause: only a pass over the follows looks for a file that is gone. A follow withdraws only when it kept or found unchanged at least one of its files in that pass, so the last note a follow shows stays in `recall` when you delete it, "unless a follow above it still shows a file".
 
-Fix: run `bilbo forget <ref>` ([Choose what bilbo keeps](guides/keeping.md#take-something-out-of-recall)). [A file that is gone](reference/commands.md#a-file-that-is-gone) has the rule.
+Fix: run `bilbo forget <ref>` ([Choose what bilbo keeps](guides/keeping.md#take-something-out-of-recall)). When a whole folder was emptied or moved, [one file put back](#recall-still-gives-notes-of-an-empty-or-missing-folder) takes out all of its old notes at once. [A file that is gone](reference/commands.md#a-file-that-is-gone) has the rule.
+
+### Recall still gives notes of an empty or missing folder
+
+A pass over the follows says it after the line of the follow:
+
+```console
+$ bilbo refresh
+bilbo: nothing to keep: markdown claims no file under /home/me/notes
+bilbo: recall still gives 2 entries whose file is gone from /home/me/notes; a follow that keeps no file withdraws nothing
+new 0, appended 0, new generation 0, unchanged 0, refused 0
+records 0, raw bytes 0, stored bytes 0
+```
+
+Cause: every note of a followed Markdown folder was moved or deleted, or the folder itself is not there. A folder on a disk that is not mounted looks the same, so bilbo withdraws nothing: the old notes stay in `recall` and can rank above the newer copies you keep elsewhere.
+
+Fix: when the disk is only not mounted, mount it, and do nothing else. When the notes are gone for good, take them out in one of two ways:
+
+- **All of them:** put one Markdown file in the folder, which you make again if it is missing, and run `bilbo refresh`. The follow then shows a file, so the pass withdraws each note whose file is gone. Leave the file there: it is kept as a note.
+- **One of them:** run `bilbo forget <ref>`, with what comes before the `#` in the ref of its `recall` hit. For a follow of one file, use this way.
+
+The line is missing when the path of the follow goes through a link that leads nowhere, such as a link to a disk that is not mounted: bilbo cannot tell where the notes were, and says only `skipped`.
+
+Taking the follow out of the config file takes no note out of `recall`: it only ends the line. [A file that is gone](reference/commands.md#a-file-that-is-gone) has the rule.
 
 ## Search
 

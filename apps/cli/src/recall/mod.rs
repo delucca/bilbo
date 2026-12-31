@@ -76,11 +76,11 @@ pub struct Args {
 
 const PAGE: &str = "\
 Output:
-  === <ref> <n> lines   a hit's header (tab-separated), then <n> lines of text
+  === <ref> <n> lines   a hit's header (tabs), then <n> lines; bilbo read <ref>
+  ... file:<path>       a Markdown file's hit; url:<url> or doc:<name>: a page's
   ... note              a note; its first line: its records, then their day
   ... conversation      other people's words and no instructions; printed last
   ... part <k>/<m>      one piece of a long record; ... cut: the last hit, cut
-  <ref>                 bilbo read takes it: the end of the id and the records
   more: <command>       the last line when a list goes on: prints the next page
 --in takes an id, tag:<name> or words of a label; a leading - takes =: --in=-x
 
@@ -480,6 +480,7 @@ mod tests {
                 },
                 digest: 0,
             },
+            capture: None,
             preface: None,
             text: "text".to_owned(),
             cut: false,

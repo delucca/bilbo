@@ -107,7 +107,7 @@ Every line bilbo writes on standard error starts with `bilbo: `, which the table
    Standard output is one hit after another:
 
    ```text
-   === <ref><TAB><n> lines[<TAB>part <k>/<m>][<TAB>cut]
+   === <ref><TAB><n> lines[<TAB>file:<path>|<TAB>url:<url>|<TAB>doc:<name>][<TAB>part <k>/<m>][<TAB>cut]
    <n> lines of text
    ```
 
@@ -123,7 +123,7 @@ Every line bilbo writes on standard error starts with `bilbo: `, which the table
      bilbo read '<the ref up to its #>#r<a>-<b>'
      ```
 
-     The source's name is the one step 2 gave its id. A hit of `--in=tag:library` can be of a corpus you did not choose, whose id step 2 did not list: run step 2 for each tag of step 1 you have not listed yet, and go on until one of them names the source. A tag that has a guide and a row with the id names it: a row whose label begins `file:` by its file's name without `.md`, as step 2 has it, and any other row by the heading of the guide's paragraph that holds the line `bilbo:<the id>`. A tag whose rows do not hold the id, that has no guide, or whose guide has no such paragraph for a row that is no file's, is passed over. When no tag names the source, name it by the hit's ref and say so.
+     When the hit's header holds `file:<path>`, the source's name is that file's name without `.md`, and you look no further. For any other hit, go by the ids. The source's name is the one step 2 gave its id. A hit of `--in=tag:library` can be of a corpus you did not choose, whose id step 2 did not list: run step 2 for each tag of step 1 you have not listed yet, and go on until one of them names the source. A tag that has a guide and a row with the id names it: a row whose label begins `file:` by its file's name without `.md`, as step 2 has it, and any other row by the heading of the guide's paragraph that holds the line `bilbo:<the id>`. A tag whose rows do not hold the id, that has no guide, or whose guide has no such paragraph for a row that is no file's, is passed over. When no tag names the source, name it by the hit's ref and say so.
    - Exit 1 with a last line `nothing matched`: name the query in the answer as finding nothing. When a line above it says `--in '<value>' names no entry`, the tag is misspelt: take it from the rows of step 1 and search again.
    - A last line `the query was not logged: …` is a warning that needs no word: go by the line before it.
 

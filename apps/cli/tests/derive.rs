@@ -952,12 +952,20 @@ fn a_run_writes_notes_for_a_finished_entry() {
         .collect();
     let short = |id: Id| id.short().to_string();
     let markdown = sandbox.of_kind("markdown", false)[0];
+    let label = sandbox
+        .store()
+        .meta(markdown)
+        .expect("meta")
+        .expect("an entry")
+        .labels
+        .capture
+        .expect("a label");
     assert_eq!(
         headers,
         [
-            format!("=== {}#r1-21\t24 lines", short(markdown)),
+            format!("=== {}#r1-21\t24 lines\t{label}", short(markdown)),
             format!("=== {}#r3-20\t33 lines", short(parent)),
-            format!("=== {}#r26-27\t4 lines\tpart 2/2", short(markdown)),
+            format!("=== {}#r26-27\t4 lines\t{label}\tpart 2/2", short(markdown)),
             format!("=== {}#r5-22\t30 lines", short(sandbox.session("019a5b3c"))),
             format!(
                 "=== {}#r1\t2 lines\tnote",

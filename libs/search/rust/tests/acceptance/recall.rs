@@ -24,6 +24,7 @@ use bilbo_search::update::{self, Plan};
 use bilbo_search::work::Request as Work;
 use bilbo_store::entries::RecordRange;
 use bilbo_store::id::Id;
+use bilbo_store::labels::CaptureLabel;
 
 use crate::digest::counted;
 use crate::fakes::{
@@ -350,6 +351,38 @@ fn a_note_and_a_session_come_back_under_their_kinds() {
 }
 
 #[test]
+fn only_a_hit_of_a_kind_that_can_change_as_it_grows_carries_its_capture_label() {
+    let mut log = Log::new();
+    log.put(1, "fenced", &[RELEASE]);
+    log.put(2, "session", &[RELEASE]);
+    log.put(3, "note", &[RELEASE]);
+    log.put(4, "fenced", &[RELEASE]);
+    log.label(1, "file:/home/me/notes/release.md");
+    log.label(2, "file:/home/me/sessions/release.jsonl");
+    log.label(3, "derive:release");
+    let index = index_of(&log);
+    let (output, _) = ask(&log, &index, &request("release checklist"));
+    let mut found: Vec<(Id, Option<&str>)> = output
+        .hits
+        .iter()
+        .map(|hit| {
+            let label = hit.capture.as_ref().map(CaptureLabel::as_str);
+            (hit.found.entry, label)
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            (id(1), Some("file:/home/me/notes/release.md")),
+            (id(2), None),
+            (id(3), None),
+            (id(4), None),
+        ]
+    );
+}
+
+#[test]
 fn a_kind_narrows_the_hits_and_two_kinds_widen_them() {
     let mut log = Log::new();
     log.put(1, "note", &[RELEASE]);
@@ -669,6 +702,19 @@ fn an_entry_the_store_cannot_read_back_is_left_out_and_the_rest_come() {
     log.retouch(2, |held| held.damaged = true);
     let (output, _) = ask(&log, &index, &request("release checklist"));
     assert_eq!(entries_of(&output), [id(1), id(3)]);
+    assert_eq!(output.left_out, 1);
+}
+
+#[test]
+fn a_hit_that_shows_its_label_is_left_out_when_the_store_cannot_give_it() {
+    let mut log = Log::new();
+    log.put(1, "fenced", &[RELEASE]);
+    log.put(2, "fenced", &[RELEASE]);
+    log.put(3, "note", &[RELEASE]);
+    let index = index_of(&log);
+    log.meta_fails = Some(id(1));
+    let (output, _) = ask(&log, &index, &request("release checklist"));
+    assert_eq!(entries_of(&output), [id(2), id(3)]);
     assert_eq!(output.left_out, 1);
 }
 
