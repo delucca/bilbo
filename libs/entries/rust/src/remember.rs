@@ -950,15 +950,16 @@ fn gives_way(kind: &dyn Kind, holder: &Meta, file: &Path, files: &dyn Files) -> 
             let Ok(bytes) = kind.unpack(old, bytes) else {
                 return false;
             };
+            let proposed = |bytes: &[u8]| {
+                kind.propose(&Claim::file(old.to_path_buf()), bytes, &|_| None)
+                    .id
+            };
             let Ok(ends) = kind.split(&bytes) else {
-                return false;
+                return kind.keeps_identity() && proposed(&bytes).is_some_and(|id| id != holder.id);
             };
-            let Some(records) = bytes.get(..ends.last().copied().unwrap_or(0)) else {
-                return false;
-            };
-            kind.propose(&Claim::file(old.to_path_buf()), records, &|_| None)
-                .id
-                != Some(holder.id)
+            bytes
+                .get(..ends.last().copied().unwrap_or(0))
+                .is_some_and(|records| proposed(records) != Some(holder.id))
         }
     }
 }

@@ -315,13 +315,7 @@ pub const DIGEST_CONVERSATION_MOST: Key<usize> = Key {
         allowed: "a whole number from 0 to 100",
         doc: "The most conversations bilbo digest lists for a prompt; 0 turns that list off.",
     },
-    parse: |value| {
-        value
-            .integer()
-            .and_then(|count| usize::try_from(count).ok())
-            .filter(|count| (0..=100).contains(count))
-            .ok_or_else(|| value.refuse())
-    },
+    parse: DIGEST_NOTE_MOST.parse,
     show: ToString::to_string,
 };
 
@@ -333,12 +327,7 @@ pub const DIGEST_CONVERSATION_FLOOR: Key<f64> = Key {
         allowed: "a number from 0 to 1000",
         doc: "The lowest score a conversation's best passage may have for bilbo digest to list the conversation; 0 lists every conversation it took.",
     },
-    parse: |value| {
-        value
-            .decimal()
-            .filter(|floor| (0.0..=1000.0).contains(floor))
-            .ok_or_else(|| value.refuse())
-    },
+    parse: DIGEST_NOTE_FLOOR.parse,
     show: ToString::to_string,
 };
 

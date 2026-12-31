@@ -1,10 +1,7 @@
 use bilbo_entries::files::Memory;
-use bilbo_entries::forget::{Request as Forget, forget};
-use bilbo_entries::read::refs::Target;
 use bilbo_entries::remember::{Item, Met, Outcome, Run};
-use bilbo_store::id::Id;
 
-use crate::fakes::{FakeEntries, FakeKind, Write, id};
+use crate::fakes::{FakeEntries, FakeKind, Write, forgetting, id};
 use crate::{request, run};
 
 fn body(identity: u8, rest: &str) -> String {
@@ -26,14 +23,6 @@ fn outcomes(items: &[Item]) -> Vec<Outcome> {
 
 fn store() -> FakeEntries {
     FakeEntries::new().reading().belonging()
-}
-
-fn forgetting(entries: &mut FakeEntries, held: Id) {
-    let asked = Forget {
-        targets: vec![Target::Entry(held)],
-        listed: 5,
-    };
-    forget(&asked, &|_| Vec::new(), entries).expect("forgotten");
 }
 
 fn gate(held: u8) -> Outcome {

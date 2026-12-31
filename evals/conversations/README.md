@@ -13,7 +13,7 @@ The second command checks the script with a stand-in for bilbo, checks that ever
 
 ## What it counts
 
-Each question is asked with `recall.conversations_budget` at 1000, 2500 (the default) and 4000 tokens.
+Each question is asked with `recall.conversations_budget` at 1000 (the default), 2500 and 4000 tokens.
 
 | Number | A question counts when |
 |---|---|

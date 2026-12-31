@@ -61,7 +61,7 @@ files: 1 may bear on this prompt; bilbo read <ref> outlines it
 7H2D4F6GRN	file:/home/me/vault/projects/greenhouse/order.md	Greenhouse order
 ```
 
-The answer is one list for each kind that has a row, in the order files, sessions and notes, with the fields of a row apart by tabs.
+The answer is one list for each kind that has a row, in the order files, sessions, notes and conversations, with the fields of a row apart by tabs.
 
 A row of the files' list is the ref, the capture label and the title. The label is `file:` and the path for a file, and `url:` or `doc:` and no path for a page.
 

@@ -162,7 +162,7 @@ bilbo: passed over: 3 copies, 1 further part of a record
 
 ## Bound the answer
 
-The chunks have a room of 4,000 tokens by default, and the notes have one of 2,500. `--budget <tokens>` sets the chunks' room for one run, 256 at least, and no flag sets the notes' room. When no note matches, the chunks take the notes' room too, so `--budget` is not a cap on the whole answer. Conversations have a room of their own, 2,500 tokens by default, which `recall.conversations_budget` sets. The `more:` line counts in no room.
+The chunks have a room of 4,000 tokens by default, and the notes have one of 2,500. `--budget <tokens>` sets the chunks' room for one run, 256 at least, and no flag sets the notes' room. When no note matches, the chunks take the notes' room too, so `--budget` is not a cap on the whole answer. Conversations have a room of their own, 1,000 tokens by default, which `recall.conversations_budget` sets. The `more:` line counts in no room.
 
 `--page <n>` prints page `n` of the answer. A page after which a list goes on ends with one more line, which starts `more: ` and as a rule names the command for the next page. This is the last line of a page of a scoped search:
 

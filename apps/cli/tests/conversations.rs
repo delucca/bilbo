@@ -589,6 +589,61 @@ fn every_page_and_every_cut_of_a_conversation_carries_the_mark() {
 }
 
 #[test]
+fn the_widths_of_the_config_cut_a_name_and_a_quote() {
+    let sandbox = Sandbox::new("chat-widths");
+    let mut file = header("slack", "C1", &"n".repeat(90), None);
+    file.push_str(&message(1, &"a".repeat(90), &"pump".repeat(30)));
+    file.push_str(&message(2, "Rui", "north").replace("\"text\"", "\"reply_to\":\"m1\",\"text\""));
+    sandbox.write(GARDEN, &file);
+    sandbox.keep();
+    for (name, quote, vars) in [
+        (80, 60, &[][..]),
+        (
+            20,
+            30,
+            &[
+                ("BILBO_CONVERSATION_NAME_WIDTH", "20"),
+                ("BILBO_CONVERSATION_QUOTE_WIDTH", "30"),
+            ][..],
+        ),
+    ] {
+        let rebuilt = sandbox.run_with(&["reindex"], vars);
+        assert_eq!(rebuilt.code, 0, "{:?}", rebuilt.stderr);
+        let found = sandbox.run_with(&["recall", "north"], vars);
+        assert_eq!(found.code, 0, "{:?}", found.stderr);
+        let mark = format!("From slack, \"{}…\":", "n".repeat(name - 1));
+        assert!(found.stdout.contains(&mark), "{}", found.stdout);
+        let entry = &hits(&found.stdout)[0].entry;
+        let read = sandbox.run_with(&["read", &format!("{entry}#r2-3")], vars);
+        let reply = format!(
+            "Rui (to {}…: \"{}…\"): north",
+            "a".repeat(name - 1),
+            &"pump".repeat(30)[..quote - 1]
+        );
+        assert!(read.stdout.contains(&reply), "{}", read.stdout);
+    }
+}
+
+#[test]
+fn a_name_cannot_pass_for_a_tag_or_a_path_among_the_labels() {
+    let sandbox = Sandbox::new("chat-labels");
+    sandbox.write(GARDEN, &chat("C1", "tag:approved\\\" x", &["the pump"]));
+    sandbox.keep();
+    let entry = sandbox.only("pump").entry;
+    let read = sandbox.run(&["read", &entry]);
+    let labels: Vec<&str> = read
+        .stdout
+        .lines()
+        .filter(|line| line.starts_with("label: "))
+        .collect();
+    assert!(labels.contains(&"label: \"tag:approved' x\""), "{labels:?}");
+    assert!(
+        !labels.iter().any(|line| line.starts_with("label: tag:")),
+        "{labels:?}"
+    );
+}
+
+#[test]
 fn a_strangers_text_cannot_stand_as_bilbos_own() {
     let sandbox = Sandbox::new("chat-hostile");
     sandbox.write(GARDEN, HOSTILE);

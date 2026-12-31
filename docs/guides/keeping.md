@@ -19,7 +19,7 @@ $ bilbo config follow
 
 A `session` follow claims the tools' session files, and a `markdown` follow claims `.md` files. A `conversation` follow claims the files of [exported chats](#keep-chats-and-email-threads).
 
-A walk skips the hidden names and the symbolic links it finds. A file or folder you name yourself is taken as given, hidden or a link, and a `session` walk has one exception that the reference gives, in [What the walk skips](../reference/commands.md#what-the-walk-skips).
+A walk skips the hidden names and the symbolic links it finds. A file or folder you name yourself is taken as given, hidden or a link, except a hidden conversation file, which is never kept, and a `session` walk has one exception that the reference gives, in [What the walk skips](../reference/commands.md#what-the-walk-skips).
 
 ## Follow a folder
 
@@ -50,7 +50,7 @@ $ bilbo remember /home/me/conversations --kind conversation --follow
 
 Use this command and not a `[[follow]]` table written by hand, because a config file with one follow drops the default ones, and the command writes those first. `bilbo config follow` shows the result.
 
-`recall` prints conversations last, each marked as other people's words. `digest` lists them by day and name. No model gets them unless you name the kind in `derive.all`.
+`recall` prints conversations last, each marked as other people's words. `digest` lists them by day and name. `bilbo derive` sends them to no provider unless you name the kind in `derive.all`. What `recall` or `read` prints goes where your agent's context goes.
 
 The people in a chat did not ask to be kept. What bilbo has kept stays in its store, also after `bilbo forget`, so choose which chats you export.
 

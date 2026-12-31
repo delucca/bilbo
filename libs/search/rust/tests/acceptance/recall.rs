@@ -2983,6 +2983,26 @@ fn a_solo_kind_is_judged_among_its_own_hits() {
 }
 
 #[test]
+fn a_solo_hit_whose_short_id_another_entry_shares_is_marked() {
+    let mut first = [0u8; 16];
+    first[0] = 1;
+    first[15] = 5;
+    let mut second = first;
+    second[0] = 2;
+    let mut log = Log::new();
+    log.put_id(Id::from_bytes(first), CHAT, &["release checklist one"]);
+    log.put_id(Id::from_bytes(second), CHAT, &["release checklist two"]);
+    log.put(6, CHAT, &["release checklist three"]);
+    let index = index_of(&log);
+    let (output, ..) = passes(&log, &index, &with_solo("release checklist"));
+    assert_eq!(output.apart.len(), 3);
+    for hit in &output.apart {
+        let shares = hit.found.entry != id(6);
+        assert_eq!(hit.shared_short, shares, "{}", hit.found.entry);
+    }
+}
+
+#[test]
 fn a_solo_hit_that_is_gone_is_left_out() {
     let mut log = Log::new();
     log.put(21, "session", &[RELEASE]);

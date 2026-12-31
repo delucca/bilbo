@@ -11,7 +11,7 @@ You fix a bug, settle a design decision and track down a strange test failure. T
 bilbo keeps the sessions of Claude Code, Codex and Antigravity, the Markdown notes you choose and the pages you save as sources, in one store on your machine, and its plugin lets your agent search them. You talk to your agent as before: you rarely type a `bilbo` command yourself.
 
 - **Your agent finds what you already worked out.** Ask "didn't we fix this before?" and it searches the earlier sessions: what was asked, what was run and how it ended.
-- **A new session can start with pointers.** At its first prompt, your agent can get a short list of the files, sessions and notes that bear on it, before you ask for anything.
+- **A new session can start with pointers.** At its first prompt, your agent can get a short list of the files, sessions, notes and conversations that bear on it, before you ask for anything.
 - **One memory for three tools.** The sessions of Claude Code, Codex and Antigravity go into the same store, so a session in one can find what you did in another.
 - **Sessions outlive their files.** A session bilbo has kept stays searchable after its tool deletes the file.
 - **Notes are plain Markdown.** What your agent saves when you say "note this" is a file in your notes folder, and bilbo can search the Markdown notes you already keep.
@@ -39,7 +39,7 @@ You install bilbo and run `bilbo setup` once. The rest happens in the conversati
 | "Note this" or "save this as a decision" | Writes or updates a Markdown note in your notes folder, where a later session can find it |
 | "Remember this page", with a URL | Keeps the page as a source in the library |
 | "What do the docs say about X?" | Answers from the library's sources, and checks with `bilbo cite` that each quote is in the source it names |
-| Nothing: you start a session | Can get a short list of the files, sessions and notes that bear on your first prompt |
+| Nothing: you start a session | Can get a short list of the files, sessions, notes and conversations that bear on your first prompt |
 
 The first four rows are the plugin's four skills, `recall`, `note`, `remember` and `reference`: each row is what a skill tells your agent to do. The last row is the plugin's prompt hook. [What your agent does with bilbo](docs/guides/agents.md) has the detail.
 
@@ -89,8 +89,8 @@ Run `bilbo setup` again after you upgrade bilbo. `bilbo setup --remove` undoes s
 
 Plain text it can read and act on, at two moments:
 
-- **When it searches.** `bilbo recall` hands back the passages that match best, each with a ref. For a session, a passage is the exchange itself: what was asked, what the agent ran and how it ended. An answer is bounded, to 6,500 tokens by default, and your agent reads further from a ref with `bilbo read`. [Search with recall](docs/guides/recall.md#read-a-hit) shows a search and how to read a hit.
-- **At a session's first prompt.** The plugin's hook runs `bilbo digest`, and Claude Code, Codex or Antigravity can add what it prints to what your agent reads with the prompt: a short list of the files, sessions and notes that bear on it, a line each with its ref. A list comes only when something scores high enough, so a prompt that nothing bears on adds nothing. [The first prompt of a session](docs/guides/agents.md#the-first-prompt-of-a-session) shows the lists.
+- **When it searches.** `bilbo recall` hands back the passages that match best, each with a ref. For a session, a passage is the exchange itself: what was asked, what the agent ran and how it ended. An answer is bounded, to 7,500 tokens by default, and your agent reads further from a ref with `bilbo read`. [Search with recall](docs/guides/recall.md#read-a-hit) shows a search and how to read a hit.
+- **At a session's first prompt.** The plugin's hook runs `bilbo digest`, and Claude Code, Codex or Antigravity can add what it prints to what your agent reads with the prompt: a short list of the files, sessions, notes and conversations that bear on it, a line each with its ref. A list comes only when something scores high enough, so a prompt that nothing bears on adds nothing. [The first prompt of a session](docs/guides/agents.md#the-first-prompt-of-a-session) shows the lists.
 
 ## What it keeps and what it sends
 

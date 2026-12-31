@@ -640,18 +640,16 @@ fn judge(
     let Some(parent) = Parent::of(ports.entries, id)? else {
         return Ok(None);
     };
-    let held = gate.held(&parent.kind);
-    if held.is_none()
-        && !rules.section.all.value.is_empty()
+    if let Some(state) = gate.held(&parent.kind) {
+        return Ok(Some(Judged::plain(Found::State(state))));
+    }
+    if !rules.section.all.value.is_empty()
         && (standings.named.contains(&id) || gate.all_names(&parent.kind))
     {
         counted.named += 1;
         if standings.left_out.contains(&id) {
             counted.left_out += 1;
         }
-    }
-    if let Some(state) = held {
-        return Ok(Some(Judged::plain(Found::State(state))));
     }
     let instruction = rules
         .instructions

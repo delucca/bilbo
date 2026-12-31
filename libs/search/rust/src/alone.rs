@@ -11,9 +11,7 @@ pub struct Alone<'a> {
 
 impl<'a> Alone<'a> {
     pub fn new(inner: &'a dyn Lookup, kinds: &[String]) -> Result<Alone<'a>, IndexError> {
-        let mut view = Alone::within(inner, kinds, 0)?;
-        view.totals.bound = inner.totals()?.bound;
-        Ok(view)
+        Alone::within(inner, kinds, inner.totals()?.bound)
     }
 
     pub(crate) fn within(

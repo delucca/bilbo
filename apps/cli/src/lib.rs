@@ -2043,7 +2043,7 @@ mod tests {
         assert!((by(3).floor - 6.0).abs() < f64::EPSILON);
         let names_only: Vec<bool> = shelves.iter().map(|shelf| shelf.list.names_only).collect();
         assert_eq!(names_only, [false, false, false, true]);
-        assert!(by(3).line.is_none());
+        assert!(by(3).line.is_none() && by(3).lists_belonging && by(3).lists_parts);
         assert!((by(0).floor - 2.5).abs() < f64::EPSILON);
         assert!((by(1).floor - 4.0).abs() < f64::EPSILON);
         assert!((by(2).floor - 9.0).abs() < f64::EPSILON);

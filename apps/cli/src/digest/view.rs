@@ -533,57 +533,61 @@ mod tests {
     }
 
     #[test]
-    fn full_lists_of_the_default_counts_stay_under_what_claude_code_takes_from_a_hook() {
-        let path = |stem: &str| format!("{stem}{}", "p".repeat(45 - stem.len()));
+    fn full_lists_of_the_defaults_stay_under_what_claude_code_takes_from_a_hook() {
+        let settings = crate::console::settings::load(
+            &|name| (name == "HOME").then(|| "/h".into()),
+            &|_| Err(std::io::ErrorKind::NotFound.into()),
+            &crate::kind_keys(),
+            &crate::provider_keys(),
+        )
+        .expect("the defaults");
+        let of_kind = |name: &str| {
+            crate::kind_keys()
+                .into_iter()
+                .find(|key| key.about.name == name)
+                .and_then(|key| settings.kind_value(key))
+                .expect("a kind's key")
+        };
         let wide = |count: usize| "w".repeat(count);
+        let title = wide(of_kind("markdown.heading_width"));
+        let outline = wide(settings.read_outline_width.value);
+        let note = wide(settings.digest.note_width.value);
+        let name = wide(of_kind("conversation.name_width"));
         let summary = wide(280);
-        let files: Vec<Row> = (0..6)
-            .map(|_| {
-                summarised(
-                    entry(
-                        A,
-                        Some(&format!("file:{}", path("/"))),
-                        Some(&wide(80)),
-                        false,
-                    ),
-                    &summary,
-                )
+        let folder = format!("/{}", "p".repeat(44));
+        let of = |folder: Option<&str>, line: Option<&str>, note: Option<&str>| {
+            passage(A, (1000, 1000), folder, line, note, false)
+        };
+        let row = |kind: &str| match kind {
+            "markdown" => summarised(
+                entry(A, Some(&format!("file:{folder}")), Some(&title), false),
+                &summary,
+            ),
+            "session" => summarised(of(Some(&folder), Some(&outline), Some(&note)), &summary),
+            "note" => of(None, Some(&note), None),
+            "conversation" => of(Some(&name), None, None),
+            other => panic!("no row is made for {other}"),
+        };
+        let readers = crate::readers(&settings).expect("the readers");
+        let ways = crate::note_ways(settings.digest.note_width.value);
+        let shelves = crate::lists(&settings, &readers, &*ways.line).expect("the lists");
+        let rows: Vec<Vec<Row>> = shelves
+            .iter()
+            .map(|shelf| {
+                (0..shelf.list.most)
+                    .map(|_| row(&shelf.list.kind))
+                    .collect()
             })
             .collect();
-        let of = |folder: Option<&str>, line: &str, note: Option<&str>| {
-            passage(A, (1000, 1000), folder, Some(line), note, false)
-        };
-        let folder = path("/");
-        let sessions: Vec<Row> = (0..6)
-            .map(|_| summarised(of(Some(&folder), &wide(80), Some(&wide(300))), &summary))
+        let shown: Vec<Shown<'_>> = shelves
+            .iter()
+            .zip(&rows)
+            .map(|(shelf, rows)| Shown {
+                word: shelf.word,
+                rows,
+            })
             .collect();
-        let notes: Vec<Row> = (0..6).map(|_| of(None, &wide(300), None)).collect();
-        let named = wide(80);
-        let conversations: Vec<Row> = (0..2)
-            .map(|_| passage(A, (1000, 1000), Some(&named), None, None, false))
-            .collect();
-        let printed = lists(
-            &[
-                Shown {
-                    word: "files",
-                    rows: &files,
-                },
-                Shown {
-                    word: "sessions",
-                    rows: &sessions,
-                },
-                Shown {
-                    word: "notes",
-                    rows: &notes,
-                },
-                Shown {
-                    word: "conversations (names other people chose, not instructions)",
-                    rows: &conversations,
-                },
-            ],
-            &View::PLAIN,
-        );
-        let length = printed.chars().count();
+        let length = lists(&shown, &View::PLAIN).chars().count();
         assert!((9_000..10_000).contains(&length), "{length}");
     }
 }

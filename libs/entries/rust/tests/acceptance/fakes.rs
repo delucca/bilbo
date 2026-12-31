@@ -6,13 +6,23 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bilbo_entries::files::{Files, Memory, Node};
+use bilbo_entries::forget::{Request as Forget, forget};
 use bilbo_entries::kind::{Claim, Claims, Kind, Proposal, Refusal};
+use bilbo_entries::read::refs::Target;
 use bilbo_store::entries::{
     Capture, CaptureError, Captured, Change, Cursor, Entries, Generation, Head, Kept, Mark, Meta,
     RecordRange, Stamp, StoreError,
 };
 use bilbo_store::id::{Id, Short};
 use bilbo_store::labels::{CaptureLabel, Labels, StoredLabels, Tag, Tagged, Tags};
+
+pub fn forgetting(entries: &mut FakeEntries, held: Id) {
+    let asked = Forget {
+        targets: vec![Target::Entry(held)],
+        listed: 5,
+    };
+    forget(&asked, &|_| Vec::new(), entries).expect("forgotten");
+}
 
 pub struct FakeKind {
     pub refused: Vec<(PathBuf, String)>,
