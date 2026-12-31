@@ -521,24 +521,15 @@ fn keep_files(
     };
     let mut config = false;
     if follow && !closing.failed {
-        if let Some(rule) = round.rules.over(&plan.target) {
-            // Saved, it would stop every later pass.
-            closing.messages.push(Message::warning(&format!(
-                "not saved as a follow: exclude names the path {}, which is or holds {}",
-                rule.display(),
-                plan.target.display()
-            )));
-        } else {
-            let follow = Follow {
-                path: plan.target.clone(),
-                kind: plan.kind.map(|kind| kind.name().to_owned()),
-            };
-            match save::save(settings, &follow, &|name| (env.var)(name)) {
-                Ok(saved) => closing.messages.push(saved.message()),
-                Err(refusal) => {
-                    closing.messages.push(refusal.message());
-                    config = true;
-                }
+        let follow = Follow {
+            path: plan.target.clone(),
+            kind: plan.kind.map(|kind| kind.name().to_owned()),
+        };
+        match save::save(settings, &follow, &|name| (env.var)(name)) {
+            Ok(saved) => closing.messages.push(saved.message()),
+            Err(refusal) => {
+                closing.messages.push(refusal.message());
+                config = true;
             }
         }
     }

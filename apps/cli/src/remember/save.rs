@@ -2,6 +2,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use bilbo_entries::exclude::{Rule, Rules};
+use bilbo_entries::files::Files;
 use bilbo_entries::follows::Follow;
 use bilbo_settings::edit;
 use bilbo_settings::folder;
@@ -10,6 +12,7 @@ use bilbo_settings::key::{Origin, quote};
 use crate::console::message::{Detail, Message, sanitize};
 use crate::console::settings::{self, Settings};
 use crate::console::theme::Mark;
+use crate::remember::disk::Disk;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Saved {
@@ -21,6 +24,8 @@ pub enum Saved {
         unsynced: Option<String>,
     },
     Already(PathBuf),
+    /// Why: saved, the follow would stop every later pass.
+    Excluded(String),
 }
 
 impl Saved {
@@ -45,8 +50,30 @@ impl Saved {
             Self::Already(path) => {
                 Message::same(&format!("{} is followed already", path.display()))
             }
+            Self::Excluded(reason) => Message::warning(&format!("not saved as a follow: {reason}")),
         }
     }
+}
+
+/// Why a follow of `target` is not saved: a path rule names it, or a folder above it.
+#[must_use]
+pub fn ruled(exclude: &[Rule], target: &Path) -> Option<String> {
+    if exclude.is_empty() {
+        return None;
+    }
+    let rules = Rules::new(exclude, &Disk);
+    [Some(target.to_path_buf()), Disk.canonical(target).ok()]
+        .into_iter()
+        .flatten()
+        .find_map(|path| {
+            rules.over(&path).map(|rule| {
+                format!(
+                    "exclude names the path {}, which is or holds {}",
+                    rule.display(),
+                    target.display()
+                )
+            })
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +135,9 @@ pub fn save_with(
     var: &dyn Fn(&str) -> Option<OsString>,
     hook: &mut dyn FnMut(Saving),
 ) -> Result<Saved, Refusal> {
+    if let Some(reason) = ruled(&settings.exclude.value, &follow.path) {
+        return Ok(Saved::Excluded(reason));
+    }
     let config = &settings.config.value;
     let refusal = |reason: String, remedy: Remedy| Refusal {
         config: config.clone(),
@@ -270,6 +300,37 @@ mod tests {
         let text = fs::read_to_string(&config).expect("the file");
         let defaults = "[[follow]]\npath = \"/h/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.codex/sessions\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n";
         assert_eq!(text, format!("{old}\n{defaults}{}", table(&added)));
+    }
+
+    #[test]
+    fn a_follow_a_path_rule_names_is_not_saved() {
+        let dir = std::env::temp_dir().join(format!("bilbo-save-ruled-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let config = dir.join("config.toml");
+        let old = "follow = []\n[[exclude]]\npath = \"/h/private\"\n";
+        fs::write(&config, old).expect("a config");
+        let var = |name: &str| match name {
+            "BILBO_CONFIG" => Some(config.clone().into_os_string()),
+            "HOME" => Some("/h".into()),
+            _ => None,
+        };
+        let loaded =
+            settings::load(&var, &|path| fs::read(path), &crate::kind_keys(), &[]).expect("loads");
+
+        let saved = save_with(
+            &loaded,
+            &follow("/h/private/notes", None),
+            &var,
+            &mut |_| {},
+        );
+
+        let saved = saved.expect("an answer");
+        assert_eq!(
+            saved.message().text,
+            "not saved as a follow: exclude names the path /h/private, which is or holds \
+             /h/private/notes"
+        );
+        assert_eq!(fs::read_to_string(&config).expect("the file"), old);
     }
 
     #[test]

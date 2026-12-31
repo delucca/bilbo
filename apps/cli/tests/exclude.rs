@@ -563,6 +563,61 @@ fn setup_and_follow_leave_exclude_tables_as_they_were() {
 }
 
 #[test]
+fn a_contradiction_at_close_leaves_what_the_verb_did_standing() {
+    for verb in ["forget", "follow"] {
+        let sandbox = Sandbox::new(&format!("exclude-at-close-{verb}"));
+        let public = sandbox.write("notes/beet.md", PUBLIC);
+        sandbox.write("more/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");
+        sandbox.refresh();
+        let kept = sandbox.entry(&public).expect("kept").to_string();
+        sandbox.configure(&sandbox.rule("notes"));
+        sandbox.ask_again();
+
+        let more = sandbox.path("more");
+        let run = match verb {
+            "forget" => sandbox.run(&["forget", &kept]),
+            _ => sandbox.run(&["remember", more.to_str().expect("UTF-8"), "--follow"]),
+        };
+
+        assert_eq!(run.code, 1, "{verb}: {:?}", run.stderr);
+        let notes = sandbox.path("notes");
+        let stopped = format!(
+            "bilbo: exclude names the path {}, which is or holds the followed {}: take one of the two out of the config",
+            notes.display(),
+            notes.display()
+        );
+        assert!(said(&run, &stopped), "{verb}: {:?}", run.stderr);
+        if verb == "forget" {
+            assert!(run.stdout.starts_with("forgotten 1, "), "{:?}", run.stdout);
+        } else {
+            assert_eq!(
+                sandbox.config_text().matches("[[follow]]").count(),
+                2,
+                "{:?}",
+                run.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rule_over_a_default_follow_says_how_to_replace_the_defaults() {
+    let sandbox = Sandbox::new("exclude-default-follow");
+    sandbox.config(&sandbox.rule("home/.codex"));
+
+    let run = sandbox.run(&["refresh"]);
+
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    let stopped = format!(
+        "bilbo: {}, which is or holds the default follow {}: declare your follows with a \
+         [[follow]] list in the config, which replaces the default ones",
+        sandbox.by_path("home/.codex"),
+        sandbox.path("home/.codex/sessions").display()
+    );
+    assert!(said(&run, &stopped), "{:?}", run.stderr);
+}
+
+#[test]
 fn config_set_writes_exclude_and_refuses_beside_a_table() {
     let sandbox = Sandbox::new("exclude-config-set");
     sandbox.config("");

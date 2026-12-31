@@ -736,6 +736,7 @@ impl Excluding {
             rules: &self.rules,
             labelled: &labelled,
             files: &self.files,
+            defaults: settings.follow.origin == bilbo_settings::key::Origin::Default,
         }
     }
 }
@@ -1296,6 +1297,15 @@ fn dispatch(
                                 unsynced,
                             },
                             Ok(remember::save::Saved::Already(_)) => setup::notes::Answer::Already,
+                            Ok(remember::save::Saved::Excluded(reason)) => {
+                                setup::notes::Answer::Refused {
+                                    message: Message::error(format!(
+                                        "cannot save the follow in {}: {reason}",
+                                        settings.config.value.display()
+                                    )),
+                                    reason,
+                                }
+                            }
                             Err(refusal) => setup::notes::Answer::Refused {
                                 reason: refusal.reason.clone(),
                                 message: refusal.message(),
@@ -1317,6 +1327,7 @@ fn dispatch(
                         sessions: session_name(),
                         shell: remember::edit::SHELL,
                         save: &saver,
+                        ruled: &remember::save::ruled,
                         table: &remember::save::table,
                         apps: &apps,
                         kept_out,

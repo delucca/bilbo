@@ -11,5 +11,6 @@ pub fn round<'a>(settings: &'a Settings, kinds: &'a [Box<dyn Kind>]) -> Round<'a
         rules: &bilbo_entries::exclude::NONE,
         labelled: &bilbo_cli::labelled,
         files: &Disk,
+        defaults: false,
     }
 }
