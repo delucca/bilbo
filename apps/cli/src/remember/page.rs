@@ -23,6 +23,7 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::segments::Store;
 use clap::Command;
 
+use super::disk::Disk;
 use super::follows::{self, Round};
 use super::looks::{Capture, Found, Looks, Unremoved};
 use super::note::{open_store, outcome};
@@ -411,6 +412,16 @@ fn read_capture(
             .flatten()
         {
             judged_by_rule(round.rules.path(&path))?;
+        }
+        // And as a walk would claim it: a subagent's file is under the rules of its session.
+        if let Ok(path) = fs::canonicalize(target)
+            && path.is_file()
+        {
+            for kind in round.kinds {
+                for claim in kind.claims(&Disk, &path).entries {
+                    judged_by_rule(round.rules.claim(&claim))?;
+                }
+            }
         }
     }
     let shown = target.display().to_string();
