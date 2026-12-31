@@ -164,3 +164,5 @@ session.unpack_floor             = "128 MiB"  [2m(default)[22m
 session.unpack_ratio             = 256  [2m(default)[22m
 session.unpack_window            = "128 MiB"  [2m(default)[22m
 session.wide_fields              = 32  [2m(default)[22m
+conversation.name_width          = 80  [2m(default)[22m
+conversation.quote_width         = 60  [2m(default)[22m

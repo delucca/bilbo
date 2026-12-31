@@ -1,5 +1,3 @@
-//! A line of the file, and what refuses one. No reason quotes anything the file holds.
-
 use std::collections::HashSet;
 use std::time::SystemTime;
 
@@ -24,9 +22,7 @@ pub struct Header {
 }
 
 impl Header {
-    /// Made of the identity alone, so that `forget` holds whatever the file says later. The recipe
-    /// is a format: a change of it brings every forgotten entry back. The 48 bits of a mint time
-    /// stay zero, so these ids sort before every minted one.
+    /// The recipe is a format: a change of it brings every forgotten entry back.
     pub fn id(&self) -> Id {
         let identity = json!(["conversation", self.source, self.chat, self.part]).to_string();
         let hash = Mark::of(identity.as_bytes()).hash;
@@ -37,7 +33,6 @@ impl Header {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Time {
     pub instant: SystemTime,
-    /// The day and minute as the exporter wrote them, `2026-12-03 14:05`.
     pub written: String,
 }
 
@@ -82,7 +77,6 @@ fn short(text: &str, allowed: fn(u8) -> bool) -> bool {
 
 pub fn header(line: &[u8]) -> Result<Header, String> {
     let fields = object(line)?;
-    // Judged first: a later version may have changed every other field.
     match fields.get("bilbo_conversation") {
         None => return Err("bilbo_conversation is missing".to_owned()),
         Some(version) => match version.as_u64() {
@@ -119,7 +113,6 @@ pub fn header(line: &[u8]) -> Result<Header, String> {
     })
 }
 
-/// The zone is required: a time without one would be read as UTC.
 fn time(text: &str) -> Result<Time, String> {
     let Ok(parsed) = OffsetDateTime::parse(text, &Rfc3339) else {
         return Err(
@@ -174,8 +167,6 @@ pub fn message(line: &[u8]) -> Result<Message, String> {
     })
 }
 
-/// A record a line, the header's first. A file with no complete header is refused, so that no
-/// entry is ever made whose identity is not known.
 pub fn split(bytes: &[u8]) -> Result<Vec<usize>, Refusal> {
     let complete = bytes
         .split_inclusive(|&byte| byte == b'\n')
@@ -238,7 +229,6 @@ mod tests {
         replace(&mut fields, field, value)
     }
 
-    /// An empty value takes the field out.
     fn replace(fields: &mut serde_json::Value, field: &str, value: &str) -> String {
         let object = fields.as_object_mut().expect("an object");
         if value.is_empty() {
@@ -491,7 +481,6 @@ mod tests {
 
     #[test]
     fn a_time_is_its_instant_and_the_day_and_minute_as_written() {
-        // 2026-12-03T17:05:12Z.
         let instant = at(1_796_317_512, 0);
         for (text, written, expected) in [
             ("2026-12-03T14:05:12-03:00", "2026-12-03 14:05", instant),
@@ -509,12 +498,10 @@ mod tests {
                 "2026-12-03 17:05",
                 at(1_796_317_512, 123_456_789),
             ),
-            // Taken besides the documented form: another separator and a small z.
             ("2026-12-03t17:05:12z", "2026-12-03 17:05", instant),
             ("2026-12-03 17:05:12Z", "2026-12-03 17:05", instant),
             ("2026-12-03_17:05:12Z", "2026-12-03 17:05", instant),
             ("2026-12-03\n17:05:12Z", "2026-12-03 17:05", instant),
-            // And a leap second, at the end of a month alone.
             (
                 "2026-12-31T23:59:60Z",
                 "2026-12-31 23:59",
@@ -546,7 +533,6 @@ mod tests {
         .id()
     }
 
-    /// The literal holds the recipe: a change of it brings every forgotten entry back.
     #[test]
     fn the_id_of_a_fixed_identity_never_changes() {
         let id = identity("whatsapp", "120363041234567890@g.us", Some("2026-12"));

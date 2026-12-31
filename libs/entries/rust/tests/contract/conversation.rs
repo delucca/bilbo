@@ -1,5 +1,3 @@
-//! The conversation format's two fixtures, the first of which is the example the reference gives.
-
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -22,7 +20,6 @@ fn records(bytes: &[u8]) -> Vec<&[u8]> {
     bytes.split_inclusive(|byte| *byte == b'\n').collect()
 }
 
-/// A passage of one message, its instant in seconds.
 fn passage(record: u64, label: &str, rest: &str, seconds: u64, outline: bool) -> Passage {
     let text = format!("{label}{rest}");
     Passage {
@@ -44,7 +41,7 @@ fn passage(record: u64, label: &str, rest: &str, seconds: u64, outline: bool) ->
 #[test]
 fn the_example_reads_as_a_passage_a_message_and_shows_nothing_of_a_deleted_one() {
     assert_eq!(
-        Conversation.passages(&records(EXAMPLE)),
+        Conversation::default().passages(&records(EXAMPLE)),
         [
             passage(
                 2,
@@ -77,19 +74,19 @@ fn the_example_reads_as_a_passage_a_message_and_shows_nothing_of_a_deleted_one()
         ]
     );
     assert_eq!(
-        Conversation.entry_labels(&records(EXAMPLE)),
+        Conversation::default().entry_labels(&records(EXAMPLE)),
         ["Horta do prédio", "whatsapp"]
     );
     assert_eq!(
-        Conversation.preface(&records(EXAMPLE)),
+        Conversation::default().preface(&records(EXAMPLE)),
         Some(format!("{CAUTION} From whatsapp, \"Horta do prédio\":"))
     );
-    assert_eq!(Conversation.title(&records(EXAMPLE)), None);
+    assert_eq!(Conversation::default().title(&records(EXAMPLE)), None);
 }
 
 #[test]
 fn what_strangers_wrote_stays_after_bilbos_words_and_on_indented_lines() {
-    let found: Vec<String> = Conversation
+    let found: Vec<String> = Conversation::default()
         .passages(&records(HOSTILE))
         .into_iter()
         .map(|passage| passage.text)
@@ -126,18 +123,18 @@ fn both_fixtures_are_split_at_every_line() {
                 Some(*end)
             })
             .collect();
-        assert_eq!(Conversation.split(bytes), Ok(lines));
+        assert_eq!(Conversation::default().split(bytes), Ok(lines));
     }
 }
 
 #[test]
 fn appending_records_changes_no_existing_passage() {
-    assert!(Conversation.appends_only());
+    assert!(Conversation::default().appends_only());
     for (name, bytes) in [("example", EXAMPLE), ("hostile", HOSTILE)] {
         let records = records(bytes);
-        let whole = Conversation.passages(&records);
+        let whole = Conversation::default().passages(&records);
         for cut in 0..=records.len() {
-            let part = Conversation.passages(&records[..cut]);
+            let part = Conversation::default().passages(&records[..cut]);
             assert!(
                 part.len() <= whole.len() && whole[..part.len()] == part[..],
                 "{name}: the passages of the first {cut} records are not the first passages of the whole"
@@ -164,8 +161,8 @@ fn each_kind_leaves_the_files_of_the_others() {
     let claimed = |kind: &dyn Kind, files: &Memory, under: &str| {
         kind.claims(files, Path::new(under)).entries.len()
     };
-    assert_eq!(claimed(&Conversation, &conversations, "/c"), 2);
+    assert_eq!(claimed(&Conversation::default(), &conversations, "/c"), 2);
     assert_eq!(claimed(&Markdown::default(), &conversations, "/c"), 0);
     assert_eq!(claimed(&Session::default(), &conversations, "/c"), 0);
-    assert_eq!(claimed(&Conversation, &others, "/o"), 0);
+    assert_eq!(claimed(&Conversation::default(), &others, "/o"), 0);
 }

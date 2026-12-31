@@ -81,7 +81,7 @@ pub(crate) fn listed() -> Vec<Box<dyn Kind>> {
     vec![
         Box::new(bilbo_entries::markdown::Markdown::default()),
         Box::new(bilbo_entries::session::Session::default()),
-        Box::new(bilbo_entries::conversation::Conversation),
+        Box::new(bilbo_entries::conversation::Conversation::default()),
     ]
 }
 
@@ -89,7 +89,7 @@ pub fn kinds(settings: &Settings) -> Result<Vec<Box<dyn Kind>>, Failure> {
     Ok(vec![
         Box::new(bilbo_entries::markdown::Markdown::default()),
         Box::new(session(settings)?),
-        Box::new(bilbo_entries::conversation::Conversation),
+        Box::new(bilbo_entries::conversation::Conversation::default()),
     ])
 }
 
@@ -100,6 +100,8 @@ pub fn kind_keys() -> Vec<&'static KindKey> {
         &bilbo_entries::session::UNPACK_RATIO,
         &bilbo_entries::session::UNPACK_WINDOW,
         &bilbo_entries::session::WIDE_FIELDS,
+        &bilbo_entries::conversation::NAME_WIDTH,
+        &bilbo_entries::conversation::QUOTE_WIDTH,
     ]
 }
 
@@ -224,16 +226,21 @@ fn session(settings: &Settings) -> Result<bilbo_entries::session::Session, Failu
     ))
 }
 
+fn conversation(settings: &Settings) -> Result<bilbo_entries::conversation::Conversation, Failure> {
+    Ok(bilbo_entries::conversation::Conversation::new(
+        registered(settings, &bilbo_entries::conversation::NAME_WIDTH)?,
+        registered(settings, &bilbo_entries::conversation::QUOTE_WIDTH)?,
+    ))
+}
+
 pub fn apart() -> Vec<&'static str> {
     vec![notes().kind]
 }
 
-/// The kind recall ranks in a pass of its own, so that it moves no other result.
 pub fn solo() -> &'static str {
     bilbo_entries::conversation::NAME
 }
 
-/// The kinds derive sends only when `derive.all` names them.
 pub fn held_back() -> Vec<&'static str> {
     vec![bilbo_entries::conversation::NAME]
 }
@@ -487,12 +494,14 @@ pub fn readers(settings: &Settings) -> Result<Vec<Box<dyn Reader>>, Failure> {
         Box::new(bilbo_entries::markdown::Markdown::new(width)),
         Box::new(session(settings)?),
         Box::new(bilbo_entries::note::Note),
-        Box::new(bilbo_entries::conversation::Conversation),
+        Box::new(conversation(settings)?),
     ])
 }
 
 pub fn rendering(settings: &Settings) -> Result<String, Failure> {
     let width = registered(settings, &bilbo_entries::markdown::HEADING_WIDTH)?;
+    let name_width = registered(settings, &bilbo_entries::conversation::NAME_WIDTH)?;
+    let quote_width = registered(settings, &bilbo_entries::conversation::QUOTE_WIDTH)?;
     let last = |name: &'static str| name.rsplit('.').next().unwrap_or(name);
     Ok([
         format!(
@@ -512,9 +521,11 @@ pub fn rendering(settings: &Settings) -> Result<String, Failure> {
             bilbo_entries::note::RENDER
         ),
         format!(
-            "{}/{}",
+            "{}/{}/{}={name_width}/{}={quote_width}",
             bilbo_entries::conversation::NAME,
-            bilbo_entries::conversation::RENDER
+            bilbo_entries::conversation::RENDER,
+            last(bilbo_entries::conversation::NAME_WIDTH.about.name),
+            last(bilbo_entries::conversation::QUOTE_WIDTH.about.name)
         ),
     ]
     .join(" "))
@@ -1777,12 +1788,14 @@ mod tests {
     fn the_rendering_names_each_reader_its_version_and_its_settings() {
         assert_eq!(
             rendering(&defaults()).expect("the rendering"),
-            "markdown/1/heading_width=100 session/3 note/1 conversation/1"
+            "markdown/1/heading_width=100 session/3 note/1 conversation/1/name_width=80/quote_width=60"
         );
         let wide = crate::console::settings::load(
             &|name| match name {
                 "HOME" => Some(OsString::from("/h")),
                 "BILBO_MARKDOWN_HEADING_WIDTH" => Some(OsString::from("40")),
+                "BILBO_CONVERSATION_NAME_WIDTH" => Some(OsString::from("30")),
+                "BILBO_CONVERSATION_QUOTE_WIDTH" => Some(OsString::from("20")),
                 _ => None,
             },
             &|_| Err(std::io::ErrorKind::NotFound.into()),
@@ -1792,7 +1805,7 @@ mod tests {
         .expect("settings");
         assert_eq!(
             rendering(&wide).expect("the rendering"),
-            "markdown/1/heading_width=40 session/3 note/1 conversation/1"
+            "markdown/1/heading_width=40 session/3 note/1 conversation/1/name_width=30/quote_width=20"
         );
     }
 
