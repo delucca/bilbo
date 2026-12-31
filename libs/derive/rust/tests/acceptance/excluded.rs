@@ -1,6 +1,7 @@
 use bilbo_derive::plan::{Asked, Plan, State, SummaryState, TagsState};
 use bilbo_derive::summary;
 use bilbo_derive::tags;
+use bilbo_entries::exclude::Unsent;
 use bilbo_store::id::Id;
 use bilbo_store::labels::Tag;
 
@@ -109,6 +110,25 @@ fn an_entry_excluded_after_its_answer_is_dropped_at_the_replay() {
     assert_eq!(world.shelf.captures.len(), held);
     assert!(world.shelf.set_metas.is_empty());
     assert!(world.spooled.files.is_empty() && world.summary_spool.files.is_empty());
+}
+
+#[test]
+fn a_replay_says_when_the_file_of_an_entry_cannot_be_asked() {
+    let mut world = everything();
+    let parent = world.entry("plain", &["walnut one"]);
+    let plan = world.plan(Asked::Every);
+    world.calls(&mut answering(), &plan);
+    world.excluded = vec![parent];
+    world.unsent = Unsent::NoFile;
+
+    let replayed = world.replay();
+
+    let notice = format!(
+        "dropped a run kept for {parent}: exclude cannot be asked, since its file is gone or \
+         cannot be read"
+    );
+    assert!(replayed.notices.contains(&notice), "{:?}", replayed.notices);
+    assert_eq!(replayed.written(), 0);
 }
 
 #[test]

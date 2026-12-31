@@ -2726,7 +2726,7 @@ fn recall_says_no_search_ran_in_both_views() {
 #[test]
 fn what_exclude_left_out_and_forgot_in_both_views() {
     use bilbo_cli::remember::excluded;
-    use bilbo_entries::exclude::sweep::{Left, Swept};
+    use bilbo_entries::sweep::{Left, Swept};
 
     let [path, folder] = outside::of("refresh-excluded") else {
         panic!("the two values of the fixture");

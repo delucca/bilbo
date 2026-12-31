@@ -28,7 +28,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
 ];
 const CORE: &[&str] = &[
     "cite", "day", "exclude", "fake", "files", "follows", "forget", "kind", "read", "reader",
-    "remember", "tag", "tokens",
+    "remember", "sweep", "tag", "tokens",
 ];
 const ADAPTERS: &[&str] = &["conversation", "markdown", "note", "session"];
 const ROOTS: &[&str] = &["crate", "bilbo_entries"];

@@ -1,5 +1,5 @@
-use bilbo_entries::exclude::sweep::Left;
 use bilbo_entries::remember::{Item, Met, Outcome, Output, Tally};
+use bilbo_entries::sweep::Left;
 
 use crate::console::facts;
 use crate::console::message::{Message, line};

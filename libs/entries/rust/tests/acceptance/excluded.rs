@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use bilbo_entries::exclude::sweep::{Left, Swept, sweep};
-use bilbo_entries::exclude::{self, Rule, Rules};
+use bilbo_entries::exclude::{self, Rule, Rules, Unsent};
 use bilbo_entries::files::{Files, Memory, Node};
 use bilbo_entries::follows::{self, Follow};
 use bilbo_entries::forget::Forgotten;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Error, Met, Outcome, Output, Run, Tagging};
+use bilbo_entries::sweep::{Left, Swept, sweep};
 use bilbo_store::entries::{Generation, Head, Mark, Stamp};
 use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Tags};
@@ -481,6 +481,115 @@ fn a_second_pass_says_and_writes_nothing_and_reads_no_forgotten_entry() {
     }
 }
 
+/// A note under `held`, as a fielded file says it.
+fn marked(sensitivity: &str, held: Id) -> String {
+    format!("sensitivity={sensitivity}|id={held}|")
+}
+
+#[test]
+fn a_note_renamed_while_an_excluded_file_takes_its_path_is_moved_not_forgotten() {
+    let old = marked("public", id(7));
+    for (by_rule, new) in [
+        ("field", Some(marked("restricted", id(8)))),
+        ("field", Some(SECRET.to_owned())),
+        ("path", Some(marked("public", id(8)))),
+        ("path", Some(OPEN.to_owned())),
+        ("path", None),
+    ] {
+        let case = format!("{by_rule}, {new:?}");
+        let mut store = entries();
+        keep(
+            &Memory::new().file("/t/a.fake", old.as_str()),
+            &mut store,
+            "/t/a.fake",
+        );
+        let mut files = Memory::new().file("/t/b.fake", old.as_str());
+        if let Some(new) = &new {
+            files = files.file("/t/a.fake", new.as_str());
+        }
+        let rules = if by_rule == "path" {
+            by_path("/t/a.fake", &files)
+        } else {
+            by_field()
+        };
+        if new.is_some() {
+            assert!(
+                exclude::unsendable(&rules, &kinds(), &files, &store, id(7))
+                    .expect("asked")
+                    .is_some(),
+                "{case}"
+            );
+        }
+        // The walk stops at its first write, the move.
+        store.fail_write = Some(store.writes.len() + 1);
+        pass(&rules, &files, &mut store, &["/t"]).expect_err("the store stopped");
+
+        let (swept, _) = pass(&rules, &files, &mut store, &["/t"]).expect("a pass");
+
+        assert!(swept.left.is_empty(), "{case}: {:?}", swept.left);
+        assert!(!is_forgotten(&store, id(7)), "{case}");
+        assert_eq!(store.heads["file:/t/b.fake"].id, id(7), "{case}");
+        assert!(!store.heads.contains_key("file:/t/a.fake"), "{case}");
+
+        let written = store.writes.len();
+        let (swept, _) = pass(&rules, &files, &mut store, &["/t"]).expect("a pass");
+        assert!(swept.left.is_empty(), "{case}");
+        assert_eq!(store.writes.len(), written, "{case}");
+    }
+}
+
+#[test]
+fn a_marked_note_no_other_file_holds_is_forgotten_whatever_its_id_became() {
+    let old = marked("public", id(7));
+    for (now, other) in [
+        (SECRET.to_owned(), None),
+        (marked("restricted", id(8)), None),
+        // Moved and marked at once, with a private file left behind.
+        (SECRET.to_owned(), Some(marked("restricted", id(7)))),
+        // A copy beside a file that still holds the id takes nothing over.
+        (marked("restricted", id(7)), Some(old.clone())),
+    ] {
+        let case = format!("{now} {other:?}");
+        let mut store = entries();
+        keep(
+            &Memory::new().file("/t/a.fake", old.as_str()),
+            &mut store,
+            "/t/a.fake",
+        );
+        let mut files = Memory::new().file("/t/a.fake", now.as_str());
+        if let Some(other) = &other {
+            files = files.file("/t/b.fake", other.as_str());
+        }
+
+        let (swept, _) = pass(&by_field(), &files, &mut store, &["/t"]).expect("a pass");
+
+        assert_eq!(swept.left.len(), 1, "{case}");
+        assert!(is_forgotten(&store, id(7)), "{case}");
+    }
+}
+
+#[test]
+fn a_private_file_that_takes_the_path_with_another_entrys_id_forgets_no_clean_note() {
+    let first = marked("public", id(7));
+    let second = marked("public", id(8));
+    let mut store = entries();
+    let before = Memory::new()
+        .file("/t/a.fake", first.as_str())
+        .file("/t/c.fake", second.as_str());
+    keep(&before, &mut store, "/t/a.fake");
+    keep(&before, &mut store, "/t/c.fake");
+    let files = Memory::new()
+        .file("/t/a.fake", marked("restricted", id(8)))
+        .file("/t/b.fake", first.as_str())
+        .file("/t/c.fake", second.as_str());
+
+    let (swept, _) = pass(&by_field(), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert!(swept.left.is_empty(), "{:?}", swept.left);
+    assert_eq!(store.heads["file:/t/b.fake"].id, id(7));
+    assert_eq!(store.heads["file:/t/c.fake"].id, id(8));
+}
+
 #[test]
 fn an_entry_no_follow_covers_is_forgotten_too() {
     let files = Memory::new()
@@ -673,4 +782,133 @@ fn an_entry_with_no_path_is_never_judged() {
     assert!(swept(&by_field(), &files, &mut store).is_empty());
     assert!(swept(&by_path("/t", &files), &files, &mut store).is_empty());
     assert!(store.writes.is_empty());
+}
+
+#[test]
+fn the_sweep_reads_a_claimed_file_only_when_a_moved_note_could_be_in_it() {
+    for (held, other, reads) in [
+        (marked("public", id(7)), marked("public", id(8)), 1),
+        (OPEN.to_owned(), OPEN.to_owned(), 0),
+    ] {
+        let mut store = entries();
+        let before = Memory::new()
+            .file("/t/a.fake", held.as_str())
+            .file("/t/b.fake", other.as_str())
+            .file("/t/c.fake", "unchanged|");
+        for path in ["/t/a.fake", "/t/b.fake", "/t/c.fake"] {
+            keep(&before, &mut store, path);
+        }
+        let files = Counting::new(
+            before
+                .file("/t/a.fake", SECRET)
+                .file("/t/b.fake", SECRET)
+                .file("/t/new.fake", OPEN),
+        );
+        let rules = by_field();
+        let kinds = kinds();
+        let planned = follows::plan(&[follow("/t")], &kinds, &rules, &files);
+
+        let swept =
+            sweep(&rules, &kinds, &planned, &files, &labelled, &mut store).expect("a sweep");
+
+        assert_eq!(swept.left.len(), 2, "{held}");
+        let read = |path: &str| Counting::count(&files.read_paths, path);
+        // Once, as the file of its own entry: an unchanged file holds no note that moved.
+        assert_eq!(read("/t/c.fake"), 1, "{held}");
+        assert_eq!(read("/t/new.fake"), reads, "{held}");
+    }
+}
+
+#[test]
+fn nothing_is_sent_of_an_entry_whose_file_or_text_is_not_clear() {
+    let rules = by_field();
+    let own = marked("public", id(7));
+    let gone_is_gone = || -> Vec<Box<dyn Kind>> {
+        vec![Box::new(FakeKind {
+            promises: true,
+            ..FakeKind::fielded()
+        })]
+    };
+    let with = |text: &str| Memory::new().file("/t/a.fake", text);
+    let locked = || Memory::new().unreadable("/t/a.fake", Node::File);
+    let gone = || Memory::new().folder("/t");
+    let left_out = Some(Unsent::LeftOut);
+    let no_file = Some(Unsent::NoFile);
+    for (case, held, now, kinds, said) in [
+        ("as kept", &own, with(&own), kinds(), None),
+        (
+            "a file that cannot be told",
+            &own,
+            with(&format!("?sensitivity={own}")),
+            kinds(),
+            left_out,
+        ),
+        (
+            "an excluded file",
+            &own,
+            with(&marked("restricted", id(7))),
+            kinds(),
+            left_out,
+        ),
+        (
+            "an excluded text behind a clear file",
+            &marked("restricted", id(7)),
+            with(&own),
+            kinds(),
+            left_out,
+        ),
+        (
+            "another note's file",
+            &own,
+            with(&marked("public", id(8))),
+            kinds(),
+            left_out,
+        ),
+        ("a file with no id", &own, with(OPEN), kinds(), left_out),
+        ("no id at all", &OPEN.to_owned(), with("x|"), kinds(), None),
+        ("a locked file", &own, locked(), kinds(), None),
+        ("a gone file", &own, gone(), kinds(), None),
+        ("a locked note", &own, locked(), gone_is_gone(), no_file),
+        ("a gone note", &own, gone(), gone_is_gone(), no_file),
+    ] {
+        let mut store = entries();
+        let held = keep(&with(held), &mut store, "/t/a.fake");
+
+        let found = exclude::unsendable(&rules, &kinds, &now, &store, held).expect("asked");
+
+        assert_eq!(found, said, "{case}");
+    }
+}
+
+#[test]
+fn an_entry_with_nothing_left_has_nothing_to_hold_back() {
+    let mut store = entries();
+    let files = Memory::new().file("/t/a.fake", SECRET);
+    let held = keep(&files, &mut store, "/t/a.fake");
+    let rules = by_path("/t/a.fake", &files);
+    assert_eq!(swept(&rules, &files, &mut store).len(), 1);
+
+    let found = exclude::unsendable(&rules, &kinds(), &files, &store, held).expect("asked");
+
+    assert_eq!(found, None);
+}
+
+#[test]
+fn a_gone_file_named_by_hand_is_still_judged() {
+    let files = Memory::new().file("/t/a.fake.z", format!("z{SECRET}"));
+    for (rules, path, why) in [
+        (by_field(), "/t/a.fake.z", field_words()),
+        (
+            by_path("/t/a.fake.z", &files),
+            "/t/a.fake",
+            "exclude names the path /t/a.fake.z".to_owned(),
+        ),
+    ] {
+        let mut store = entries();
+
+        let output = hand(&rules, &files, &mut store, "/t/a.fake");
+
+        assert_eq!(outcomes(&output), [(path, Outcome::Excluded(why))]);
+        assert!(store.writes.is_empty(), "{:?}", store.writes);
+    }
 }
