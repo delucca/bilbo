@@ -73,8 +73,6 @@ fn body(head: usize, text: &str, tokens: &dyn Tokens) -> usize {
         .saturating_add(newline(text))
 }
 
-/// `above` is what the caller prints over the blocks: it is part of the budget, also of the one a
-/// cut suggests.
 pub(crate) fn page(
     passages: &[Passage],
     asked: RecordRange,
@@ -432,7 +430,6 @@ mod tests {
         let with = |budget: usize, above: usize| {
             page(&transcript(), range(1, 9), &NEWEST, budget, above, &Chars)
         };
-        // The first two records cost 14 and 25.
         assert_eq!(printed(&[with(14 + 25 + 7, 7)]), [2, 3]);
         assert_eq!(printed(&[with(14 + 25 + 6, 7)]), [2]);
 

@@ -89,8 +89,6 @@ pub trait Kind {
     fn withdraws_gone(&self) -> bool {
         false
     }
-    /// Whether a path keeps the identity it was first kept under: a file that later proposes
-    /// another id is refused.
     fn keeps_identity(&self) -> bool {
         false
     }

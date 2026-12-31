@@ -1,6 +1,3 @@
-//! A kind whose ids do not come from what a file says can hold a path to the id it was first
-//! kept under.
-
 use bilbo_entries::files::Memory;
 use bilbo_entries::forget::{Request as Forget, forget};
 use bilbo_entries::read::refs::Target;

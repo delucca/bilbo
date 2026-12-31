@@ -215,7 +215,6 @@ pub struct Rules<'a> {
     pub now: SystemTime,
     pub tags: Option<tags::Rules<'a>>,
     pub summary: Option<summary::Rules<'a>>,
-    /// Kinds sent only when `derive.all` names them.
     pub held_back: &'a [&'a str],
 }
 
@@ -595,7 +594,6 @@ impl Gate<'_> {
             .any(|named| named == kind)
     }
 
-    /// A kind held back is not sent for being named any other way.
     fn held(&self, kind: &str) -> Option<State> {
         (self.rules.held_back.contains(&kind) && !self.all_names(kind))
             .then_some(State::KindNotNamed)
@@ -652,7 +650,6 @@ fn judge(
             counted.left_out += 1;
         }
     }
-    // Before the instruction is looked for, so that a kind held back is not said to lack one.
     if let Some(state) = held {
         return Ok(Some(Judged::plain(Found::State(state))));
     }

@@ -43,8 +43,6 @@ def renders(message):
 
 
 def read_conversation(path):
-    """One corpus file, held to the format and to what the corpus adds to it: no unknown field, no text on a deleted
-    message and no reply to a message that is not above."""
     def stop(line, what):
         sys.exit(f"measure: {path.name}: line {line}: {what}")
 
@@ -147,11 +145,9 @@ def parse(where, stdout):
 
 
 def shown(hit, conversation):
-    """The ids of the messages a hit prints whole."""
     messages = conversation["messages"]
     found = [i for i, m in messages.items() if hit["first"] <= m["record"] <= hit["last"] and renders(m)]
     if hit["cut"]:
-        # Every message opens a line at the first column, so the lines printed say how far the cut got.
         found = found[:sum(1 for line in hit["body"][1:] if not line.startswith("  "))]
         if found:
             last = messages[found[-1]]
@@ -162,8 +158,6 @@ def shown(hit, conversation):
 
 
 class Bilbo:
-    """The program over one scratch folder. Nothing of the caller's environment but PATH reaches it, so it can touch
-    no store, state, cache or config of the person's."""
 
     def __init__(self, binary, scratch):
         self.binary = binary
@@ -171,7 +165,6 @@ class Bilbo:
         folders = {"HOME": "home", "BILBO_HOME": "store", "XDG_STATE_HOME": "state", "XDG_CACHE_HOME": "cache",
                    "XDG_CONFIG_HOME": "config-home", "XDG_DATA_HOME": "data", "TMPDIR": "tmp"}
         self.env = {key: str(scratch / name) for key, name in folders.items()}
-        # bilbo makes its own folders, with the modes it asks of them.
         for key in ("HOME", "TMPDIR"):
             Path(self.env[key]).mkdir(mode=0o700)
         config = scratch / "config.toml"
@@ -221,7 +214,6 @@ class Bilbo:
 
 
 def measure(binary, folder=CORPUS, questions_path=QUESTIONS):
-    """Every number of one run, in a scratch folder that is gone when it returns or stops."""
     corpus = read_corpus(folder)
     questions = read_questions(questions_path, corpus)
     with tempfile.TemporaryDirectory(prefix="bilbo-conversations-") as made:
@@ -242,7 +234,6 @@ def measure(binary, folder=CORPUS, questions_path=QUESTIONS):
                 rows.append({"question": q, "form": form, "budget": budget, "found": q["file"] in files,
                              "inside": set(q["messages"]) <= printed, "first": files[:1] == [q["file"]],
                              "top": files[0] if files else None})
-        # Every line of a result opens with its author, so the authors' names together match every chunk.
         authors = " ".join(sorted({m["from"] for c in corpus.values() for m in c["messages"].values()}))
         total = sum(renders(m) for c in corpus.values() for m in c["messages"].values())
         share = {}
@@ -292,7 +283,6 @@ def report(result):
     return "\n".join(out)
 
 
-# A bilbo for the self-test: one result a conversation that shares a word with the query, most shared words first.
 STAND_IN = r'''
 import json, os, re, sys
 from pathlib import Path
@@ -414,7 +404,6 @@ def test_checks(tmp):
 
 
 def test_run(tmp):
-    """A whole run against the stand-in, twice: exact numbers, and nothing left where the scratch folder was made."""
     corpus = tmp / "corpus"
     corpus.mkdir()
     (corpus / f"garden{SUFFIX}").write_text(f"{HEAD}\n{ONE}\n{TWO}\n", encoding="utf-8")

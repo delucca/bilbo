@@ -43,14 +43,12 @@ pub struct Request {
     pub solo: Option<Solo>,
 }
 
-/// A kind ranked in a pass of its own, after the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Solo {
     pub kind: String,
     pub budget: usize,
 }
 
-/// The corrections the solo pass made and the first did not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Corrected {
     pub kind: String,
@@ -76,7 +74,6 @@ pub enum Stand {
     Withheld,
 }
 
-/// Ranks the query over the index it is given, one `Ranked` for each ranker.
 pub type Rank<'a> = &'a dyn Fn(&dyn Lookup, &Query, usize) -> Result<Vec<Ranked>, IndexError>;
 
 #[derive(Clone, Copy)]
@@ -309,7 +306,6 @@ fn search(
     }
     let totals = index.totals()?;
     let searched = totals.entries;
-    // A solo kind the index holds nothing of leaves the run as it is without one.
     let solo = match &request.solo {
         Some(solo) => {
             let view = Alone::within(index, std::slice::from_ref(&solo.kind), totals.bound)?;
@@ -337,7 +333,6 @@ fn search(
         {
             Ranked::default()
         }
-        // The other kinds are ranked as in an index that holds no document of the solo kind.
         Some((solo, _)) => {
             let others: Vec<String> = readers
                 .iter()
@@ -423,7 +418,6 @@ fn search(
         rest: apart.into_iter(),
         apart: true,
     };
-    // The solo kind is judged among its own hits and is lent no room, nor lends any.
     let solo_selection = RefCell::new(Selection::new(request.limits));
     let solo_budget = solo.as_ref().map_or(0, |(solo, _)| solo.budget);
     let mut solo_list = List {

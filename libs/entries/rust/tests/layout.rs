@@ -3,7 +3,6 @@ use std::sync::OnceLock;
 use bilbo_layout::{Tables, Tree, bans, complete, words};
 
 const PLACEMENT: &[(&str, &[&str])] = &[
-    // The session kind uses the word for AGY's folders.
     (
         "conversation",
         &[
@@ -20,7 +19,6 @@ const PLACEMENT: &[(&str, &[&str])] = &[
         "serde_json",
         &["src/conversation/", "src/note/", "tests/contract/"],
     ),
-    // `std::time` is the same word.
     ("time", &["src/", "tests/"]),
     ("zstd", &["src/session/"]),
     ("bilbo_settings", &["src/", "tests/"]),

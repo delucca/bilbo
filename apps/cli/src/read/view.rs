@@ -168,8 +168,7 @@ fn cut_part(output: &Output, block: &Block, show: &Show<'_>) -> Option<String> {
     ))
 }
 
-/// The one line below the records that is bilbo's own: a record's text can look like anything above
-/// it.
+/// The last line is bilbo's own: a record's text can look like anything above it.
 fn trailer(output: &Output, outline: bool, budget: Option<Budget>, show: &Show<'_>) -> String {
     let cut = match &output.body {
         Body::Page(blocks) => blocks
