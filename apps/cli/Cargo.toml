@@ -37,7 +37,7 @@ syn.workspace = true
 zstd.workspace = true
 
 [[test]]
-name = "tests"
+name = "integration"
 path = "tests/main.rs"
 
 [[test]]

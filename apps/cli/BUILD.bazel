@@ -65,7 +65,7 @@ bilbo_rust_test(
 )
 
 bilbo_rust_test(
-    name = "tests",
+    name = "integration",
     size = "large",
     srcs = [
         "tests/carried.rs",
