@@ -85,6 +85,7 @@ fn list_of(kind: &str, most: usize, floor: f64) -> List<'static> {
         old_after: None,
         lists_belonging: true,
         lists_parts: true,
+        names_only: false,
     }
 }
 
@@ -2829,9 +2830,9 @@ fn an_entry_written_from_a_listed_entry_is_not_listed_again() {
     assert_eq!(ids(&other_way[1]), [id(1)]);
 }
 
-struct Counted<'a> {
+pub(crate) struct Counted<'a> {
     inner: &'a Docs,
-    calls: RefCell<Vec<String>>,
+    pub(crate) calls: RefCell<Vec<String>>,
     fail_at: Option<usize>,
     reading: RefCell<Option<String>>,
 }
@@ -2907,7 +2908,7 @@ impl Lookup for Counted<'_> {
     }
 }
 
-fn counted<'a>(index: &'a Docs, fail_at: Option<usize>) -> Counted<'a> {
+pub(crate) fn counted(index: &Docs, fail_at: Option<usize>) -> Counted<'_> {
     Counted {
         inner: index,
         calls: RefCell::new(Vec::new()),
@@ -3436,4 +3437,67 @@ fn a_summary_is_looked_up_for_listed_rows_alone_and_once_each() {
         .copied()
         .collect();
     assert_eq!(reads, [(id(22), RecordRange { first: 1, count: 1 })]);
+}
+
+#[test]
+fn a_list_of_names_alone_quotes_nothing_and_asks_for_no_note_or_summary() {
+    let (mut log, _) = two_turns(&["1:1:3-7|the note"], false);
+    log.put(2, "memo", &["# A garden notebook", "garden hose"]);
+    log.put(21, "jots", &["The lines summary."]);
+    log.label(21, &format!("kept:{}", id(1)));
+    log.put(22, "jots", &["The notebook summary."]);
+    log.label(22, &format!("kept:{}", id(2)));
+    let index = index_with(&log, &speakers());
+    let summary = Summary {
+        label: &kept_summary,
+        text: &summary_text,
+    };
+    let shows = |record: &[u8]| Some(String::from_utf8_lossy(record).into_owned());
+    let listed = |watched: &Watched<'_>, names_only: bool, kind: &str, text: &str| {
+        let wanted = [List {
+            line: Some(&shows),
+            names_only,
+            ..list_of(kind, 6, 0.0)
+        }];
+        listed_summarised(watched, &index, Some(summary), &wanted, text).remove(0)
+    };
+
+    let watched = Watched::over(&log);
+    let quoting = listed(&watched, false, "lines", "turn eight");
+    let Said::Passage {
+        records,
+        day,
+        folder,
+        line,
+        written,
+        summary: kept,
+    } = said(&quoting, 1).clone()
+    else {
+        panic!("a row of a passage");
+    };
+    assert!(line.is_some() && written.is_some() && kept.is_some());
+    assert!(!watched.lookups.borrow().is_empty());
+
+    let watched = Watched::over(&log);
+    let naming = listed(&watched, true, "lines", "turn eight");
+    assert_eq!(
+        said(&naming, 1),
+        &Said::Passage {
+            records,
+            day,
+            folder,
+            line: None,
+            written: None,
+            summary: None,
+        }
+    );
+    assert!(watched.lookups.borrow().is_empty(), "no note, no summary");
+
+    let watched = Watched::over(&log);
+    let naming = listed(&watched, true, "memo", "garden hose");
+    assert!(matches!(
+        said(&naming, 2),
+        Said::Entry { summary: None, .. }
+    ));
+    assert!(watched.lookups.borrow().is_empty(), "no summary");
 }

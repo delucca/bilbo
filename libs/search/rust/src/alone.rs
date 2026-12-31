@@ -11,6 +11,17 @@ pub struct Alone<'a> {
 
 impl<'a> Alone<'a> {
     pub fn new(inner: &'a dyn Lookup, kinds: &[String]) -> Result<Alone<'a>, IndexError> {
+        let mut view = Alone::within(inner, kinds, 0)?;
+        view.totals.bound = inner.totals()?.bound;
+        Ok(view)
+    }
+
+    /// For a caller that already holds the index's `bound`, so that it is not read again.
+    pub(crate) fn within(
+        inner: &'a dyn Lookup,
+        kinds: &[String],
+        bound: u32,
+    ) -> Result<Alone<'a>, IndexError> {
         let mut docs = Vec::new();
         let mut length = 0u64;
         let mut asked: Vec<&String> = Vec::new();
@@ -23,7 +34,6 @@ impl<'a> Alone<'a> {
             length = length.saturating_add(inner.length(kind)?);
         }
         docs.sort_unstable();
-        let bound = inner.totals()?.bound;
         Ok(Alone {
             inner,
             kinds: asked.into_iter().cloned().collect(),

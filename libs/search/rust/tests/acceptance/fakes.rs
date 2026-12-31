@@ -884,6 +884,8 @@ pub struct Docs {
     pub events: Events,
     pub commit_fault: Fault,
     pub pairs_asked: RefCell<Vec<(String, String)>>,
+    /// Documents deleted but still numbered, as a segment holds them until it is merged away.
+    pub dead: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -899,6 +901,17 @@ impl Docs {
         let mut rows = self.rows.clone();
         rows.sort();
         rows
+    }
+
+    pub fn delete_documents(&mut self, entry: Id) {
+        let dead = (0..).zip(&self.rows).filter(|(_, row)| row.entry == entry);
+        self.dead.extend(dead.map(|(doc, _)| doc));
+    }
+
+    fn live(&self) -> impl Iterator<Item = (u32, &Row)> {
+        (0..)
+            .zip(&self.rows)
+            .filter(|(doc, _)| !self.dead.contains(doc))
     }
 }
 
@@ -1022,14 +1035,13 @@ impl Lookup for Docs {
 
     fn totals(&self) -> Result<Totals, IndexError> {
         let entries: std::collections::BTreeSet<Id> =
-            self.rows.iter().map(|row| row.entry).collect();
+            self.live().map(|(_, row)| row.entry).collect();
         Ok(Totals {
-            documents: self.rows.len() as u64,
+            documents: self.live().count() as u64,
             entries: entries.len() as u64,
             length: self
-                .rows
-                .iter()
-                .map(|row| Docs::terms_of(row).len() as u64)
+                .live()
+                .map(|(_, row)| Docs::terms_of(row).len() as u64)
                 .sum(),
             bound: self.rows.len() as u32,
         })
@@ -1037,12 +1049,12 @@ impl Lookup for Docs {
 
     fn postings(&self, term: &str) -> Result<Vec<Posting>, IndexError> {
         let mut postings = Vec::new();
-        for (doc, row) in self.rows.iter().enumerate() {
+        for (doc, row) in self.live() {
             let terms = Docs::terms_of(row);
             let freq = terms.iter().filter(|candidate| *candidate == term).count();
             if freq > 0 {
                 postings.push(Posting {
-                    doc: doc as u32,
+                    doc,
                     freq: freq as u32,
                     length: terms.len() as u32,
                 });
@@ -1057,7 +1069,7 @@ impl Lookup for Docs {
             Edits::Two => 2,
         };
         let mut held: BTreeMap<String, u64> = BTreeMap::new();
-        for row in &self.rows {
+        for (_, row) in self.live() {
             let mut once = Docs::terms_of(row);
             once.sort();
             once.dedup();
@@ -1085,12 +1097,12 @@ impl Lookup for Docs {
                 .collect()
         };
         let mut postings = Vec::new();
-        for (doc, row) in self.rows.iter().enumerate() {
+        for (doc, row) in self.live() {
             let terms = Docs::terms_of(row);
             let freq = adjacent(&places(&terms, first), &places(&terms, second));
             if freq > 0 {
                 postings.push(Posting {
-                    doc: doc as u32,
+                    doc,
                     freq,
                     length: terms.len() as u32,
                 });
@@ -1101,23 +1113,20 @@ impl Lookup for Docs {
 
     fn holding(&self, filter: &Filter<'_>) -> Result<Vec<u32>, IndexError> {
         Ok(self
-            .rows
-            .iter()
-            .enumerate()
+            .live()
             .filter(|(_, row)| match filter {
                 Filter::Kind(kind) => row.kind == *kind,
                 Filter::Entries(ids) => ids.binary_search(&row.entry).is_ok(),
             })
-            .map(|(doc, _)| doc as u32)
+            .map(|(doc, _)| doc)
             .collect())
     }
 
     fn length(&self, kind: &str) -> Result<u64, IndexError> {
         Ok(self
-            .rows
-            .iter()
-            .filter(|row| row.kind == kind)
-            .map(|row| Docs::terms_of(row).len() as u64)
+            .live()
+            .filter(|(_, row)| row.kind == kind)
+            .map(|(_, row)| Docs::terms_of(row).len() as u64)
             .sum())
     }
 

@@ -6,10 +6,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use bilbo_search::alone::Alone;
 use bilbo_search::analyze::{self, Detect, Language, Omit};
 use bilbo_search::bm25::Bm25;
 use bilbo_search::chunk::{self, Chunk, Size};
-use bilbo_search::digest::alone::Alone;
 use bilbo_search::index::{Doc, Extent, Index, IndexError};
 use bilbo_search::lookup::{self, Edits, Filter, Lookup, Near, Posting};
 use bilbo_search::position::{Manifest, Position};
@@ -4201,4 +4201,85 @@ fn a_notes_score_is_the_same_with_other_kinds_in_the_index() {
     let (with, _) = scored(&section, &first, "garden shed");
     let (without, _) = scored(&unpaired, &first, "garden shed");
     assert_ne!(with, without, "the pair bonus does work");
+}
+
+#[test]
+fn a_view_over_a_deleted_index_gives_the_near_terms_of_one_that_never_held_the_rest() {
+    let kept: [(u8, &str, &str); 7] = [
+        (1, "lines", "carrot soup"),
+        (2, "lines", "carrot cake"),
+        (3, "lines", "carat ring"),
+        (4, "memo", "carrot bed"),
+        (5, "lines", "carpet and cargo"),
+        (6, "memo", "carob tree"),
+        (7, "lines", "parrot"),
+    ];
+    let others: [(u8, &str, &str); 5] = [
+        (11, "chat", "carat carat ring"),
+        (12, "chat", "carat of gold"),
+        (13, "chat", "caret on a keyboard"),
+        (14, "chat", "carrot caret"),
+        (15, "chat", "carat again"),
+    ];
+    let built = |scratch: &Scratch, with_others: bool| {
+        let mut index = scratch.fresh_with(Options {
+            merge_deleted_share: 1.0,
+            ..options()
+        });
+        if with_others {
+            for (entry, kind, text) in others {
+                add(&mut index, entry, kind, 100, &chunk(1, 1, None, text));
+            }
+        }
+        for (entry, kind, text) in kept {
+            add(&mut index, entry, kind, 100, &chunk(1, 1, None, text));
+        }
+        index.commit(&position(1)).expect("commit");
+        for entry in [2, 7, 15] {
+            index.delete(id(entry), 1).expect("delete");
+        }
+        index.commit(&position(2)).expect("commit");
+        assert!(
+            names(&scratch.folder())
+                .iter()
+                .any(|name| name.ends_with(".del")),
+            "the deletes stayed in their own file"
+        );
+        committed(scratch)
+    };
+    let bare_scratch = Scratch::new("view-bare");
+    let mixed_scratch = Scratch::new("view-mixed");
+    let bare = built(&bare_scratch, false);
+    let mixed = built(&mixed_scratch, true);
+    let kinds = ["lines".to_owned(), "memo".to_owned()];
+    let view = Alone::new(&mixed, &kinds).expect("a view");
+    let near = |index: &dyn Lookup, word: &str, edits: Edits| -> Vec<(String, u64)> {
+        index
+            .near(word, edits)
+            .expect("near")
+            .into_iter()
+            .map(|each| (each.term, each.documents))
+            .collect()
+    };
+    for word in ["carot", "carrat", "parot", "caret"] {
+        for edits in [Edits::One, Edits::Two] {
+            assert_eq!(near(&view, word, edits), near(&bare, word, edits), "{word}");
+        }
+    }
+    assert_ne!(
+        near(&mixed, "carot", Edits::One),
+        near(&bare, "carot", Edits::One)
+    );
+    assert!(
+        near(&view, "parot", Edits::One).is_empty(),
+        "a term only a deleted chunk holds"
+    );
+    let section = recall::defaults();
+    for query in ["carot", "carrot soup", "carat", "caret ring"] {
+        assert_eq!(
+            scored(&section, &view, query),
+            scored(&section, &bare, query),
+            "{query}"
+        );
+    }
 }
