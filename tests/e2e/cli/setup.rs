@@ -81,6 +81,17 @@ fn snapshot(dir: &Path, found: &mut Vec<(String, Vec<u8>)>) {
     }
 }
 
+// `cp` writes the copy: a child another test forks would hold a file this process has open for writing, and a program open for writing cannot start.
+fn copy_binary(to: &Path) {
+    let real = fs::canonicalize(binary()).expect("the binary");
+    let copied = Command::new("cp")
+        .arg(real)
+        .arg(to)
+        .status()
+        .expect("cp runs");
+    assert!(copied.success(), "{copied}");
+}
+
 fn run_raw(program: &Path, args: &[&str], env: Vec<(OsString, OsString)>) -> Run {
     let output = Command::new(program)
         .env_clear()
@@ -163,9 +174,9 @@ impl World {
         fs::create_dir_all(folder.join("bin")).expect("a bin folder");
         let program = folder.join("bin/bilbo");
         let real = fs::canonicalize(binary()).expect("the binary");
-        fs::hard_link(&real, &program)
-            .or_else(|_| fs::copy(&real, &program).map(|_| ()))
-            .expect("a copy of the binary");
+        if fs::hard_link(&real, &program).is_err() {
+            copy_binary(&program);
+        }
         program
     }
 
@@ -758,8 +769,7 @@ impl World {
     fn alone(&self) -> PathBuf {
         let folder = scratch_folder(self, "alone");
         let program = folder.join("bilbo");
-        let real = fs::canonicalize(binary()).expect("the binary");
-        fs::copy(real, &program).expect("a copy of the binary");
+        copy_binary(&program);
         program
     }
 
