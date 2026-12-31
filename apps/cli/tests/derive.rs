@@ -7262,13 +7262,16 @@ fn mentions_the_first(request: &Request) -> bool {
 
 #[test]
 fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
+    const PLAIN: &[u8] = b"# Garden\n\nThe tarragon is by the shed.\n";
+    const MARKED: &[u8] =
+        b"---\nsensitivity: restricted\n---\n\n# Garden\n\nThe tarragon is by the shed.\n";
     let _alone = alone();
-    for moved in [false, true] {
-        let sandbox = Sandbox::new(&format!("derive-excluded-{moved}"));
-        sandbox.write(
-            "notes/private.md",
-            b"# Garden\n\nThe tarragon is by the shed.\n",
-        );
+    // Each case is one question a pass has not asked yet: of the path, of a file that is gone, of the
+    // file as it is now, and of the text that was kept.
+    for case in ["named", "moved", "marked", "unmarked"] {
+        let sandbox = Sandbox::new(&format!("derive-excluded-{case}"));
+        let kept = if case == "unmarked" { MARKED } else { PLAIN };
+        sandbox.write("notes/private.md", kept);
         sandbox.write("notes/open.md", b"# Fence\n\nThe sorrel is by the fence.\n");
         sandbox.remember(&["notes"]);
         stores::backdate(&stores::layout(&sandbox.vars()).state, 120);
@@ -7285,32 +7288,39 @@ fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
         });
         drop(store);
 
-        let rule = if moved {
-            fs::create_dir(sandbox.dir.join("notes/secret")).expect("a folder");
-            fs::rename(
-                sandbox.dir.join("notes/private.md"),
-                sandbox.dir.join("notes/secret/private.md"),
-            )
-            .expect("moved");
-            format!("{{ path = \"{}\" }}", sandbox.path("notes/secret"))
-        } else {
-            sandbox.write(
-                "notes/private.md",
-                b"---\nsensitivity: restricted\n---\n\n# Garden\n\nThe tarragon is by the shed.\n",
-            );
-            "{ field = \"sensitivity\", values = [\"restricted\"] }".to_owned()
+        let by_path = |name: &str| format!("{{ path = \"{}\" }}", sandbox.path(name));
+        let by_field = "{ field = \"sensitivity\", values = [\"restricted\"] }".to_owned();
+        let rule = match case {
+            "named" => by_path("notes/private.md"),
+            "moved" => {
+                fs::create_dir(sandbox.dir.join("notes/secret")).expect("a folder");
+                fs::rename(
+                    sandbox.dir.join("notes/private.md"),
+                    sandbox.dir.join("notes/secret/private.md"),
+                )
+                .expect("moved");
+                by_path("notes/secret")
+            }
+            "marked" => {
+                sandbox.write("notes/private.md", MARKED);
+                by_field
+            }
+            _ => {
+                sandbox.write("notes/private.md", PLAIN);
+                by_field
+            }
         };
         let provider = Provider::start(vec![answer(SUMMARY_TEXT), answer(SUMMARY_TEXT)]);
         let extra = format!("{SUMMARY_ON}exclude = [{rule}]\n");
         sandbox.configure(&only_ids(&provider.url(), &[private, open], &extra));
         let run = sandbox.run(&["derive"]);
-        assert_eq!(run.code, 0, "{:?}", run.stderr);
+        assert_eq!(run.code, 0, "{case}: {:?}", run.stderr);
         let sent = requests(&provider);
-        assert_eq!(sent.len(), 1, "moved: {moved}");
-        assert!(body(&sent[0]).contains("sorrel"), "moved: {moved}");
-        assert!(!body(&sent[0]).contains("tarragon"), "moved: {moved}");
-        assert_eq!(summary_records(&sandbox, open).len(), 1);
-        assert!(summary_records(&sandbox, private).is_empty());
+        assert_eq!(sent.len(), 1, "{case}");
+        assert!(body(&sent[0]).contains("sorrel"), "{case}");
+        assert!(!body(&sent[0]).contains("tarragon"), "{case}");
+        assert_eq!(summary_records(&sandbox, open).len(), 1, "{case}");
+        assert!(summary_records(&sandbox, private).is_empty(), "{case}");
     }
 }
 
