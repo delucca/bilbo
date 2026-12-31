@@ -2497,7 +2497,7 @@ fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_
             read: &note.paragraph,
         },
         held_back: &bilbo_cli::held_back(),
-        excluded: &|_, _| Ok(false),
+        excluded: &|_, _| Ok(None),
         writer: &|var, named| bilbo_cli::model(&settings, var, named),
         progress: bilbo_cli::console::progress::Progress::quiet(),
         finish: &|store, _| {
@@ -7119,6 +7119,30 @@ fn a_file_that_is_gone_has_its_summary_retired_at_the_next_run() {
 }
 
 #[test]
+fn a_rule_that_names_something_else_leaves_a_gone_files_summary_to_be_retired() {
+    let (sandbox, _provider, gone_id, kept_id, kept_records) =
+        a_withdrawn_file_to_retire("derive-summary-gone-ruled");
+    let config = sandbox.dir.join("config/config.toml");
+    let text = fs::read_to_string(&config).expect("the config file");
+    let rule = "exclude = [{ path = \"/srv/unrelated\" }]\n";
+    fs::write(&config, format!("{rule}{text}")).expect("a config file");
+
+    let run = sandbox.run(&["derive"]);
+
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let records = summary_records(&sandbox, gone_id);
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert!(bilbo_derive::summary::record::read(records[1].as_bytes()).is_none());
+    assert_eq!(summary_records(&sandbox, kept_id), kept_records);
+    let named = sandbox.run(&["derive", &gone_id.to_string()]);
+    assert!(
+        named.stderr.iter().all(|line| !line.contains("exclude")),
+        "{:?}",
+        named.stderr
+    );
+}
+
+#[test]
 fn a_replay_that_fails_after_a_capture_still_brings_the_index_up_to_the_store() {
     let sandbox = Sandbox::filled("derive-replay-fails-after", false);
     let first = sandbox.session(FIRST);
@@ -7329,7 +7353,37 @@ fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
         assert!(!body(&sent[0]).contains("tarragon"), "{case}");
         assert_eq!(summary_records(&sandbox, open).len(), 1, "{case}");
         assert!(summary_records(&sandbox, private).is_empty(), "{case}");
+
+        let named = sandbox.run(&["derive", &private.to_string()]);
+        let why = match case {
+            "moved" => {
+                "is not sent: exclude cannot be asked, since its file is gone or cannot be read"
+            }
+            _ => "is left out by exclude",
+        };
+        assert_eq!(named.stderr, [format!("bilbo: {private} {why}")], "{case}");
     }
+}
+
+#[test]
+fn notes_kept_for_an_entry_a_rule_names_since_are_dropped_at_the_replay() {
+    let sandbox = Sandbox::filled("derive-excluded-replay", false);
+    let provider = Provider::start(Vec::new());
+    let first = sandbox.session(FIRST);
+    let rule = format!(
+        "exclude = [{{ path = \"{}\" }}]\n",
+        sandbox.path("sessions")
+    );
+    sandbox.configure(&only_ids(&provider.url(), &[first], &rule));
+    spooled(&sandbox, &kept_block(&sandbox, first));
+
+    let run = sandbox.run(&["derive"]);
+
+    let dropped = format!("bilbo: dropped a run kept for {first}: exclude leaves it out");
+    assert!(run.stderr.contains(&dropped), "{:?}", run.stderr);
+    assert!(sandbox.notes_of(first).is_none());
+    assert!(spool_names(&sandbox).is_empty());
+    assert!(requests(&provider).is_empty());
 }
 
 #[test]

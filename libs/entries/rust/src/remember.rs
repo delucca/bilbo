@@ -14,7 +14,7 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, StoredLabels, Tag, Tags};
 use bilbo_store::opaque;
 
-use crate::exclude::{self, Rules, Verdict};
+use crate::exclude::{Rules, Verdict};
 use crate::files::{At, Files, Node, at};
 use crate::forget::{self, Forgotten};
 use crate::kind::{Claim, Kind, Proposal};
@@ -62,7 +62,6 @@ pub enum Outcome {
     NewGeneration(Id),
     Unchanged(Id),
     Refused(String),
-    /// A rule names it: nothing of it was read into the store.
     Excluded(String),
 }
 
@@ -118,7 +117,11 @@ impl Output {
                 .iter()
                 .map(|(path, reason)| Item {
                     path: path.clone(),
-                    outcome: Outcome::Refused(reason.clone()),
+                    // What a path rule names was never to be read, so not reading it is no fault.
+                    outcome: match plan.rules.path(path) {
+                        Verdict::Excluded(why) => Outcome::Excluded(why),
+                        _ => Outcome::Refused(reason.clone()),
+                    },
                     moved: None,
                     carried: None,
                     withdrew: None,
@@ -205,20 +208,28 @@ pub fn plan<'k>(
         None => None,
     };
     match files.canonical(&request.target) {
-        Ok(target) => claim_under(target, named, kinds, files, &request.tags, request.run)
-            .map(|plan| Plan { rules, ..plan }),
+        Ok(target) => claim_under(
+            target,
+            named,
+            kinds,
+            rules,
+            files,
+            &request.tags,
+            request.run,
+        ),
         Err(error) => {
             if error.kind() == io::ErrorKind::NotFound
                 && let Some(plan) = claim_gone(
                     &request.target,
                     named,
                     kinds,
+                    rules,
                     files,
                     &request.tags,
                     request.run,
                 )?
             {
-                return Ok(Plan { rules, ..plan });
+                return Ok(plan);
             }
             Err(Error::Target {
                 path: request.target.clone(),
@@ -233,6 +244,7 @@ fn claim_gone<'k>(
     target: &Path,
     named: Option<&'k dyn Kind>,
     kinds: &'k [Box<dyn Kind>],
+    rules: &'k Rules,
     files: &dyn Files,
     tags: &Tagging,
     run: Run,
@@ -247,7 +259,7 @@ fn claim_gone<'k>(
     let Ok(folder) = files.canonical(dir) else {
         return Ok(None);
     };
-    let plan = claim_under(folder.join(name), named, kinds, files, tags, run)?;
+    let plan = claim_under(folder.join(name), named, kinds, rules, files, tags, run)?;
     Ok((!plan.claims.is_empty()).then_some(plan))
 }
 
@@ -255,6 +267,7 @@ fn claim_under<'k>(
     target: PathBuf,
     named: Option<&'k dyn Kind>,
     kinds: &'k [Box<dyn Kind>],
+    rules: &'k Rules,
     files: &dyn Files,
     tags: &Tagging,
     run: Run,
@@ -269,7 +282,7 @@ fn claim_under<'k>(
             tags: tags.clone(),
             run,
             labelled: None,
-            rules: &exclude::NONE,
+            rules,
         });
     }
 
@@ -307,7 +320,7 @@ fn claim_under<'k>(
         tags: tags.clone(),
         run,
         labelled: None,
-        rules: &exclude::NONE,
+        rules,
     })
 }
 
@@ -554,7 +567,7 @@ fn look(
     };
     if entry.head.is_none()
         && !entry.named
-        && let Some(id) = unread_forgotten(entry, stamp, entries)?
+        && let Some(id) = unread_forgotten(entry.forgotten, entry.label, stamp, entries)?
     {
         return Ok(Step::Done(Done::Kept {
             captured: Captured::Unchanged(id),
@@ -563,9 +576,7 @@ fn look(
             recorded: false,
         }));
     }
-    let same = entry
-        .head
-        .filter(|head| stamp.is_some() && head.stamp == stamp);
+    let same = stamped(entry.head, stamp);
     // A rule written since the file was kept can name a file its stamp would skip.
     if let Some(head) = same
         && !entry.rules.reads(kind)
@@ -596,6 +607,8 @@ fn look(
         Verdict::Clear => {}
         Verdict::Excluded(why) => return Ok(Step::Done(Done::Excluded(why))),
         Verdict::Untold(why) => {
+            // A note renamed and not judged must not be taken for gone at its old path.
+            trail.carried = kind.propose(claim, records, &|_| None).id;
             let mut reason = format!("exclude cannot be judged: {why}");
             if let Some(head) = entry.head {
                 let _ = write!(
@@ -748,16 +761,22 @@ fn listed<'l>(
     Ok(slot.get_or_insert_default())
 }
 
-fn unread_forgotten(
-    entry: &mut Held<'_>,
+/// The entry of a file that is as it was when bilbo kept it.
+pub(crate) fn stamped(head: Option<&Head>, stamp: Option<Stamp>) -> Option<&Head> {
+    head.filter(|head| stamp.is_some() && head.stamp == stamp)
+}
+
+/// The forgotten entry whose file is as it was, so it is not read back.
+pub(crate) fn unread_forgotten(
+    slot: &mut Option<Vec<Forgotten>>,
+    label: &CaptureLabel,
     stamp: Option<Stamp>,
-    entries: &mut dyn Entries,
+    entries: &dyn Entries,
 ) -> Result<Option<Id>, Error> {
     let Some(stamp) = stamp else {
         return Ok(None);
     };
-    let label = entry.label;
-    for forgotten in listed(entry.forgotten, entries)?
+    for forgotten in listed(slot, entries)?
         .iter()
         .filter(|forgotten| forgotten.had == *label)
     {
@@ -993,7 +1012,7 @@ fn moved(
     }
 }
 
-fn gives_way(kind: &dyn Kind, holder: &Meta, file: &Path, files: &dyn Files) -> bool {
+pub(crate) fn gives_way(kind: &dyn Kind, holder: &Meta, file: &Path, files: &dyn Files) -> bool {
     if holder.kind != kind.name() {
         return false;
     }
@@ -1477,6 +1496,12 @@ impl StdError for Error {
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
         Self::Store(error)
+    }
+}
+
+impl From<forget::Error> for Error {
+    fn from(error: forget::Error) -> Self {
+        Self::Forget(error)
     }
 }
 

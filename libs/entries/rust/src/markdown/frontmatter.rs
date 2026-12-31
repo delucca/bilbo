@@ -481,6 +481,20 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_judged_by_its_frontmatter_and_a_pdf_is_not() {
+        let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Markdown::default())];
+        let page = |bytes: &[u8]| ruled().page(&kinds, bytes);
+        assert_eq!(
+            page(b"---\nsensitivity: restricted\n---\n<p>text</p>\n"),
+            named()
+        );
+        assert_eq!(
+            page(b"%PDF-1.7\n\xff sensitivity: restricted\n"),
+            Verdict::Clear
+        );
+    }
+
+    #[test]
     fn a_kind_with_frontmatter_reads_its_fields() {
         assert!(Markdown::default().fields().is_some());
         assert!(ruled().reads(&Markdown::default()));

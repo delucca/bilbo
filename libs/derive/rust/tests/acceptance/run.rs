@@ -1476,7 +1476,7 @@ fn a_spool_file_bilbo_cannot_read_stays_when_the_replay_fails() {
         &bilbo_derive::run::Keeping {
             format: &format,
             cap: world.cap,
-            excluded: &|_, _| Ok(false),
+            excluded: &|_, _| Ok(None),
         },
         &mut world.memo,
         &mut world.noted,
@@ -1847,7 +1847,7 @@ fn a_replay_that_removed_a_file_and_then_fails_still_says_so() {
         &bilbo_derive::run::Keeping {
             format: &format,
             cap: world.cap,
-            excluded: &|_, _| Ok(false),
+            excluded: &|_, _| Ok(None),
         },
         &mut world.memo,
         &mut world.noted,

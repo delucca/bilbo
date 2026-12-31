@@ -22,6 +22,7 @@ use bilbo_derive::summary;
 use bilbo_derive::tags;
 use bilbo_derive::tries::{Extent, Tries};
 use bilbo_derive::view::{Counter, Format};
+use bilbo_entries::exclude::Unsent;
 use bilbo_entries::read::refs::{Ref, Target};
 use bilbo_entries::read::{self, Error as ReadError};
 use bilbo_entries::reader::Reader;
@@ -175,6 +176,8 @@ struct Looked {
     noted: Vec<Noted>,
     kinds: Vec<(Id, String)>,
     held_tags: Vec<(Id, Vec<String>)>,
+    /// Entries whose file exclude could not be asked of.
+    unasked: Vec<Id>,
 }
 
 fn tags_instruction(
@@ -533,7 +536,10 @@ fn go(
                 .find(|(held, _)| held == id)
                 .map(|(_, state)| *state)
         });
-        if let Some(message) = state.and_then(|state| not_sent(text, state, kind, summary_state)) {
+        let unasked = looked.unasked.contains(id);
+        if let Some(message) =
+            state.and_then(|state| not_sent(text, state, kind, summary_state, unasked))
+        {
             said.lines.push(message);
             exit = Exit::Refused;
         }
@@ -936,7 +942,7 @@ fn look(
     };
     // The notes and the summary of an entry ask of it apart, and an answer can read its file.
     let answers = RefCell::new(HashMap::new());
-    let excluded = |entries: &dyn Entries, id: Id| -> Result<bool, StoreError> {
+    let excluded = |entries: &dyn Entries, id: Id| -> Result<Option<Unsent>, StoreError> {
         if let Some(&known) = answers.borrow().get(&id) {
             return Ok(known);
         }
@@ -1027,6 +1033,11 @@ fn look(
     }
     drop(own_asked);
     drop(store);
+    let unasked = answers
+        .into_inner()
+        .into_iter()
+        .filter_map(|(id, unsent)| (unsent == Some(Unsent::NoFile)).then_some(id))
+        .collect();
     Ok(Looked {
         plan,
         ids,
@@ -1035,6 +1046,7 @@ fn look(
         noted,
         kinds,
         held_tags,
+        unasked,
     })
 }
 
@@ -1360,6 +1372,7 @@ fn not_sent(
     state: State,
     kind: &str,
     summary: Option<SummaryState>,
+    unasked: bool,
 ) -> Option<Message> {
     let state = match (state, summary) {
         (State::NoInstruction, Some(SummaryState::Out(out))) => out,
@@ -1384,6 +1397,9 @@ fn not_sent(
             "{text} is of the kind {kind}, which derive.all does not name"
         )),
         State::LeftOut => warning(format!("{text} is left out by derive.not_in")),
+        State::Excluded if unasked => {
+            warning(format!("{text} is not sent: {}", Unsent::NoFile.words()))
+        }
         State::Excluded => warning(format!("{text} is left out by exclude")),
         State::StillGrowing | State::Covered | State::PassedOver | State::Due => None,
     }

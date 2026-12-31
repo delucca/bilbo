@@ -10,9 +10,7 @@ use bilbo_store::labels::CaptureLabel;
 
 use crate::files::{At, Files, at};
 use crate::forget::Forgotten;
-use crate::kind::{Claim, Fields, Kind};
-
-pub mod sweep;
+use crate::kind::{Claim, Fields, Kind, Refusal};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
@@ -20,7 +18,6 @@ pub enum Rule {
     Field { name: String, values: Vec<String> },
 }
 
-/// The rules of a run, ready to judge with.
 #[derive(Debug, Default)]
 pub struct Rules {
     paths: Vec<PathRule>,
@@ -93,7 +90,10 @@ impl Rules {
         self.paths.is_empty() && self.fields.is_empty()
     }
 
-    /// Each rule path that could not be looked at, with why.
+    pub(crate) fn has_fields(&self) -> bool {
+        !self.fields.is_empty()
+    }
+
     pub fn unfound(&self) -> impl Iterator<Item = (&Path, &str)> {
         self.paths.iter().filter_map(|rule| {
             rule.unfound
@@ -128,7 +128,6 @@ impl Rules {
             .unwrap_or(Verdict::Clear)
     }
 
-    /// Whether a document of this kind must be read to be judged.
     #[must_use]
     pub fn reads(&self, kind: &dyn Kind) -> bool {
         !self.fields.is_empty() && kind.fields().is_some()
@@ -173,10 +172,23 @@ impl Rules {
             }
         }
     }
+
+    /// A file kept as a page: any text can open with frontmatter, whatever its format, and a PDF
+    /// cannot.
+    #[must_use]
+    pub fn page(&self, kinds: &[Box<dyn Kind>], bytes: &[u8]) -> Verdict {
+        if bytes.starts_with(b"%PDF-") {
+            return Verdict::Clear;
+        }
+        kinds
+            .iter()
+            .map(|kind| self.document(&**kind, bytes))
+            .find(|verdict| *verdict != Verdict::Clear)
+            .unwrap_or(Verdict::Clear)
+    }
 }
 
-/// The file a kept entry was kept from, also once it is forgotten.
-fn path_of(id: Id, label: &CaptureLabel) -> Option<PathBuf> {
+pub(crate) fn path_of(id: Id, label: &CaptureLabel) -> Option<PathBuf> {
     match Forgotten::read(id, label) {
         Some(forgotten) => forgotten.had.path().map(Path::to_path_buf),
         None => label.path().map(Path::to_path_buf),
@@ -190,16 +202,48 @@ fn kind_of<'k>(kinds: &'k [Box<dyn Kind>], name: &str) -> Option<&'k dyn Kind> {
         .map(|kind| &**kind)
 }
 
-/// What the file says as it is now; `None` when no file of that path can be read.
-fn on_disk(rules: &Rules, kind: &dyn Kind, files: &dyn Files, path: &Path) -> Option<Verdict> {
+/// The file's content as the walk reads it; `None` when no file of that path can be read.
+pub(crate) fn content(
+    kind: &dyn Kind,
+    files: &dyn Files,
+    path: &Path,
+) -> Option<Result<Vec<u8>, Refusal>> {
     if at(files, path) != At::File {
         return None;
     }
     let bytes = files.read(path).ok()?;
-    Some(match kind.unpack(path, bytes) {
+    Some(kind.unpack(path, bytes))
+}
+
+fn on_disk(rules: &Rules, kind: &dyn Kind, files: &dyn Files, path: &Path) -> Option<Verdict> {
+    Some(match content(kind, files, path)? {
         Ok(bytes) => rules.document(kind, &bytes),
         Err(refusal) => Verdict::Untold(refusal.to_string()),
     })
+}
+
+/// The `id` a file of this path would give with these bytes.
+pub(crate) fn proposed(kind: &dyn Kind, path: &Path, bytes: &[u8]) -> Option<Id> {
+    kind.propose(&Claim::file(path.to_path_buf()), bytes, &|_| None)
+        .id
+}
+
+/// The text of the newest generation that holds records.
+pub(crate) fn last_text(entries: &dyn Entries, id: Id) -> Result<Option<Vec<u8>>, StoreError> {
+    let Some((mut generation, mut count)) = entries.extent(id, None)? else {
+        return Ok(None);
+    };
+    while count == 0 && generation.0 > 1 {
+        let Some(before) = entries.extent(id, Some(Generation(generation.0 - 1)))? else {
+            break;
+        };
+        (generation, count) = before;
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    let records = entries.read(id, generation, RecordRange { first: 1, count })?;
+    Ok(Some(records.concat()))
 }
 
 /// What the newest generation that holds records says.
@@ -209,20 +253,7 @@ fn kept(
     entries: &dyn Entries,
     id: Id,
 ) -> Result<Verdict, StoreError> {
-    let Some((mut generation, mut count)) = entries.extent(id, None)? else {
-        return Ok(Verdict::Clear);
-    };
-    while count == 0 && generation.0 > 1 {
-        let Some(before) = entries.extent(id, Some(Generation(generation.0 - 1)))? else {
-            break;
-        };
-        (generation, count) = before;
-    }
-    if count == 0 {
-        return Ok(Verdict::Clear);
-    }
-    let records = entries.read(id, generation, RecordRange { first: 1, count })?;
-    Ok(rules.document(kind, &records.concat()))
+    Ok(last_text(entries, id)?.map_or(Verdict::Clear, |text| rules.document(kind, &text)))
 }
 
 /// A kept entry as a pass judges it: by its path, else by its file as it is now, else by the text it
@@ -258,21 +289,46 @@ pub fn entry(
     })
 }
 
-/// Whether nothing of a kept entry may be sent to a model. A doubt is reason enough, and so is a
-/// file that is gone for a kind whose gone file is a gone document, since it may have moved under a
-/// rule.
+/// Why nothing of a kept entry may be sent to a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsent {
+    /// A rule names it, or nobody can say that none does.
+    LeftOut,
+    /// The file the rules would be asked about is gone or cannot be read.
+    NoFile,
+}
+
+impl Unsent {
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Unsent::LeftOut => "exclude leaves it out",
+            Unsent::NoFile => "exclude cannot be asked, since its file is gone or cannot be read",
+        }
+    }
+}
+
+/// `None` when the entry may be sent. A doubt is reason enough not to, and so is a file that is gone
+/// for a kind whose gone file is a gone document, since it may have moved under a rule.
 pub fn unsendable(
     rules: &Rules,
     kinds: &[Box<dyn Kind>],
     files: &dyn Files,
     entries: &dyn Entries,
     id: Id,
-) -> Result<bool, StoreError> {
+) -> Result<Option<Unsent>, StoreError> {
     if rules.is_empty() {
-        return Ok(false);
+        return Ok(None);
+    }
+    // A withdrawn entry has nothing to send, and its summary is still to be retired.
+    if entries
+        .extent(id, None)?
+        .is_some_and(|(_, records)| records == 0)
+    {
+        return Ok(None);
     }
     let Some(meta) = entries.meta(id)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(path) = meta
         .labels
@@ -280,25 +336,35 @@ pub fn unsendable(
         .as_ref()
         .and_then(|label| path_of(id, label))
     else {
-        return Ok(false);
+        return Ok(None);
     };
     if rules.path(&path) != Verdict::Clear {
-        return Ok(true);
+        return Ok(Some(Unsent::LeftOut));
     }
     let Some(kind) = kind_of(kinds, &meta.kind) else {
-        return Ok(false);
+        return Ok(None);
     };
     if kind.withdraws_gone() && at(files, &path) != At::File {
-        return Ok(true);
+        return Ok(Some(Unsent::NoFile));
     }
     if !rules.reads(kind) {
-        return Ok(false);
+        return Ok(None);
     }
-    let file = match on_disk(rules, kind, files, &path) {
-        Some(verdict) => verdict != Verdict::Clear,
-        None => kind.withdraws_gone(),
+    let file = content(kind, files, &path);
+    let clear = match &file {
+        Some(Ok(bytes)) => rules.document(kind, bytes) == Verdict::Clear,
+        Some(Err(_)) => false,
+        None if kind.withdraws_gone() => return Ok(Some(Unsent::NoFile)),
+        None => true,
     };
-    Ok(file || kept(rules, kind, entries, id)? != Verdict::Clear)
+    let text = last_text(entries, id)?;
+    let kept = text
+        .as_ref()
+        .is_none_or(|text| rules.document(kind, text) == Verdict::Clear);
+    // The path can come to hold another note's file, which says nothing about this entry's own.
+    let others = text.is_some_and(|text| proposed(kind, &path, &text) == Some(id))
+        && matches!(&file, Some(Ok(bytes)) if proposed(kind, &path, bytes) != Some(id));
+    Ok((!clear || !kept || others).then_some(Unsent::LeftOut))
 }
 
 /// Whether `text` holds the name as a key, with `:` or `=` since it may be no YAML. The bare word is

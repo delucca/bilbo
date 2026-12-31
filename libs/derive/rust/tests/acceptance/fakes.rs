@@ -24,6 +24,7 @@ use bilbo_derive::tags::{
 };
 use bilbo_derive::tries::{Extent, MOST, Tries};
 use bilbo_derive::view::{Counter, Format, Paragraph};
+use bilbo_entries::exclude::Unsent;
 use bilbo_entries::forget::Forgotten;
 use bilbo_entries::reader::{Passage, Reader};
 use bilbo_entries::tokens::{Estimate, Tokens};
@@ -1333,6 +1334,8 @@ pub struct World {
     pub held_back: Vec<&'static str>,
     /// What exclude leaves out.
     pub excluded: Vec<Id>,
+    /// What is said of each of `excluded`.
+    pub unsent: Unsent,
     /// Each entry that was asked about.
     pub asked_of_excluded: RefCell<Vec<Id>>,
     pub format_reads: Rc<Cell<usize>>,
@@ -1423,6 +1426,7 @@ impl World {
             cap: 32,
             held_back: Vec::new(),
             excluded: Vec::new(),
+            unsent: Unsent::LeftOut,
             asked_of_excluded: RefCell::new(Vec::new()),
             format_reads: Rc::new(Cell::new(0)),
             next: 0,
@@ -1665,7 +1669,7 @@ impl World {
         let readers: Vec<&dyn Reader> = self.readers.iter().map(|reader| &**reader).collect();
         let excluded = |_: &dyn Entries, id: Id| {
             self.asked_of_excluded.borrow_mut().push(id);
-            Ok(self.excluded.contains(&id))
+            Ok(self.excluded.contains(&id).then_some(self.unsent))
         };
         plan::plan(
             &Ports {
@@ -1826,7 +1830,8 @@ impl World {
     pub fn try_replay(&mut self) -> Result<Replayed, Box<run::Interrupted>> {
         let format = format();
         let left_out = self.excluded.clone();
-        let excluded = move |_: &dyn Entries, id: Id| Ok(left_out.contains(&id));
+        let unsent = self.unsent;
+        let excluded = move |_: &dyn Entries, id: Id| Ok(left_out.contains(&id).then_some(unsent));
         run::replay(
             &mut self.shelf,
             &mut self.spooled,

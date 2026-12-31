@@ -1,10 +1,8 @@
-//! What a run says of the rules of `exclude`.
-
 use std::path::Path;
 
 use bilbo_entries::exclude::Rules;
-use bilbo_entries::exclude::sweep::Left;
 use bilbo_entries::remember::{self, Output};
+use bilbo_entries::sweep::Left;
 use bilbo_store::entries::StoreError;
 use bilbo_store::id::Id;
 
@@ -98,8 +96,8 @@ pub fn unread(entries: &[(Id, StoreError)]) -> Vec<Message> {
 mod tests {
     use std::path::PathBuf;
 
-    use bilbo_entries::exclude::sweep::Left;
     use bilbo_entries::remember::{Item, Outcome, Output};
+    use bilbo_entries::sweep::Left;
     use bilbo_store::entries::Generation;
     use bilbo_store::id::Id;
 

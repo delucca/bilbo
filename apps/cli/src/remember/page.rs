@@ -23,7 +23,6 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::segments::Store;
 use clap::Command;
 
-use super::disk::Disk;
 use super::follows::{self, Round};
 use super::looks::{Capture, Found, Looks, Unremoved};
 use super::note::{open_store, outcome};
@@ -405,13 +404,14 @@ fn read_capture(
         }
         Source::File(target) => target,
     };
-    let canonical = fs::canonicalize(target).ok();
-    let absolute = std::path::absolute(target).ok();
-    for path in [absolute.as_deref(), canonical.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        judged_by_rule(round.rules.path(path))?;
+    if !round.rules.is_empty() {
+        // As written and as the disk spells it, since either can be under a rule.
+        for path in [std::path::absolute(target), fs::canonicalize(target)]
+            .into_iter()
+            .flatten()
+        {
+            judged_by_rule(round.rules.path(&path))?;
+        }
     }
     let shown = target.display().to_string();
     let bytes = match edit::read_within(target, settings.pages.size.value) {
@@ -430,19 +430,7 @@ fn read_capture(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let read_as = bilbo_pages::media::of_file(&name, &bytes);
-    let claimed = || {
-        canonical.as_deref().is_some_and(|path| {
-            round
-                .kinds
-                .iter()
-                .any(|kind| !kind.claims(&Disk, path).entries.is_empty())
-        })
-    };
-    if read_as == ReadAs::Text || claimed() {
-        for kind in round.kinds {
-            judged_by_rule(round.rules.document(&**kind, &bytes))?;
-        }
-    }
+    judged_by_rule(round.rules.page(round.kinds, &bytes))?;
     indexing.progress.begin();
     if read_as == ReadAs::Pdf {
         indexing.progress.phase(|| "reading the PDF".to_owned());
