@@ -88,7 +88,7 @@ pub fn keep_into(
         .flat_map(|output| &output.items)
         .filter_map(|item| item.carried)
         .collect();
-    for (plan, output) in plans.into_iter().zip(outputs[start..].iter_mut()) {
+    for (plan, output) in plans.iter().zip(&mut outputs[start..]) {
         withdraw_gone(plan, output, &protected, files, entries)?;
     }
     let left = |target: &Path, named: Option<&str>| -> Result<u64, Error> {
@@ -101,8 +101,8 @@ pub fn keep_into(
         let gone = gone_under(target, &kinds, &BTreeSet::new(), &protected, files, entries)?;
         Ok(gone.len() as u64)
     };
-    for output in &mut outputs[start..] {
-        if !kept_a_file(output) {
+    for (plan, output) in plans.iter().zip(&mut outputs[start..]) {
+        if !kept_a_file(plan, output) {
             output.left_in_recall = left(&output.target, output.kind.as_deref())?;
         }
     }
@@ -128,10 +128,13 @@ pub fn keep_into(
     Ok(())
 }
 
-fn kept_a_file(output: &Output) -> bool {
+/// Whether the walk showed a file, one left out included.
+fn kept_a_file(plan: &Plan<'_>, output: &Output) -> bool {
+    // `Output::unkept` puts first what the walk could not read, and none of it is a file it showed.
     output
         .items
         .iter()
+        .skip(plan.refused.len())
         .any(|item| !matches!(item.outcome, Outcome::Refused(_)))
 }
 
@@ -194,7 +197,7 @@ fn withdraw_gone(
     let Some(kind) = plan.kind.filter(|kind| kind.withdraws_gone()) else {
         return Ok(());
     };
-    if !kept_a_file(output) || !matches!(files.node(&plan.target), Ok(Node::Folder)) {
+    if !kept_a_file(plan, output) || !matches!(files.node(&plan.target), Ok(Node::Folder)) {
         return Ok(());
     }
     let claimed: BTreeSet<&OsStr> = plan

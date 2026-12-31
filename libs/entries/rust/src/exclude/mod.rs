@@ -123,6 +123,7 @@ impl Rules {
         std::iter::once(claim.label())
             .chain(claim.files().iter().map(PathBuf::as_path))
             .chain(claim.belongs_to())
+            .chain(claim.owner_files().iter().map(PathBuf::as_path))
             .map(|path| self.path(path))
             .find(|verdict| *verdict != Verdict::Clear)
             .unwrap_or(Verdict::Clear)
@@ -347,7 +348,8 @@ pub fn unsendable(
     if kind.withdraws_gone() && at(files, &path) != At::File {
         return Ok(Some(Unsent::NoFile));
     }
-    if !rules.reads(kind) {
+    // A note's file is asked whose it is under any rule: its own may have moved under a path rule.
+    if !rules.reads(kind) && !kind.withdraws_gone() {
         return Ok(None);
     }
     let file = content(kind, files, &path);
