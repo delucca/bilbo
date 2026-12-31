@@ -34,7 +34,7 @@ impl Place {
 
     pub fn pack<E>(
         &mut self,
-        mut hits: impl Iterator<Item = Result<Hit, E>>,
+        hits: impl Iterator<Item = Result<Hit, E>>,
         tokens: &dyn Tokens,
         shown: &dyn Fn(&Hit) -> String,
         keep: &mut dyn FnMut(&Hit) -> bool,
@@ -44,14 +44,15 @@ impl Place {
         if self.ended {
             return Ok(packed);
         }
-        let mut waiting = self.held.take();
+        let mut hits = self.held.take().into_iter().map(Ok).chain(hits);
         let mut left = budget;
         while left > 0 {
-            let Some(next) = waiting.take().map(Ok).or_else(|| hits.next()) else {
+            let Some(next) = hits.next() else {
                 self.ended = true;
                 break;
             };
             let mut hit = next?;
+            fit_label(&mut hit, tokens, shown, budget);
             let cost = tokens.count(&shown(&hit));
             if cost <= left {
                 if keep(&hit) {
@@ -62,16 +63,10 @@ impl Place {
             }
             let whole = hit.clone();
             if !cut(&mut hit, tokens, shown, left) {
-                if left < budget {
-                    self.held = Some(whole);
-                } else if whole.capture.is_some() {
-                    waiting = Some(Hit {
-                        capture: None,
-                        ..whole
-                    });
-                    continue;
-                } else {
+                if left == budget {
                     self.ended = true;
+                } else {
+                    self.held = Some(whole);
                 }
                 break;
             }
@@ -95,6 +90,18 @@ pub fn pack<E>(
     budget: usize,
 ) -> Result<Vec<Hit>, E> {
     Place::default().pack(hits, tokens, shown, keep, budget)
+}
+
+/// Leaves half of a whole budget to a hit's text, whatever the length of its label.
+fn fit_label(hit: &mut Hit, tokens: &dyn Tokens, shown: &dyn Fn(&Hit) -> String, budget: usize) {
+    if hit.capture.is_none() {
+        return;
+    }
+    let text = std::mem::take(&mut hit.text);
+    if tokens.count(&shown(hit)) > budget / 2 {
+        hit.capture = None;
+    }
+    hit.text = text;
 }
 
 fn cut(hit: &mut Hit, tokens: &dyn Tokens, shown: &dyn Fn(&Hit) -> String, left: usize) -> bool {
@@ -256,7 +263,7 @@ mod tests {
     }
 
     #[test]
-    fn a_label_that_leaves_no_room_for_text_in_a_whole_budget_is_left_out() {
+    fn a_label_whose_header_takes_more_than_half_of_a_whole_budget_is_left_out() {
         let labelled = |text: &str| Hit {
             capture: CaptureLabel::new("file:/a.md".to_owned()),
             ..hit(text)
@@ -275,25 +282,29 @@ mod tests {
             );
             packed
         };
-        let fits = run(&mut Place::default(), vec![labelled("bbbb")], 15);
-        assert_eq!(texts(&fits), ["b"]);
-        assert!(fits[0].cut && fits[0].capture.is_some());
-        let bare = run(
-            &mut Place::default(),
-            vec![labelled("bbbb"), labelled("c")],
-            14,
-        );
-        assert_eq!(texts(&bare), ["bbbb"]);
-        assert!(!bare[0].cut && bare[0].capture.is_none());
+        let long = "b".repeat(30);
+
+        let half = run(&mut Place::default(), vec![labelled(&long)], 26);
+        assert_eq!(texts(&half), ["b".repeat(12)]);
+        assert!(half[0].cut && half[0].capture.is_some());
+
+        let over = run(&mut Place::default(), vec![labelled(&long)], 25);
+        assert_eq!(texts(&over), ["b".repeat(21)]);
+        assert!(over[0].cut && over[0].capture.is_none());
+
+        let whole = run(&mut Place::default(), vec![labelled("bbbb")], 25);
+        assert_eq!(texts(&whole), ["bbbb"]);
+        assert!(!whole[0].cut && whole[0].capture.is_none());
+
+        assert!(run(&mut Place::default(), vec![labelled("bbbb")], 4).is_empty());
+
         let mut place = Place::default();
-        assert_eq!(
-            texts(&run(&mut place, vec![hit("aaaa"), labelled("bbbb")], 14)),
-            ["aaaa"]
-        );
+        let first = run(&mut place, vec![hit(&"a".repeat(15)), labelled("bbbb")], 26);
+        assert_eq!(texts(&first), ["a".repeat(15)]);
         assert!(place.holds() && !place.ended());
-        let next = run(&mut place, Vec::new(), 14);
+        let next = run(&mut place, Vec::new(), 26);
         assert_eq!(texts(&next), ["bbbb"]);
-        assert!(next[0].capture.is_none());
+        assert!(next[0].capture.is_some());
     }
 
     #[test]

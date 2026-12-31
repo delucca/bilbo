@@ -748,8 +748,10 @@ fn the_skills_take_a_markdown_hits_file_from_its_header() {
     for text in [
         "then the label of its file, `file:<absolute path>`.",
         "For each hit that is on the subject, take the label from its header.",
-        "Read also the entry of a hit on the subject whose header holds no label",
-        "The entry is the file's when the hit's header holds the label `file:<its path>`, the path byte for byte.",
+        "Read also the entry of a hit on the subject whose header holds no label that starts `file:`, `url:` or `doc:`",
+        "| A hit on the subject whose file stands in `<folder>` and whose entry `bilbo read` showed |",
+        "| A hit on the subject for which you ran `bilbo read`, and it failed or printed none of the three labels |",
+        "for the hit whose header holds the label `file:<its path>`, the path byte for byte, and for each hit whose header holds no label that starts `file:`, `url:` or `doc:`.",
     ] {
         assert!(note.contains(text), "note: {text}");
     }
@@ -758,8 +760,17 @@ fn the_skills_take_a_markdown_hits_file_from_its_header() {
     assert!(recall.contains(&format!(
         "=== <ref><TAB><n> lines{label}|<TAB>note|<TAB>conversation]"
     )));
+    for text in [
+        "**Every query, `--in` value, ref and path is one argument,**",
+        "Name the source by it, with no `bilbo read` first. Open the file only when the work needs the file itself",
+    ] {
+        assert!(recall.contains(text), "recall: {text}");
+    }
     let reference = read("plugins/bilbo/skills/reference/SKILL.md");
     assert!(reference.contains(&format!("=== <ref><TAB><n> lines{label}]")));
+    assert!(reference.contains(
+        "When the hit's header holds `file:<path>`, the source's name is that file's name without `.md`"
+    ));
 }
 
 #[test]
@@ -1101,7 +1112,7 @@ fn the_note_skill_leaves_a_guide_alone_and_the_four_manifests_say_one_descriptio
     for sentence in [
         "A hit whose label starts `url:` or `doc:` is a page of the library and no note: pass it over.",
         "A hit whose file is named `guide-<name>.md` is a corpus's guide, which the remember skill writes: pass it over too.",
-        "When the `read` fails, or prints no label line that starts `label: file:`, `label: url:` or `label: doc:`, you do not know where that hit's file stands: stop, report what it printed, and write no new note.",
+        "When the `read` fails, or prints no label line that starts `label: file:`, `label: url:` or `label: doc:`, you do not know which entry the hit is of, or where its file stands: stop, report what it printed, and write no new note.",
         "its name is not `guide-<name>.md`: that file is a corpus's guide, which the remember skill writes. See this by the name alone, before any look at the file;",
         "**Its name:** the new name is not `guide-<name>.md`, which is a guide's.",
         "The name is never `guide-<name>.md`: that is a corpus's guide's name, which the remember skill writes.",
