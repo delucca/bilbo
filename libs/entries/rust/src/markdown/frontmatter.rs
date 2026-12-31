@@ -43,6 +43,7 @@ pub fn fields(bytes: &[u8]) -> Fields {
     match block(text) {
         Block::Absent => Fields::Told(Vec::new()),
         Block::Toml(part) => untold(TOML, part),
+        Block::Json(part) => untold(JSON, part),
         Block::Open => untold("its frontmatter is not closed", text),
         Block::Closed(inner) => match told(inner) {
             Ok(fields) => Fields::Told(fields),
@@ -61,6 +62,7 @@ fn untold(reason: &str, text: &str) -> Fields {
 enum Block<'t> {
     Absent,
     Toml(&'t str),
+    Json(&'t str),
     Open,
     Closed(&'t str),
 }
@@ -77,22 +79,25 @@ fn block(text: &str) -> Block<'_> {
     let Some((_, opened, first)) = lines.find(|(_, _, line)| !line.is_empty()) else {
         return Block::Absent;
     };
+    let mut up_to = |end: &str| {
+        lines
+            .find(|&(_, _, line)| line == end)
+            .map_or(text, |(_, at, _)| &text[..at])
+    };
     match first {
+        "+++" => Block::Toml(up_to("+++")),
+        first if first.starts_with('{') => Block::Json(up_to("}")),
         FENCE => lines
             .find(|&(_, _, line)| line == FENCE || line == "...")
             .map_or(Block::Open, |(start, _, _)| {
                 Block::Closed(&text[opened..start])
             }),
-        "+++" => Block::Toml(
-            lines
-                .find(|&(_, _, line)| line == "+++")
-                .map_or(text, |(_, end, _)| &text[..end]),
-        ),
         _ => Block::Absent,
     }
 }
 
 const TOML: &str = "its frontmatter is TOML, which bilbo does not read";
+const JSON: &str = "its frontmatter is JSON, which bilbo does not read";
 const NOT_YAML: &str = "its frontmatter is not valid YAML";
 const NOT_FIELDS: &str = "its frontmatter is not one set of fields";
 
@@ -110,7 +115,10 @@ fn told(block: &str) -> Result<Vec<Field>, &'static str> {
     let mut fields: Vec<Field> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     let mut documents = 0;
-    for next in Parser::new_from_str(block) {
+    // A quoted or bracketed value that goes on at the column of its key would take the fields below
+    // into itself.
+    let strict = granit_parser::options! { strict_indentation: true };
+    for next in Parser::new_from_str_with_options(block, strict) {
         let Ok((event, _)) = next else {
             return Err(NOT_YAML);
         };
@@ -144,7 +152,7 @@ fn told(block: &str) -> Result<Vec<Field>, &'static str> {
                 open.pop();
             }
             Event::Scalar { value, style, .. } => {
-                let plain = matches!(style, ScalarStyle::Plain { .. });
+                let plain = style.is_plain();
                 let omitted = matches!(style, ScalarStyle::Plain { implicit: true, .. });
                 let at_key = open.last().is_some_and(|top| top.at_key);
                 if at_key && plain && value == "<<" {
@@ -271,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_document_that_may_name_the_ruled_value_and_cannot_be_told_is_never_clear() {
-        let forms: [(&str, &[u8], &str); 18] = [
+        let forms: [(&str, &[u8], &str); 24] = [
             (
                 "a flow mapping's key without a space",
                 b"---\nsensitivity:restricted\n---\n",
@@ -358,6 +366,36 @@ mod tests {
                 b"---\nsensitivity: restricted\n\xff\n---\n",
                 "it is not UTF-8",
             ),
+            (
+                "a single quote that hides the field",
+                b"---\ntitle: 'Twas the night\nsensitivity: restricted\nowner: the boys'\n---\n",
+                NOT_YAML,
+            ),
+            (
+                "a double quote that hides the field",
+                b"---\ntitle: \"Twas\nsensitivity: restricted\nx\"\n---\n",
+                NOT_YAML,
+            ),
+            (
+                "a bracket that hides the field",
+                b"---\ntitle: [Twas\nsensitivity: restricted\n]\n---\n",
+                NOT_YAML,
+            ),
+            (
+                "JSON",
+                b"{\n  \"sensitivity\": \"restricted\"\n}\ntext\n",
+                JSON,
+            ),
+            (
+                "JSON on one line",
+                b"{\"sensitivity\":\"restricted\"}\ntext\n",
+                JSON,
+            ),
+            (
+                "JSON that is not closed",
+                b"{\n  \"a\": {\n  }, \"sensitivity\": \"restricted\"\n",
+                JSON,
+            ),
         ];
         for (name, document, why) in forms {
             assert_eq!(judged(document), Verdict::Untold(why.into()), "{name}");
@@ -399,6 +437,27 @@ mod tests {
                 "---\ntitle: a: b\n---\nsensitivity: restricted\n",
             ),
             ("TOML without the name", "+++\ntitle = 'x'\n+++\n"),
+            ("JSON without the name", "{\n  \"title\": \"x\"\n}\n"),
+            (
+                "the name after a JSON block",
+                "{\n  \"title\": \"x\"\n}  \nsensitivity: restricted\n",
+            ),
+            (
+                "braces, and the bare word",
+                "{{title}}\nour sensitivity to restricted data\n",
+            ),
+            (
+                "a brace that is not first",
+                "Notes\n{\n  \"sensitivity\": \"restricted\"\n}\n",
+            ),
+            (
+                "a quoted value over a blank line",
+                "---\ntitle: \"one\n\n  two\"\nsensitivity: public\n---\n",
+            ),
+            (
+                "a quoted value that goes on indented",
+                "---\ntitle: 'one\n two'\nsensitivity: public\n---\n",
+            ),
         ];
         for (name, document) in forms {
             assert_eq!(judged(document.as_bytes()), Verdict::Clear, "{name}");
