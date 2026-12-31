@@ -250,6 +250,7 @@ pub fn state_text(state: State) -> &'static str {
         State::NotNamed => "left out: not named by derive.in",
         State::KindNotNamed => "left out: not named by derive.all",
         State::LeftOut => "left out: derive.not_in",
+        State::Excluded => "left out: exclude",
     }
 }
 

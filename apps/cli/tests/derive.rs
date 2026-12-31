@@ -2489,6 +2489,7 @@ fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_
             read: &note.paragraph,
         },
         held_back: &bilbo_cli::held_back(),
+        excluded: &|_, _| Ok(false),
         writer: &|var, named| bilbo_cli::model(&settings, var, named),
         progress: bilbo_cli::console::progress::Progress::quiet(),
         finish: &|store, _| {
@@ -7257,6 +7258,60 @@ const FIRST_TEXT: &str = "purslane";
 
 fn mentions_the_first(request: &Request) -> bool {
     body(request).contains(FIRST_TEXT)
+}
+
+#[test]
+fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
+    let _alone = alone();
+    for moved in [false, true] {
+        let sandbox = Sandbox::new(&format!("derive-excluded-{moved}"));
+        sandbox.write(
+            "notes/private.md",
+            b"# Garden\n\nThe tarragon is by the shed.\n",
+        );
+        sandbox.write("notes/open.md", b"# Fence\n\nThe sorrel is by the fence.\n");
+        sandbox.remember(&["notes"]);
+        stores::backdate(&stores::layout(&sandbox.vars()).state, 120);
+        sandbox.remember(&["notes"]);
+        let store = sandbox.store();
+        let [private, open] = ["notes/private.md", "notes/open.md"].map(|name| {
+            let file = sandbox.dir.join(name).canonicalize().expect("canonical");
+            let label = CaptureLabel::file(&file).expect("a label");
+            store
+                .by_capture(&label)
+                .expect("a lookup")
+                .expect("kept")
+                .id
+        });
+        drop(store);
+
+        let rule = if moved {
+            fs::create_dir(sandbox.dir.join("notes/secret")).expect("a folder");
+            fs::rename(
+                sandbox.dir.join("notes/private.md"),
+                sandbox.dir.join("notes/secret/private.md"),
+            )
+            .expect("moved");
+            format!("{{ path = \"{}\" }}", sandbox.path("notes/secret"))
+        } else {
+            sandbox.write(
+                "notes/private.md",
+                b"---\nsensitivity: restricted\n---\n\n# Garden\n\nThe tarragon is by the shed.\n",
+            );
+            "{ field = \"sensitivity\", values = [\"restricted\"] }".to_owned()
+        };
+        let provider = Provider::start(vec![answer(SUMMARY_TEXT), answer(SUMMARY_TEXT)]);
+        let extra = format!("{SUMMARY_ON}exclude = [{rule}]\n");
+        sandbox.configure(&only_ids(&provider.url(), &[private, open], &extra));
+        let run = sandbox.run(&["derive"]);
+        assert_eq!(run.code, 0, "{:?}", run.stderr);
+        let sent = requests(&provider);
+        assert_eq!(sent.len(), 1, "moved: {moved}");
+        assert!(body(&sent[0]).contains("sorrel"), "moved: {moved}");
+        assert!(!body(&sent[0]).contains("tarragon"), "moved: {moved}");
+        assert_eq!(summary_records(&sandbox, open).len(), 1);
+        assert!(summary_records(&sandbox, private).is_empty());
+    }
 }
 
 #[test]

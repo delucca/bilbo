@@ -258,6 +258,49 @@ pub fn entry(
     })
 }
 
+/// Whether nothing of a kept entry may be sent to a model. A doubt is reason enough, and so is a
+/// file that is gone for a kind whose gone file is a gone document, since it may have moved under a
+/// rule.
+pub fn unsendable(
+    rules: &Rules,
+    kinds: &[Box<dyn Kind>],
+    files: &dyn Files,
+    entries: &dyn Entries,
+    id: Id,
+) -> Result<bool, StoreError> {
+    if rules.is_empty() {
+        return Ok(false);
+    }
+    let Some(meta) = entries.meta(id)? else {
+        return Ok(false);
+    };
+    let Some(path) = meta
+        .labels
+        .capture
+        .as_ref()
+        .and_then(|label| path_of(id, label))
+    else {
+        return Ok(false);
+    };
+    if rules.path(&path) != Verdict::Clear {
+        return Ok(true);
+    }
+    let Some(kind) = kind_of(kinds, &meta.kind) else {
+        return Ok(false);
+    };
+    if kind.withdraws_gone() && at(files, &path) != At::File {
+        return Ok(true);
+    }
+    if !rules.reads(kind) {
+        return Ok(false);
+    }
+    let file = match on_disk(rules, kind, files, &path) {
+        Some(verdict) => verdict != Verdict::Clear,
+        None => kind.withdraws_gone(),
+    };
+    Ok(file || kept(rules, kind, entries, id)? != Verdict::Clear)
+}
+
 /// Whether `text` holds the name as a key, with `:` or `=` since it may be no YAML. The bare word is
 /// not enough: a `---` can be a rule across a page.
 fn is_written(text: &str, name: &str) -> bool {

@@ -33,6 +33,7 @@ use bilbo_setup::launchd::Launchd;
 use bilbo_setup::program::Bounds;
 use bilbo_setup::report::Status;
 use bilbo_setup::systemd::Systemd;
+use bilbo_store::entries::Entries;
 use clap::{Command, CommandFactory, Parser, Subcommand};
 
 use crate::console::args::{Parsed, parse, typed, usage, verbs, with_verbs};
@@ -1225,6 +1226,15 @@ fn dispatch(
                     let held_back = held_back();
                     let excluding = Excluding::new(&settings, &env.var);
                     let round = excluding.round(&settings, &kinds);
+                    let excluded = |entries: &dyn Entries, id| {
+                        bilbo_entries::exclude::unsendable(
+                            round.rules,
+                            round.kinds,
+                            round.files,
+                            entries,
+                            id,
+                        )
+                    };
                     let hand = derive::Hand {
                         readers: &readers,
                         tokenizer: indexing.tokenizer,
@@ -1237,6 +1247,7 @@ fn dispatch(
                             read: &note.paragraph,
                         },
                         held_back: &held_back,
+                        excluded: &excluded,
                         writer: &counted_writer(&settings, &progress),
                         progress: progress.clone(),
                         finish: &|store, kept| {
