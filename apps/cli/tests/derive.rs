@@ -25,6 +25,7 @@ use bilbo_store::segments::{Options, Store};
 use serde_json::{Value, json};
 
 mod notes;
+mod rounds;
 mod runner;
 mod sandbox;
 mod scratch;
@@ -175,6 +176,7 @@ fn tune(mut indexing: Indexing<'_>) -> Indexing<'_> {
     indexing
 }
 
+use rounds::round;
 use runner::{Run, Sandbox};
 
 fn bilbo(vars: HashMap<String, OsString>, args: &[&str]) -> Run {
@@ -1441,11 +1443,10 @@ fn poisoned_remember(sandbox: &Sandbox, folder: &str) {
         args,
         &mut env,
         &settings,
-        &bilbo_cli::kinds(&settings).expect("the kinds"),
+        &round(&settings, &bilbo_cli::kinds(&settings).expect("the kinds")),
         &indexing,
         &bilbo_cli::remember::Handed {
             written: &written,
-            labelled: &bilbo_cli::labelled,
             page: &bilbo_cli::pages(&settings),
         },
     )

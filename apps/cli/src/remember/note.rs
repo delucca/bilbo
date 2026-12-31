@@ -2,14 +2,13 @@ use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
-use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Tagging, Tally, Written as Request, WrittenAnswer};
 use bilbo_entries::tag;
 use bilbo_store::id::{Id, MintError};
 use bilbo_store::labels::{CaptureLabel, Tag};
 use bilbo_store::segments::Store;
 
-use super::follows;
+use super::follows::{self, Round};
 use super::refused;
 use super::view::{Run, Totals, human_totals, plain_totals, troubled};
 use crate::console::closing::Closing;
@@ -84,7 +83,7 @@ pub fn keep(
     written: &Written,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let Note {
@@ -117,8 +116,7 @@ pub fn keep(
     let closing = match &answer {
         WrittenAnswer::Kept { .. } | WrittenAnswer::Refused(_) => follows::finish(
             store,
-            &settings.follow.value,
-            kinds,
+            round,
             indexing,
             u64::from(matches!(answer, WrittenAnswer::Kept { .. })),
         ),

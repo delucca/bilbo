@@ -1,6 +1,8 @@
 pub mod disk;
 pub mod edit;
+pub mod excluded;
 pub mod follows;
+pub mod guarded;
 pub mod index;
 pub mod looks;
 pub mod messages;
@@ -15,9 +17,7 @@ use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use bilbo_entries::exclude;
 use bilbo_entries::follows::Follow;
-use bilbo_entries::forget::Labelled;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Output, Request, Tagging};
 use bilbo_entries::tag;
@@ -36,6 +36,7 @@ use crate::console::settings::{EDITOR, Settings};
 use crate::console::theme::Mark;
 use bilbo_entries::files::{Files, Node};
 use disk::Disk;
+use follows::Round;
 use messages::{again, moves, passed, refusals, stopped, tagged, withdrawals};
 
 const SUMMARY: &str = "Keep files, a page or a note as entries, and what changed since";
@@ -121,13 +122,7 @@ Docs: https://github.com/delucca/bilbo/wiki/Commands#remember";
 
 pub struct Handed<'a> {
     pub written: &'a note::Written,
-    pub labelled: &'a Labelled<'a>,
     pub page: &'a page::Needs,
-}
-
-struct Way<'a> {
-    follow: bool,
-    labelled: &'a Labelled<'a>,
 }
 
 pub fn run(
@@ -135,7 +130,7 @@ pub fn run(
     args: Args,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
     handed: &Handed<'_>,
 ) -> Result<Outcome, Failure> {
@@ -156,7 +151,7 @@ pub fn run(
             ));
         }
         if args.tags.is_empty() && env.terminal.is_some() {
-            return prompted(root, env, settings, kinds, indexing, handed);
+            return prompted(root, env, settings, round, indexing, handed);
         }
         return Err(usage_said(
             root,
@@ -281,11 +276,11 @@ pub fn run(
         cap: settings.tag_cap.value,
     };
     let Some(target) = args.target else {
-        return edited(&tags, written, env, settings, kinds, indexing);
+        return edited(&tags, written, env, settings, round, indexing);
     };
     if from_input {
         let text = note::from_input(&mut env.stdin)?;
-        return typed(&text, &tags, written, env, settings, kinds, indexing);
+        return typed(&text, &tags, written, env, settings, round, indexing);
     }
     if let Some(ranges) = lines {
         return page::keep_lines(
@@ -298,7 +293,7 @@ pub fn run(
             handed,
             env,
             settings,
-            kinds,
+            round,
             indexing,
         );
     }
@@ -315,9 +310,9 @@ pub fn run(
             tags: &tags,
         };
         if given.look {
-            return page::look(&given, handed, settings, indexing);
+            return page::look(&given, handed, settings, round, indexing);
         }
-        return page::keep(&given, handed, env, settings, kinds, indexing);
+        return page::keep(&given, handed, env, settings, round, indexing);
     }
     let request = Request {
         target,
@@ -325,11 +320,7 @@ pub fn run(
         tags,
         run: bilbo_entries::remember::Run::ByHand,
     };
-    let way = Way {
-        follow: args.follow,
-        labelled: handed.labelled,
-    };
-    keep_files(root, &request, &way, env, settings, kinds, indexing)
+    keep_files(root, &request, args.follow, env, settings, round, indexing)
 }
 
 pub fn is_url(target: &Path) -> bool {
@@ -354,7 +345,7 @@ fn edited(
     written: &note::Written,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let editor = &settings.remember_editor.value;
@@ -367,7 +358,7 @@ fn edited(
             names.join(", ")
         )));
     }
-    edit::run(editor, tags, written, env, settings, kinds, indexing)
+    edit::run(editor, tags, written, env, settings, round, indexing)
 }
 
 fn typed(
@@ -376,7 +367,7 @@ fn typed(
     written: &note::Written,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let note = note::Note {
@@ -385,15 +376,14 @@ fn typed(
         tags,
         draft: None,
     };
-    note::keep(note, written, env, settings, kinds, indexing)
+    note::keep(note, written, env, settings, round, indexing)
 }
 
 struct Chosen<'a, 'b> {
     root: &'a Command,
     written: &'a note::Written,
-    labelled: &'a Labelled<'a>,
     settings: &'a Settings,
-    kinds: &'a [Box<dyn Kind>],
+    round: &'a Round<'a>,
     indexing: &'a Indexing<'b>,
     handed: &'a Handed<'a>,
     tags: Tagging,
@@ -408,7 +398,7 @@ impl prompt::Ways for Chosen<'_, '_> {
             self.written,
             env,
             self.settings,
-            self.kinds,
+            self.round,
             self.indexing,
         )
     }
@@ -419,7 +409,7 @@ impl prompt::Ways for Chosen<'_, '_> {
             self.written,
             env,
             self.settings,
-            self.kinds,
+            self.round,
             self.indexing,
         )
     }
@@ -434,17 +424,13 @@ impl prompt::Ways for Chosen<'_, '_> {
             tags: self.tags.clone(),
             run: bilbo_entries::remember::Run::ByHand,
         };
-        let way = Way {
-            follow: false,
-            labelled: self.labelled,
-        };
         keep_files(
             self.root,
             &request,
-            &way,
+            false,
             env,
             self.settings,
-            self.kinds,
+            self.round,
             self.indexing,
         )
     }
@@ -454,16 +440,15 @@ fn prompted(
     root: &Command,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
     handed: &Handed<'_>,
 ) -> Result<Outcome, Failure> {
     let mut ways = Chosen {
         root,
         written: handed.written,
-        labelled: handed.labelled,
         settings,
-        kinds,
+        round,
         indexing,
         handed,
         tags: Tagging {
@@ -477,10 +462,10 @@ fn prompted(
 fn keep_files(
     root: &Command,
     request: &Request,
-    way: &Way<'_>,
+    follow: bool,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     indexing.progress.begin();
@@ -488,7 +473,7 @@ fn keep_files(
         .progress
         .phase_at("looking for files under", &request.target);
     let mut plan =
-        remember::plan(request, kinds, &exclude::NONE, &Disk).map_err(|error| match error {
+        remember::plan(request, round.kinds, round.rules, &Disk).map_err(|error| match error {
             remember::Error::UnknownKind { .. } | remember::Error::SeveralKinds { .. } => {
                 usage(root, sanitize(&error.to_string()), Some("remember"))
             }
@@ -497,7 +482,7 @@ fn keep_files(
             | remember::Error::Forget(_)
             | remember::Error::Contradiction { .. } => refused(&error),
         })?;
-    plan.labelled = Some(way.labelled);
+    plan.labelled = Some(round.labelled);
     indexing.progress.phase(|| {
         format!(
             "keeping {}",
@@ -531,40 +516,50 @@ fn keep_files(
         }
         notes = tagged(&output, &fresh);
         let kept = view::Totals::of(std::slice::from_ref(&output)).kept();
-        let closing = follows::finish(store, &settings.follow.value, kinds, indexing, kept);
+        let closing = follows::finish(store, round, indexing, kept);
         (output, closing)
     };
     let mut config = false;
-    if way.follow && !closing.failed {
-        let follow = Follow {
-            path: plan.target.clone(),
-            kind: plan.kind.map(|kind| kind.name().to_owned()),
-        };
-        match save::save(settings, &follow, &|name| (env.var)(name)) {
-            Ok(saved) => closing.messages.push(saved.message()),
-            Err(refusal) => {
-                closing.messages.push(refusal.message());
-                config = true;
+    if follow && !closing.failed {
+        if let Some(rule) = round.rules.over(&plan.target) {
+            // Saved, it would stop every later pass.
+            closing.messages.push(Message::warning(&format!(
+                "not saved as a follow: exclude names the path {}, which is or holds {}",
+                rule.display(),
+                plan.target.display()
+            )));
+        } else {
+            let follow = Follow {
+                path: plan.target.clone(),
+                kind: plan.kind.map(|kind| kind.name().to_owned()),
+            };
+            match save::save(settings, &follow, &|name| (env.var)(name)) {
+                Ok(saved) => closing.messages.push(saved.message()),
+                Err(refusal) => {
+                    closing.messages.push(refusal.message());
+                    config = true;
+                }
             }
         }
     }
-    let one_file = output.claimed == 0
-        && output.kind.is_none()
+    let file = output.claimed == 0
         && Disk
             .canonical(&plan.target)
             .and_then(|path| Disk.node(&path))
             .is_ok_and(|node| node == Node::File);
-    Ok(outcome(output, notes, closing, config, one_file))
+    Ok(outcome(output, notes, closing, config, file))
 }
 
-fn outcome(
+#[must_use]
+pub fn outcome(
     output: Output,
     notes: Vec<Message>,
     closing: Closing,
     config: bool,
-    one_file: bool,
+    file: bool,
 ) -> Outcome {
     let mut diagnostics = refusals(std::slice::from_ref(&output));
+    diagnostics.extend(excluded::excluded(std::slice::from_ref(&output)));
     if !closing.failed {
         diagnostics.extend(moves(std::slice::from_ref(&output)));
         diagnostics.extend(withdrawals(std::slice::from_ref(&output)));
@@ -574,11 +569,19 @@ fn outcome(
     diagnostics.extend(notes);
     if output.claimed == 0 {
         let target = output.target.display();
+        let left_out = output
+            .items
+            .iter()
+            .any(|item| matches!(item.outcome, remember::Outcome::Excluded(_)));
         diagnostics.push(Message::warning(&match &output.kind {
+            _ if left_out && file => format!("nothing to keep: exclude leaves out {target}"),
+            _ if left_out => {
+                format!("nothing to keep: exclude leaves out every file under {target}")
+            }
             None => format!("nothing to keep: no kind claims a file under {target}"),
             Some(kind) => format!("nothing to keep: {kind} claims no file under {target}"),
         }));
-        if one_file {
+        if file && output.kind.is_none() {
             diagnostics.push(Message::info(
                 "a saved page needs its origin: --origin <url> or --origin doc:<name>",
             ));
