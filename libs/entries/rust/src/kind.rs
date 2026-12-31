@@ -9,6 +9,7 @@ pub struct Claim {
     label: PathBuf,
     files: Vec<PathBuf>,
     belongs_to: Option<PathBuf>,
+    owner_files: Vec<PathBuf>,
 }
 
 impl Claim {
@@ -18,6 +19,7 @@ impl Claim {
             files: vec![path.clone()],
             label: path,
             belongs_to: None,
+            owner_files: Vec::new(),
         }
     }
 
@@ -30,6 +32,13 @@ impl Claim {
     #[must_use]
     pub fn belonging_to(mut self, label: PathBuf) -> Claim {
         self.belongs_to = Some(label);
+        self
+    }
+
+    /// Another file of the entry this one belongs to, such as the packed one: a rule may name it.
+    #[must_use]
+    pub fn owner_or(mut self, file: PathBuf) -> Claim {
+        self.owner_files.push(file);
         self
     }
 
@@ -46,6 +55,11 @@ impl Claim {
     #[must_use]
     pub fn files(&self) -> &[PathBuf] {
         &self.files
+    }
+
+    #[must_use]
+    pub fn owner_files(&self) -> &[PathBuf] {
+        &self.owner_files
     }
 }
 

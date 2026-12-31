@@ -242,10 +242,11 @@ fn carried<'k>(
             else {
                 continue;
             };
-            // A file the walk would pass over by its stamp is as it was, and has taken no note.
+            // A file the walk would pass over by its stamp is as it was, and has taken no note. Under
+            // a field rule the walk reads it all the same: two notes of one size and time can swap.
             let head = entries.by_capture(&label)?;
             let stamp = files.stamp(file).ok();
-            if stamped(head.as_ref(), stamp).is_some()
+            if (!rules.reads(kind) && stamped(head.as_ref(), stamp).is_some())
                 || (head.is_none()
                     && unread_forgotten(&mut forgotten, &label, stamp, entries)?.is_some())
             {
