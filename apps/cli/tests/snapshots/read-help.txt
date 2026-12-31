@@ -15,7 +15,7 @@ Output:
   more: bilbo read ...   the last line: the command for the next page
   end: ...               the last line: nothing is left of what was asked
   cut: ...; more: ...    the last line after a cut record: how to read it whole
-With no #r: metadata and outline. Only the last line is bilbo's own.
+No #r: metadata and outline. bilbo's own: the last line, a conversation's first.
 
 Exit:
   0  success, also when no record of the range renders

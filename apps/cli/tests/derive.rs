@@ -2280,7 +2280,7 @@ fn a_bad_instruction_file_is_a_config_error() {
         ),
         (
             format!("note = \"{}\"", fine.display()),
-            "bilbo: derive.instructions.note: no reader reads the kind 'note'; the kinds are markdown, session"
+            "bilbo: derive.instructions.note: no reader reads the kind 'note'; the kinds are conversation, markdown, session"
                 .to_owned(),
         ),
     ];
@@ -2487,6 +2487,7 @@ fn a_pending_replay_followed_by_an_untrusted_scope_keeps_what_its_close_refused_
             write: &note.line,
             read: &note.paragraph,
         },
+        held_back: &bilbo_cli::held_back(),
         writer: &|var, named| bilbo_cli::model(&settings, var, named),
         progress: bilbo_cli::console::progress::Progress::quiet(),
         finish: &|store, _| {
@@ -6864,13 +6865,15 @@ fn four_queries(sandbox: &Sandbox, file: Id) -> Vec<(u8, String, Vec<String>, St
     found
 }
 
-const DIGEST_KEYS: [(&str, &str); 12] = [
+const DIGEST_KEYS: [(&str, &str); 14] = [
     ("BILBO_DIGEST_MARKDOWN_MOST", "6"),
     ("BILBO_DIGEST_SESSION_MOST", "6"),
     ("BILBO_DIGEST_NOTE_MOST", "6"),
     ("BILBO_DIGEST_MARKDOWN_FLOOR", "0"),
     ("BILBO_DIGEST_SESSION_FLOOR", "0"),
     ("BILBO_DIGEST_NOTE_FLOOR", "0"),
+    ("BILBO_DIGEST_CONVERSATION_MOST", "0"),
+    ("BILBO_DIGEST_CONVERSATION_FLOOR", "0"),
     ("BILBO_DIGEST_SESSION_OLD_AFTER", "36500d"),
     ("BILBO_DIGEST_SESSION_SUBAGENTS", "false"),
     ("BILBO_DIGEST_SESSION_PARTS", "false"),
@@ -6880,9 +6883,13 @@ const DIGEST_KEYS: [(&str, &str); 12] = [
 ];
 
 fn digest_prompt(sandbox: &Sandbox, session: &str, prompt: &str) -> Run {
+    digest_with(sandbox, session, prompt, &[])
+}
+
+fn digest_with(sandbox: &Sandbox, session: &str, prompt: &str, extra: &[(&str, &str)]) -> Run {
     let mut vars = sandbox.vars();
-    for (name, value) in DIGEST_KEYS {
-        vars.insert(name.to_owned(), OsString::from(value));
+    for (name, value) in DIGEST_KEYS.iter().chain(extra) {
+        vars.insert((*name).to_owned(), OsString::from(value));
     }
     let hook = format!("{{\"session_id\":\"{session}\",\"prompt\":\"{prompt}\"}}").into_bytes();
     let var: Var = Rc::new(move |name| vars.get(name).cloned());
@@ -7549,11 +7556,11 @@ fn a_kind_derive_cannot_take_is_a_config_error() {
     for (kind, line) in [
         (
             "nothing",
-            "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are markdown, session",
+            "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are conversation, markdown, session",
         ),
         (
             "note",
-            "bilbo: derive.all: 'note' is the kind of the notes derive writes; the kinds are markdown, session",
+            "bilbo: derive.all: 'note' is the kind of the notes derive writes; the kinds are conversation, markdown, session",
         ),
     ] {
         sandbox.configure(&all_of(&provider.url(), kind));
@@ -7570,7 +7577,7 @@ fn a_kind_derive_cannot_take_is_a_config_error() {
             (
                 2,
                 vec![
-                    "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are markdown, session"
+                    "bilbo: derive.all: no reader reads the kind 'nothing'; the kinds are conversation, markdown, session"
                         .to_owned()
                 ]
             ),
@@ -7955,4 +7962,117 @@ fn a_run_the_engine_stops_leaves_no_tool_running() {
         .expect("sh")
         .success();
     assert!(!alive, "{pid} still runs: {:?}", run.stderr);
+}
+
+const CHAT_FILE: &str = "neighbours/garden.bilbo-conversation.jsonl";
+const CHAT: &str = include_str!(
+    "../../../libs/entries/rust/fixtures/conversation/horta-do-predio-2026-12.bilbo-conversation.jsonl"
+);
+const ONLY_IN_THE_CHAT: [&str; 4] = [
+    "mangueira",
+    "quartinho",
+    "Horta do pr",
+    "120363041234567890",
+];
+
+/// A session and a conversation, both finished. The conversation is named by `derive.in` through
+/// its folder, its tag and its own reference, it has an instruction, and every feature is on.
+fn with_a_chat(test: &str, url: &str, all: &str) -> (Sandbox, Id) {
+    let sandbox = Sandbox::filled(test, false);
+    sandbox.write(CHAT_FILE, CHAT.as_bytes());
+    sandbox.remember(&["neighbours"]);
+    let chat = sandbox.of_kind("conversation", false)[0];
+    declare_through_the_store(&sandbox, chat, &["garden"]);
+    let instruction = script(&sandbox, "Write notes about this conversation.");
+    let first = sandbox.session(FIRST);
+    sandbox.configure(&config(url, "").replace(
+        "derive.in = [\"sessions\"]\n",
+        &format!(
+            "derive.in = [\"{first}\", \"neighbours\", \"tag:garden\", \"{chat}\"]\nderive.all = [{all}]\nderive.instructions = {{ conversation = \"{instruction}\" }}\n{TAGS_ON}{SUMMARY_ON}"
+        ),
+    ));
+    (sandbox, chat)
+}
+
+fn holds_the_chat(request: &Request) -> bool {
+    ONLY_IN_THE_CHAT
+        .iter()
+        .any(|word| body(request).contains(word))
+}
+
+#[test]
+fn no_request_holds_a_conversation_that_derive_all_does_not_name() {
+    let provider = Provider::start(vec![
+        answer(NOTE_TEXT),
+        answer("garden"),
+        answer(SUMMARY_TEXT),
+    ]);
+    let (sandbox, chat) = with_a_chat("derive-chat-held", &provider.url(), "");
+    let dry = sandbox.run(&["derive", "--dry-run", &chat.to_string()]);
+    assert_eq!(dry.code, 0, "{:?}", dry.stderr);
+    assert!(
+        dry.stdout.contains(&format!(
+            "entry\t{chat}\tleft out: not named by derive.all\t-\t0"
+        )),
+        "{}",
+        dry.stdout
+    );
+    let every = sandbox.run(&["derive", "--dry-run"]);
+    assert!(
+        every.stdout.contains("\nnamed: 1 entries by derive.in"),
+        "{}",
+        every.stdout
+    );
+    let run = sandbox.run(&["derive"]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let named = sandbox.run(&["derive", &chat.to_string()]);
+    assert_eq!(
+        (named.code, named.stderr),
+        (
+            1,
+            vec![format!(
+                "bilbo: {chat} is of the kind conversation, which derive.all does not name"
+            )]
+        )
+    );
+    let seen = requests(&provider);
+    assert_eq!(seen.len(), 3, "the session's notes, tags and summary");
+    assert!(!seen.iter().any(holds_the_chat));
+    assert!(sandbox.notes_of(chat).is_none());
+}
+
+#[test]
+fn a_conversation_derive_all_names_is_sent_for_its_notes_and_its_summary_and_digest_shows_neither()
+{
+    let provider = Provider::start(vec![
+        answer("r2-5\nThe hose is in the shed."),
+        answer("garden"),
+        answer("The neighbours looked for the hose."),
+    ]);
+    let (sandbox, chat) = with_a_chat("derive-chat-named", &provider.url(), "\"conversation\"");
+    let run = sandbox.run(&["derive", &chat.to_string()]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let seen = requests(&provider);
+    assert!(
+        seen.iter().any(|request| !asks_for_tags(request)
+            && !asks_for_summary(request)
+            && holds_the_chat(request)),
+        "the notes' request"
+    );
+    assert!(seen.iter().any(asks_for_tags));
+    assert!(seen.iter().any(asks_for_summary));
+    assert!(sandbox.notes_of(chat).is_some());
+    assert_eq!(summary_records(&sandbox, chat).len(), 1);
+    let listed = digest_with(
+        &sandbox,
+        "00000000-0000-4000-8000-000000000001",
+        "mangueira nova quartinho",
+        &[("BILBO_DIGEST_CONVERSATION_MOST", "2")],
+    );
+    let row = listed
+        .stdout
+        .lines()
+        .find(|line| line.contains("Horta do prédio"))
+        .unwrap_or_else(|| panic!("{:?} {}", listed.stderr, listed.stdout));
+    assert!(row.ends_with("\tHorta do prédio\t-"), "{row}");
 }

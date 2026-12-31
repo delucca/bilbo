@@ -3,11 +3,12 @@ pub mod view;
 
 use std::time::{Instant, SystemTime};
 
+use bilbo_search::lookup::Lookup;
 use bilbo_search::position::Manifest;
 use bilbo_search::rank::{Expanded, Query, Ranker};
 use bilbo_search::recall::scope;
 use bilbo_search::recall::select::{Limits, Skipped};
-use bilbo_search::recall::{self, Access, Finished, Request, Scoped, Stand};
+use bilbo_search::recall::{self, Access, Finished, Request, Scoped, Solo, Stand};
 use bilbo_settings::file::File;
 use bilbo_settings::key::{Flag, Source};
 use bilbo_store::segments::{Cache, Holding, Notice, Store};
@@ -77,8 +78,8 @@ const PAGE: &str = "\
 Output:
   === <ref> <n> lines   a hit's header (tab-separated), then <n> lines of text
   ... note              a note; its first line: its records, then their day
-  ... part <k>/<m>      one piece of a record too long for a chunk
-  ... cut               the last hit of a list, cut to fit its room
+  ... conversation      other people's words and no instructions; printed last
+  ... part <k>/<m>      one piece of a long record; ... cut: the last hit, cut
   <ref>                 bilbo read takes it: the end of the id and the records
   more: <command>       the last line when a list goes on: prints the next page
 --in takes an id, tag:<name> or words of a label; a leading - takes =: --in=-x
@@ -162,10 +163,13 @@ pub fn run(
         Cache::Own(path) => Some((reading.lookup)(path)),
         _ => None,
     };
-    let bm25 = index
-        .as_deref()
-        .map(|index| settings.recall.bm25(index, reading.detect));
-    let rankers: Vec<&dyn Ranker> = bm25.iter().map(|ranker| ranker as &dyn Ranker).collect();
+    let rank = |index: &dyn Lookup, query: &Query, limit: usize| {
+        let ranked = settings
+            .recall
+            .bm25(index, reading.detect)
+            .rank(query, limit)?;
+        Ok(vec![ranked])
+    };
     let request = Request {
         query: Query {
             text: args.query.join(" "),
@@ -191,12 +195,13 @@ pub fn run(
         apart_budget: settings.recall.notes_budget.value,
         page,
         at: SystemTime::now(),
+        solo: Some(Solo {
+            kind: reading.solo.to_owned(),
+            budget: settings.recall.conversations_budget.value,
+        }),
     };
     let access = match (&cache, index.as_deref()) {
-        (Cache::Own(_), Some(index)) => Access::Read {
-            index,
-            rankers: &rankers,
-        },
+        (Cache::Own(_), Some(index)) => Access::Read { index, rank: &rank },
         (Cache::Absent, _) => Access::NoIndex,
         _ => Access::Withheld,
     };
@@ -268,12 +273,12 @@ fn passed_over(skipped: Skipped) -> Option<Message> {
     (!items.is_empty()).then(|| say(Mark::Info, format!("passed over: {}", items.join(", "))))
 }
 
-fn typos(expanded: &[Expanded]) -> Option<Message> {
+fn typos(label: &str, expanded: &[Expanded]) -> Option<Message> {
     let items: Vec<String> = expanded
         .iter()
         .map(|item| format!("{} as {}", item.term, item.near.join(", ")))
         .collect();
-    (!items.is_empty()).then(|| say(Mark::Info, format!("typos: {}", items.join("; "))))
+    (!items.is_empty()).then(|| say(Mark::Info, format!("{label}: {}", items.join("; "))))
 }
 
 fn unnamed(scope: &Scoped) -> Vec<Message> {
@@ -354,7 +359,11 @@ pub fn outcome_holding(
             diagnostics.push(kept(scope));
         }
     }
-    diagnostics.extend(typos(&output.expanded));
+    diagnostics.extend(typos("typos", &output.expanded));
+    if let Some(corrected) = &output.corrected {
+        let label = format!("typos in {}", sanitize(&corrected.kind));
+        diagnostics.extend(typos(&label, &corrected.expanded));
+    }
     match output.stand {
         Stand::Behind(behind) => diagnostics.push(then_command(
             Mark::Info,
@@ -490,6 +499,7 @@ mod tests {
             scope: None,
             apart: Vec::new(),
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }

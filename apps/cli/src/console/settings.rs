@@ -307,6 +307,41 @@ pub const DIGEST_NOTE_WIDTH: Key<usize> = Key {
     show: ToString::to_string,
 };
 
+pub const DIGEST_CONVERSATION_MOST: Key<usize> = Key {
+    about: About {
+        name: "digest.conversation.most",
+        variable: Some("BILBO_DIGEST_CONVERSATION_MOST"),
+        default: Default::Toml("2"),
+        allowed: "a whole number from 0 to 100",
+        doc: "The most conversations bilbo digest lists for a prompt; 0 turns that list off.",
+    },
+    parse: |value| {
+        value
+            .integer()
+            .and_then(|count| usize::try_from(count).ok())
+            .filter(|count| (0..=100).contains(count))
+            .ok_or_else(|| value.refuse())
+    },
+    show: ToString::to_string,
+};
+
+pub const DIGEST_CONVERSATION_FLOOR: Key<f64> = Key {
+    about: About {
+        name: "digest.conversation.floor",
+        variable: Some("BILBO_DIGEST_CONVERSATION_FLOOR"),
+        default: Default::Toml("12"),
+        allowed: "a number from 0 to 1000",
+        doc: "The lowest score a conversation's best passage may have for bilbo digest to list the conversation; 0 lists every conversation it took.",
+    },
+    parse: |value| {
+        value
+            .decimal()
+            .filter(|floor| (0.0..=1000.0).contains(floor))
+            .ok_or_else(|| value.refuse())
+    },
+    show: ToString::to_string,
+};
+
 pub const DIGEST_SUMMARY_ENABLED: Key<bool> = Key {
     about: About {
         name: "digest.summary.enabled",
@@ -379,7 +414,7 @@ pub const DIGEST_LOG_ENABLED: Key<bool> = Key {
     show: ToString::to_string,
 };
 
-const LISTS: [&About; 11] = [
+const LISTS: [&About; 13] = [
     &DIGEST_MARKDOWN_MOST.about,
     &DIGEST_MARKDOWN_FLOOR.about,
     &DIGEST_SESSION_MOST.about,
@@ -390,6 +425,8 @@ const LISTS: [&About; 11] = [
     &DIGEST_NOTE_MOST.about,
     &DIGEST_NOTE_FLOOR.about,
     &DIGEST_NOTE_WIDTH.about,
+    &DIGEST_CONVERSATION_MOST.about,
+    &DIGEST_CONVERSATION_FLOOR.about,
     &DIGEST_SUMMARY_ENABLED.about,
 ];
 
@@ -514,6 +551,8 @@ pub struct Digest {
     pub note_most: Resolved<usize>,
     pub note_floor: Resolved<f64>,
     pub note_width: Resolved<usize>,
+    pub conversation_most: Resolved<usize>,
+    pub conversation_floor: Resolved<f64>,
     pub summary_enabled: Resolved<bool>,
     pub wait: Resolved<Duration>,
     pub input: Resolved<u64>,
@@ -917,6 +956,8 @@ impl Settings {
             DIGEST_NOTE_MOST.shown(&self.digest.note_most),
             DIGEST_NOTE_FLOOR.shown(&self.digest.note_floor),
             DIGEST_NOTE_WIDTH.shown(&self.digest.note_width),
+            DIGEST_CONVERSATION_MOST.shown(&self.digest.conversation_most),
+            DIGEST_CONVERSATION_FLOOR.shown(&self.digest.conversation_floor),
             DIGEST_SUMMARY_ENABLED.shown(&self.digest.summary_enabled),
         ]);
         shown.extend(self.digest_search.shown());
@@ -1040,6 +1081,8 @@ pub fn load(
             note_most: DIGEST_NOTE_MOST.resolve(&source)?,
             note_floor: DIGEST_NOTE_FLOOR.resolve(&source)?,
             note_width: DIGEST_NOTE_WIDTH.resolve(&source)?,
+            conversation_most: DIGEST_CONVERSATION_MOST.resolve(&source)?,
+            conversation_floor: DIGEST_CONVERSATION_FLOOR.resolve(&source)?,
             summary_enabled: DIGEST_SUMMARY_ENABLED.resolve(&source)?,
             wait: DIGEST_WAIT.resolve(&source)?,
             input: DIGEST_INPUT.resolve(&source)?,
@@ -1269,6 +1312,7 @@ mod tests {
                 "search.list_limit",
                 "recall.budget",
                 "recall.notes_budget",
+                "recall.conversations_budget",
                 "recall.candidates",
                 "recall.cap",
                 "recall.record_cap",
@@ -1294,6 +1338,8 @@ mod tests {
                 "digest.note.most",
                 "digest.note.floor",
                 "digest.note.width",
+                "digest.conversation.most",
+                "digest.conversation.floor",
                 "digest.summary.enabled",
                 "digest.candidates",
                 "digest.query",
@@ -1556,7 +1602,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, remember.look.old_after, pages.size, pages.timeout, pages.poll, pages.redirects, pages.html.depth, pages.pdf.program, pages.pdf.column_gap, pages.pdf.column_share, pages.look.headings_listed, pages.look.navigation_lines, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.at_once, derive.at_once_start, derive.at_once_step, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
+                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, remember.look.old_after, pages.size, pages.timeout, pages.poll, pages.redirects, pages.html.depth, pages.pdf.program, pages.pdf.column_gap, pages.pdf.column_share, pages.look.headings_listed, pages.look.navigation_lines, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.conversations_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.conversation.most, digest.conversation.floor, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.at_once, derive.at_once_start, derive.at_once_step, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields"
                     .to_owned()
             )
         );
@@ -1977,6 +2023,8 @@ mod tests {
                 "BILBO_DERIVE_WINDOW",
                 "BILBO_DIGEST_AGY_TAIL",
                 "BILBO_DIGEST_CANDIDATES",
+                "BILBO_DIGEST_CONVERSATION_FLOOR",
+                "BILBO_DIGEST_CONVERSATION_MOST",
                 "BILBO_DIGEST_INPUT",
                 "BILBO_DIGEST_LOG_ENABLED",
                 "BILBO_DIGEST_MARKDOWN_FLOOR",
@@ -2030,6 +2078,7 @@ mod tests {
                 "BILBO_RECALL_BUDGET",
                 "BILBO_RECALL_CANDIDATES",
                 "BILBO_RECALL_CAP",
+                "BILBO_RECALL_CONVERSATIONS_BUDGET",
                 "BILBO_RECALL_COPY_SHARE",
                 "BILBO_RECALL_COPY_WORDS",
                 "BILBO_RECALL_NOTES_BUDGET",
@@ -2307,12 +2356,15 @@ mod tests {
         assert_eq!(d.note_most.value, 6);
         assert!((d.note_floor.value - 8.0).abs() < f64::EPSILON);
         assert_eq!(d.note_width.value, 300);
+        assert_eq!(d.conversation_most.value, 2);
+        assert!((d.conversation_floor.value - 12.0).abs() < f64::EPSILON);
         let counts = "a whole number from 0 to 100";
         let floors = "a number from 0 to 1000";
         for (key, variable) in [
             ("digest.markdown.most", "BILBO_DIGEST_MARKDOWN_MOST"),
             ("digest.session.most", "BILBO_DIGEST_SESSION_MOST"),
             ("digest.note.most", "BILBO_DIGEST_NOTE_MOST"),
+            ("digest.conversation.most", "BILBO_DIGEST_CONVERSATION_MOST"),
         ] {
             taken_and_refused(
                 key,
@@ -2326,6 +2378,10 @@ mod tests {
             ("digest.markdown.floor", "BILBO_DIGEST_MARKDOWN_FLOOR"),
             ("digest.session.floor", "BILBO_DIGEST_SESSION_FLOOR"),
             ("digest.note.floor", "BILBO_DIGEST_NOTE_FLOOR"),
+            (
+                "digest.conversation.floor",
+                "BILBO_DIGEST_CONVERSATION_FLOOR",
+            ),
         ] {
             taken_and_refused(
                 key,

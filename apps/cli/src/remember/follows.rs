@@ -360,7 +360,8 @@ mod tests {
                 ),
                 (
                     Mark::Warning,
-                    "follow /notes: unknown kind 'pdf'; kinds: markdown, session".to_owned()
+                    "follow /notes: unknown kind 'pdf'; kinds: markdown, session, conversation"
+                        .to_owned()
                 ),
                 (
                     Mark::Nothing,

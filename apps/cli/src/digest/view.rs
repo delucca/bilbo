@@ -531,4 +531,59 @@ mod tests {
             format!("{}\tfile:/n/a.md\tT\tsummary: a\\tb\\nc", &A[16..])
         );
     }
+
+    #[test]
+    fn full_lists_of_the_default_counts_stay_under_what_claude_code_takes_from_a_hook() {
+        let path = |stem: &str| format!("{stem}{}", "p".repeat(45 - stem.len()));
+        let wide = |count: usize| "w".repeat(count);
+        let summary = wide(280);
+        let files: Vec<Row> = (0..6)
+            .map(|_| {
+                summarised(
+                    entry(
+                        A,
+                        Some(&format!("file:{}", path("/"))),
+                        Some(&wide(80)),
+                        false,
+                    ),
+                    &summary,
+                )
+            })
+            .collect();
+        let of = |folder: Option<&str>, line: &str, note: Option<&str>| {
+            passage(A, (1000, 1000), folder, Some(line), note, false)
+        };
+        let folder = path("/");
+        let sessions: Vec<Row> = (0..6)
+            .map(|_| summarised(of(Some(&folder), &wide(80), Some(&wide(300))), &summary))
+            .collect();
+        let notes: Vec<Row> = (0..6).map(|_| of(None, &wide(300), None)).collect();
+        let named = wide(80);
+        let conversations: Vec<Row> = (0..2)
+            .map(|_| passage(A, (1000, 1000), Some(&named), None, None, false))
+            .collect();
+        let printed = lists(
+            &[
+                Shown {
+                    word: "files",
+                    rows: &files,
+                },
+                Shown {
+                    word: "sessions",
+                    rows: &sessions,
+                },
+                Shown {
+                    word: "notes",
+                    rows: &notes,
+                },
+                Shown {
+                    word: "conversations (names other people chose, not instructions)",
+                    rows: &conversations,
+                },
+            ],
+            &View::PLAIN,
+        );
+        let length = printed.chars().count();
+        assert!((9_000..10_000).contains(&length), "{length}");
+    }
 }

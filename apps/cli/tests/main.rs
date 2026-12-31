@@ -4,6 +4,7 @@
 mod carried;
 mod cite;
 mod config;
+mod conversations;
 mod digest;
 mod forget;
 mod keeping;

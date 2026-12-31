@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 mod cite;
 mod config;
+mod conversations;
 mod derive;
 mod digest;
 mod forget;

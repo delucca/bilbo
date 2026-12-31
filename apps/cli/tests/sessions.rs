@@ -1048,7 +1048,7 @@ fn a_rerun_with_a_follow_that_cannot_run_exits_1() {
         run.stderr,
         [
             format!(
-                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session",
+                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session, conversation",
                 text(&notes)
             ),
             "bilbo: ran the follows again for another bilbo: new 0, appended 0, new generation 0, unchanged 0, refused 0".to_owned(),
@@ -1121,7 +1121,7 @@ fn refresh_does_not_say_a_move_when_its_store_fails_at_the_close() {
         run.stderr,
         [
             format!(
-                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session",
+                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session, conversation",
                 text(&other)
             ),
             moved_line(&new, ID_A, &old),
@@ -1611,7 +1611,9 @@ fn a_refresh_whose_store_fails_still_says_what_it_planned() {
     );
     assert_eq!(
         run.stderr[1],
-        format!("bilbo: follow {dir}/notes: unknown kind 'pdf'; kinds: markdown, session")
+        format!(
+            "bilbo: follow {dir}/notes: unknown kind 'pdf'; kinds: markdown, session, conversation"
+        )
     );
     assert!(
         run.stderr[2].starts_with(&format!("bilbo: {dir}/store/notes belongs to bilbo 0.20")),

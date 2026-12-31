@@ -664,7 +664,7 @@ fn an_unknown_kind_is_a_usage_error_naming_the_kinds() {
     assert_eq!((run.code, run.stdout.as_str()), (2, ""));
     assert_eq!(
         run.stderr[0],
-        "bilbo: unknown kind 'nope'; kinds: markdown, session, note"
+        "bilbo: unknown kind 'nope'; kinds: markdown, session, note, conversation"
     );
 }
 
@@ -1577,6 +1577,7 @@ fn run_with_settings(
         lookup,
         detect,
         apart: &[],
+        solo: bilbo_cli::solo(),
     };
     let args = bilbo_cli::recall::Args {
         query: query.iter().map(|word| (*word).to_owned()).collect(),

@@ -76,7 +76,7 @@ fn remember_usage_errors_name_the_problem_and_touch_no_store() {
         (&["remember", "a", "b"], "bilbo: unexpected argument 'b'\n"),
         (
             &["remember", "x", "--kind", "nope"],
-            "bilbo: unknown kind 'nope'; kinds: markdown, session\n",
+            "bilbo: unknown kind 'nope'; kinds: markdown, session, conversation\n",
         ),
     ];
     for (args, reason) in cases {

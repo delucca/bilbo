@@ -137,9 +137,11 @@ impl Sandbox {
             ("BILBO_DIGEST_MARKDOWN_MOST", "6"),
             ("BILBO_DIGEST_SESSION_MOST", "6"),
             ("BILBO_DIGEST_NOTE_MOST", "6"),
+            ("BILBO_DIGEST_CONVERSATION_MOST", "0"),
             ("BILBO_DIGEST_MARKDOWN_FLOOR", "0"),
             ("BILBO_DIGEST_SESSION_FLOOR", "0"),
             ("BILBO_DIGEST_NOTE_FLOOR", "0"),
+            ("BILBO_DIGEST_CONVERSATION_FLOOR", "0"),
             ("BILBO_DIGEST_SESSION_OLD_AFTER", "36500d"),
             ("BILBO_DIGEST_SESSION_SUBAGENTS", "false"),
             ("BILBO_DIGEST_SESSION_PARTS", "false"),
@@ -970,6 +972,7 @@ fn direct_through(
         lookup: &lookup,
         detect,
         apart: &apart,
+        solo: bilbo_cli::solo(),
     };
     let width = settings.digest.note_width.value;
     let ways = bilbo_cli::note_ways(width);
