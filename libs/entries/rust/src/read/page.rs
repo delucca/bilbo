@@ -73,13 +73,17 @@ fn body(head: usize, text: &str, tokens: &dyn Tokens) -> usize {
         .saturating_add(newline(text))
 }
 
+/// `above` is what the caller prints over the blocks: it is part of the budget, also of the one a
+/// cut suggests.
 pub(crate) fn page(
     passages: &[Passage],
     asked: RecordRange,
     locators: &Locators<'_>,
     budget: usize,
+    above: usize,
     tokens: &dyn Tokens,
 ) -> Page {
+    let budget = budget.saturating_sub(above);
     let locator = locators.shown;
     let asked_last = last(asked);
     let from = |record: u64| RecordRange {
@@ -153,7 +157,7 @@ pub(crate) fn page(
                 let pinned = tokens.count(&(locators.pinned)(alone)).saturating_add(1);
                 Cut {
                     characters: left.chars().count(),
-                    budget: Budget::holding(body(pinned, unit.text, tokens)),
+                    budget: Budget::holding(body(pinned, unit.text, tokens).saturating_add(above)),
                 }
             }),
         });
@@ -206,7 +210,7 @@ mod tests {
     };
 
     fn paged(passages: &[Passage], asked: RecordRange, budget: usize) -> Page {
-        page(passages, asked, &NEWEST, budget, &Chars)
+        page(passages, asked, &NEWEST, budget, 0, &Chars)
     }
 
     fn block(first: u64, last: u64, text: &str) -> Block {
@@ -344,10 +348,10 @@ mod tests {
             let budget = cut.budget.tokens();
             assert_eq!(budget % 1000, 0);
             for locators in [&NEWEST, &OLDER] {
-                let whole = page(&passages, range(7, 7), locators, budget, &Chars);
+                let whole = page(&passages, range(7, 7), locators, budget, 0, &Chars);
                 assert_eq!(whole.blocks, [block(7, 7, &"x".repeat(length))], "{length}");
             }
-            let short = page(&passages, range(7, 7), &OLDER, budget - 1000, &Chars);
+            let short = page(&passages, range(7, 7), &OLDER, budget - 1000, 0, &Chars);
             assert!(
                 short.blocks[0].cut.is_some(),
                 "{length}: the budget is the least round one"
@@ -365,7 +369,14 @@ mod tests {
             .cut
             .expect("a cut");
         assert_eq!(cut.budget.tokens(), 2000);
-        let later = page(&passages, range(7, 7), &OLDER, cut.budget.tokens(), &Chars);
+        let later = page(
+            &passages,
+            range(7, 7),
+            &OLDER,
+            cut.budget.tokens(),
+            0,
+            &Chars,
+        );
         assert_eq!(later.blocks, [block(7, 7, &"x".repeat(995))]);
     }
 
@@ -407,12 +418,34 @@ mod tests {
             range(1, 1),
             &NEWEST,
             256,
+            0,
             &Heavy,
         );
         assert_eq!(
             page.blocks[0].cut.map(|cut| cut.budget.tokens()),
             Some(crate::read::MOST)
         );
+    }
+
+    #[test]
+    fn what_stands_above_the_blocks_comes_out_of_the_budget_and_into_the_one_a_cut_suggests() {
+        let with = |budget: usize, above: usize| {
+            page(&transcript(), range(1, 9), &NEWEST, budget, above, &Chars)
+        };
+        // The first two records cost 14 and 25.
+        assert_eq!(printed(&[with(14 + 25 + 7, 7)]), [2, 3]);
+        assert_eq!(printed(&[with(14 + 25 + 6, 7)]), [2]);
+
+        for length in [900, 940, 991, 992, 1991] {
+            let passages = [single(7, &"x".repeat(length))];
+            let at = |budget: usize| {
+                page(&passages, range(7, 7), &OLDER, budget, 60, &Chars).blocks[0].cut
+            };
+            let budget = at(100).expect("a cut").budget.tokens();
+            assert_eq!(at(budget), None, "{length}");
+            assert!(at(budget - 1000).is_some(), "{length}");
+            assert_eq!(budget, (length + 8 + 60).next_multiple_of(1000), "{length}");
+        }
     }
 
     #[test]

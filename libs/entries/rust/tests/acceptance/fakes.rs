@@ -18,6 +18,7 @@ pub struct FakeKind {
     pub refused: Vec<(PathBuf, String)>,
     pub overrun: bool,
     pub promises: bool,
+    pub keeps: bool,
 }
 
 impl FakeKind {
@@ -26,6 +27,14 @@ impl FakeKind {
             refused: Vec::new(),
             overrun: false,
             promises: false,
+            keeps: false,
+        }
+    }
+
+    pub fn keeping() -> FakeKind {
+        FakeKind {
+            keeps: true,
+            ..FakeKind::new()
         }
     }
 
@@ -139,6 +148,10 @@ impl Kind for FakeKind {
 
     fn withdraws_gone(&self) -> bool {
         self.promises
+    }
+
+    fn keeps_identity(&self) -> bool {
+        self.keeps
     }
 
     fn propose(&self, claim: &Claim, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {

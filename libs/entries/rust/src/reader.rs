@@ -70,6 +70,10 @@ pub trait Reader: Sync {
     fn entry_labels(&self, _records: &[&[u8]]) -> Vec<String> {
         Vec::new()
     }
+    /// A fixed sentence `read` prints above the text; it never depends on a record.
+    fn caution(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +120,11 @@ mod tests {
         let records: [&[u8]; 2] = [b"/home/me/src/garden\n", b"two\n"];
         assert!(Silent.entry_labels(&records).is_empty());
         assert!(Silent.entry_labels(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_reader_that_does_not_say_gives_no_caution() {
+        assert_eq!(Silent.caution(), None);
     }
 
     #[test]

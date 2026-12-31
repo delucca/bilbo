@@ -52,6 +52,7 @@ stop-words = { version = "0.10.1", default-features = false, features = ["nltk"]
 strsim = "0.11.1"
 syn = { version = "3.0.9", default-features = false, features = ["full", "parsing", "visit"] }
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap"] }
+time = { version = "0.3.55", default-features = false, features = ["std", "parsing"] }
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 toml = { version = "1.1.8", default-features = false, features = ["std", "parse"] }
 ureq = { version = "3.5.2", default-features = false, features = ["rustls", "platform-verifier"] }

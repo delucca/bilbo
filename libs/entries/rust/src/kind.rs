@@ -89,6 +89,11 @@ pub trait Kind {
     fn withdraws_gone(&self) -> bool {
         false
     }
+    /// Whether a path keeps the identity it was first kept under: a file that later proposes
+    /// another id is refused.
+    fn keeps_identity(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +147,11 @@ mod tests {
     #[test]
     fn a_kind_keeps_the_entry_of_a_gone_file_unless_it_says_otherwise() {
         assert!(!Suffix::new("one", ".one").withdraws_gone());
+    }
+
+    #[test]
+    fn a_path_takes_another_identity_unless_its_kind_says_otherwise() {
+        assert!(!Suffix::new("one", ".one").keeps_identity());
     }
 
     #[test]

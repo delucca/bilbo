@@ -1,6 +1,8 @@
 //! `expected.jsonl` is what the eval's bm25 `render_session` printed for `edges.jsonl` and `sample.jsonl`,
 //! written by `regenerate.py`, never by hand.
 
+mod conversation;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;

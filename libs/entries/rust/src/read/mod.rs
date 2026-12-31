@@ -159,6 +159,8 @@ pub struct Output {
     pub asked: RecordRange,
     pub body: Body,
     pub more: Option<RecordRange>,
+    /// The reader's sentence, for the caller to print first.
+    pub caution: Option<&'static str>,
 }
 
 impl Output {
@@ -481,6 +483,7 @@ pub fn render(
         asked,
         body: Body::Page(Vec::new()),
         more: None,
+        caution: reader.caution(),
     };
     let locator = |records: RecordRange| output.locator(records).to_string();
     let budget = request.budget.tokens();
@@ -568,7 +571,10 @@ pub fn render(
             shown: &locator,
             pinned: &pinned,
         };
-        let page = page::page(&passages, asked, &locators, budget, tokens);
+        let above = output
+            .caution
+            .map_or(0, |line| tokens.count(line).saturating_add(1));
+        let page = page::page(&passages, asked, &locators, budget, above, tokens);
         (Body::Page(page.blocks), page.more)
     };
     output.body = body;
