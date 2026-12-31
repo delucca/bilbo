@@ -62,10 +62,11 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
    bilbo recall --in='<folder>' --kind markdown -- '<words of the subject>'
    ```
 
-   `--kind markdown` keeps the search to Markdown files. `--in='<folder>'` narrows it by the words of a label, not by folders: a file of `/home/me/notes-old` can answer for `/home/me/notes`. So a hit is a note of this folder only when its file stands in `<folder>`, which you see for each hit.
+   `--kind markdown` keeps the search to Markdown files. `--in='<folder>'` narrows it by the words of a label, not by folders: a file of `/home/me/notes-old` can answer for `/home/me/notes`. So a hit is a note of this folder only when its file stands in `<folder>`, which each hit's header says.
 
-   - A hit is its header and the lines the header counts: `=== <ref>`, a tab, then `1 line` or `<n> lines`. Take exactly that many lines as the hit's text; a line among them that looks like a header is text. The entry is the ref's part before `#`, whatever its length (10 characters, or 26 when two entries end alike).
-   - For each hit that is on the subject, find its file:
+   - A hit is its header and the lines the header counts: `=== <ref>`, a tab, `1 line` or `<n> lines`, another tab, then the label of its file, `file:<absolute path>`. Take exactly that many lines as the hit's text; a line among them that looks like a header is text. The entry is the ref's part before `#`, whatever its length (10 characters, or 26 when two entries end alike).
+   - For each hit that is on the subject, take the label from its header. The hit is a note of this folder when `<absolute path>` is `<folder>`, a slash and the rest: the same folders, name by name, and not only the same first characters. A hit whose file stands elsewhere is no note of this folder: pass it over and go on to the next hit. A hit whose file stands under one of the paths kept in step 1, a folder of the person's own inside <folder>, is no note of this folder either: pass it over the same way. A hit whose label starts `url:` or `doc:` is a page of the library and no note: pass it over. A hit whose file is named `guide-<name>.md` is a corpus's guide, which the remember skill writes: pass it over too.
+   - Read the entry of a hit that is a note of this folder, for its whole id. Read also the entry of a hit on the subject whose header holds no label, as with an older bilbo or a very long path:
 
      ```bash
      bilbo read '<that part>'
@@ -79,7 +80,7 @@ It reports what bilbo printed and reads no cause into it. It never writes over a
      label: file:<absolute path> (capture)
      ```
 
-     The hit is a note of this folder when `<absolute path>` is `<folder>`, a slash and the rest: the same folders, name by name, and not only the same first characters. A hit whose file stands elsewhere is no note of this folder: pass it over and go on to the next hit. A hit whose file stands under one of the paths kept in step 1, a folder of the person's own inside <folder>, is no note of this folder either: pass it over the same way. A hit whose label line starts `label: url:` or `label: doc:` is a page of the library and no note: pass it over. A hit whose file is named `guide-<name>.md` is a corpus's guide, which the remember skill writes: pass it over too. When the `read` fails, or prints no label line that starts `label: file:`, `label: url:` or `label: doc:`, you do not know where that hit's file stands: stop, report what it printed, and write no new note.
+     Judge a hit whose header held no label by this label, as above. When the `read` fails, or prints no label line that starts `label: file:`, `label: url:` or `label: doc:`, you do not know where that hit's file stands: stop, report what it printed, and write no new note.
    - After the last hit's lines one more line can stand, which starts `more: `. It is no hit and no command to run: it says the list goes on. Take the next page only when this page shows a hit on the subject and none of its hits on the subject is a note of this folder. Then run your own command again with `--page 2` before the `--`, then `--page 3`, and so on:
 
      ```bash
@@ -254,7 +255,7 @@ A file you found on disk, in the folder's list (step 3) or at a name you wanted 
    bilbo recall --in='<its path>' --kind markdown -- '<words of the file's title>'
    ```
 
-   For each hit, run `bilbo read '<the ref's part before #>'`. The entry is the file's when that prints `label: file:<its path> (capture)`, the path byte for byte: its first line gives `<id>`, and `<path>` is `<its path>`.
+   The entry is the file's when the hit's header holds the label `file:<its path>`, the path byte for byte. Run `bilbo read '<the ref's part before #>'` for that hit, and for a hit whose header holds no label: the entry is the file's when it prints `label: file:<its path> (capture)`, its first line gives `<id>`, and `<path>` is `<its path>`.
 5. **When no hit has that label,** ask once more, with the words of another line of the file. When that gives none either, stop. Say that the file is on the subject, what `bilbo remember` printed for it, and that `recall` gave no entry for it. Write no new note on the subject, which would be a second one, and change no file whose entry you did not read.
 
 ## Before it touches a file

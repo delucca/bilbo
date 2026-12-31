@@ -107,7 +107,7 @@ Every line bilbo writes on standard error starts with `bilbo: `, which the table
    Standard output is one hit after another:
 
    ```text
-   === <ref><TAB><n> lines[<TAB>part <k>/<m>][<TAB>cut]
+   === <ref><TAB><n> lines[<TAB>file:<path>|<TAB>url:<url>|<TAB>doc:<name>][<TAB>part <k>/<m>][<TAB>cut]
    <n> lines of text
    ```
 

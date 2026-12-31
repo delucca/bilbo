@@ -17,7 +17,7 @@ from pathlib import Path
 STORE = Path("/work/store")
 CORPUS = Path("/corpus")
 BILBO = "/usr/local/bin/bilbo"
-HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d+)(?:-(\d+))?)\t(\d+) lines?(?:\t(?!cut(?:\t|$))([a-z]+))?(?:\tpart \d+/\d+)?(?:\tcut)?$")
+HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d+)(?:-(\d+))?)\t(\d+) lines?(?:\t(?:(?!cut(?:\t|$))([a-z]+)|(?:file|url|doc):[^\t]+))?(?:\tpart \d+/\d+)?(?:\tcut)?$")
 SEARCHED = re.compile(r"^bilbo: searched ([\d,]+) entr(?:y|ies)$")
 PASSED_OVER = re.compile(r"^bilbo: passed over: .+$")
 TYPOS = re.compile(r"^bilbo: typos(?: in [a-z]+)?: .+$")
@@ -191,9 +191,11 @@ def main(binary=BILBO, store=STORE):
     return 1 if problems else 0
 
 
-HEADER_TAKEN = ["", "note", "part 1/2", "cut", "note\tpart 1/2", "note\tcut", "part 1/2\tcut", "note\tpart 1/2\tcut"]
+HEADER_TAKEN = ["", "note", "part 1/2", "cut", "note\tpart 1/2", "note\tcut", "part 1/2\tcut", "note\tpart 1/2\tcut",
+                "file:/a/the beds.md", "url:https://example.org/beds\tcut", "doc:beds\tpart 1/2\tcut"]
 HEADER_REFUSED = ["note\tcut\tpart 1/2\tcut", "part 1/2\tpart 2/2", "cut\tcut", "note\tnote", "cut\tpart 1/2",
-                  "part 1/2\tnote", "cut\tnote", "Note", "note\t", "note\tcut\tpart 1/2"]
+                  "part 1/2\tnote", "cut\tnote", "Note", "note\t", "note\tcut\tpart 1/2",
+                  "file:", "/a/beds.md", "file:/a/beds.md\tnote", "note\tfile:/a/beds.md", "cut\tfile:/a/beds.md"]
 
 
 def trailer_lines():

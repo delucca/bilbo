@@ -83,7 +83,7 @@ The garden's notes folder and vault are followed as well, which is why the store
 ```console
 $ bilbo recall felt shed roof
 bilbo: searched 35 entries
-=== 5N3K8QW1ZX#r1-6	8 lines
+=== 5N3K8QW1ZX#r1-6	8 lines	file:/home/me/notes/shed-roof.md
 ---
 id: 01JC5Q3V7XKM4P8R5N3K8QW1ZX
 ---
@@ -97,7 +97,7 @@ The felt on the shed roof leaks at the ridge. Two sheets are enough to patch it.
 The spare felt for the shed roof is on the top shelf.
 ```
 
-A hit is a header and the lines it counts: "After the header come exactly as many lines as it says." The header holds the hit's ref after `=== `. Here the chunk of a file comes first and the note after it, and a note's header has `note` after the count of lines. `searched 35 entries` is on standard error and counts the entries of the index.
+A hit is a header and the lines it counts: "After the header come exactly as many lines as it says." The header holds the hit's ref after `=== `. Here the chunk of a file comes first and the note after it: after the count of lines, the file's header has its path and the note's has `note`. `searched 35 entries` is on standard error and counts the entries of the index.
 
 A note's first line says what it was written from. A note kept with no file has the day it was kept, here `2026-12-04`.
 

@@ -743,6 +743,26 @@ fn the_note_skill_finds_one_notes_folder_or_stops() {
 }
 
 #[test]
+fn the_skills_take_a_markdown_hits_file_from_its_header() {
+    let note = read("plugins/bilbo/skills/note/SKILL.md");
+    for text in [
+        "then the label of its file, `file:<absolute path>`.",
+        "For each hit that is on the subject, take the label from its header.",
+        "Read also the entry of a hit on the subject whose header holds no label",
+        "The entry is the file's when the hit's header holds the label `file:<its path>`, the path byte for byte.",
+    ] {
+        assert!(note.contains(text), "note: {text}");
+    }
+    let recall = read("plugins/bilbo/skills/recall/SKILL.md");
+    let label = "[<TAB>file:<path>|<TAB>url:<url>|<TAB>doc:<name>";
+    assert!(recall.contains(&format!(
+        "=== <ref><TAB><n> lines{label}|<TAB>note|<TAB>conversation]"
+    )));
+    let reference = read("plugins/bilbo/skills/reference/SKILL.md");
+    assert!(reference.contains(&format!("=== <ref><TAB><n> lines{label}]")));
+}
+
+#[test]
 fn the_note_skill_tells_a_free_name_by_a_look_whose_answer_shows() {
     let note = read("plugins/bilbo/skills/note/SKILL.md");
     let start = note.find("4. **A new note.**").expect("step 4");
@@ -1079,7 +1099,7 @@ fn the_reference_skill_names_a_guide_by_its_corpus_and_a_sources_name_by_its_gui
 fn the_note_skill_leaves_a_guide_alone_and_the_four_manifests_say_one_description() {
     let note = read("plugins/bilbo/skills/note/SKILL.md");
     for sentence in [
-        "A hit whose label line starts `label: url:` or `label: doc:` is a page of the library and no note: pass it over.",
+        "A hit whose label starts `url:` or `doc:` is a page of the library and no note: pass it over.",
         "A hit whose file is named `guide-<name>.md` is a corpus's guide, which the remember skill writes: pass it over too.",
         "When the `read` fails, or prints no label line that starts `label: file:`, `label: url:` or `label: doc:`, you do not know where that hit's file stands: stop, report what it printed, and write no new note.",
         "its name is not `guide-<name>.md`: that file is a corpus's guide, which the remember skill writes. See this by the name alone, before any look at the file;",
