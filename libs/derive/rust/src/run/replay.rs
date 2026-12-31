@@ -1,5 +1,6 @@
 use std::fmt;
 
+use bilbo_entries::exclude::Unsent;
 use bilbo_entries::forget;
 use bilbo_entries::tag as entry_tag;
 use bilbo_store::entries::{Capture, Captured, Entries};
@@ -35,7 +36,6 @@ impl Replayed {
     }
 }
 
-/// What a replay goes by when it writes what was kept.
 pub struct Keeping<'a> {
     pub format: &'a Format<'a>,
     /// The tags an entry may carry.
@@ -135,12 +135,15 @@ fn replay_into(
             .filter(|(_, block)| block.entry == parent)
             .collect();
         let forgotten = held_parent.as_ref().is_some_and(|held| held.forgotten);
-        let left_out = !forgotten && held_parent.is_some() && excluded(&*entries, parent)?;
+        let unsent = if !forgotten && held_parent.is_some() {
+            excluded(&*entries, parent)?
+        } else {
+            None
+        };
         // Why nothing kept for this parent is written.
-        let gone = match (forgotten, left_out) {
-            (true, _) => Some("it was forgotten"),
-            (_, true) => Some("exclude leaves it out"),
-            _ => None,
+        let gone = match forgotten {
+            true => Some("it was forgotten"),
+            false => unsent.map(Unsent::words),
         };
         let mut from = 0;
         while from < mine.len() {

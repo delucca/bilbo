@@ -5,6 +5,7 @@ use std::fmt;
 use std::io;
 use std::time::SystemTime;
 
+use bilbo_entries::exclude::Unsent;
 use bilbo_entries::forget::{self, Forgotten};
 use bilbo_entries::reader::{Passage, Reader};
 use bilbo_entries::tokens::Tokens;
@@ -195,8 +196,7 @@ pub struct Plan {
     pub summaries: Vec<(Id, SummaryState)>,
 }
 
-/// Whether nothing of an entry is sent.
-pub type Excluded<'a> = dyn Fn(&dyn Entries, Id) -> Result<bool, StoreError> + 'a;
+pub type Excluded<'a> = dyn Fn(&dyn Entries, Id) -> Result<Option<Unsent>, StoreError> + 'a;
 
 pub struct Ports<'a> {
     pub entries: &'a dyn Entries,
@@ -619,7 +619,7 @@ impl Gate<'_> {
         } else if !self.asked.names(id) && !quiet_for(self.rules, self.ports.sealed.sealed_at(id)?)
         {
             Some(State::StillGrowing)
-        } else if (self.ports.excluded)(self.ports.entries, id)? {
+        } else if (self.ports.excluded)(self.ports.entries, id)?.is_some() {
             Some(State::Excluded)
         } else {
             None

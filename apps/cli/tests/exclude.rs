@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -20,6 +21,7 @@ use crate::notes;
 use crate::runner::{self, Run};
 use crate::sandbox;
 use crate::scratch;
+use crate::stores;
 
 const SESSION: &str = "8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b";
 
@@ -351,6 +353,127 @@ fn a_note_moved_into_an_excluded_folder_leaves_recall_when_its_follow_keeps_no_o
 }
 
 #[test]
+fn a_note_renamed_while_a_private_file_takes_its_name_stays_in_recall() {
+    let held = Id::from_bytes([7; 16]);
+    let other = Id::from_bytes([8; 16]);
+    let old = format!("---\nid: {held}\n---\n# Walnut plan\n\nThe walnut bed.\n");
+    let cellar = "# Cellar\n\nThe cellar key.\n";
+    for (name, new, by_field) in [
+        (
+            "exclude-swap-id",
+            format!("---\nid: {other}\nsensitivity: restricted\n---\n{cellar}"),
+            true,
+        ),
+        (
+            "exclude-swap-bare",
+            format!("---\nsensitivity: restricted\n---\n{cellar}"),
+            true,
+        ),
+        ("exclude-swap-path", cellar.to_owned(), false),
+    ] {
+        let sandbox = Sandbox::new(name);
+        let first = sandbox.write("notes/walnut.md", &old);
+        sandbox.refresh();
+        assert_eq!(sandbox.entry(&first), Some(held), "{name}");
+        let second = sandbox.path("notes/hazel.md");
+        fs::rename(&first, &second).expect("renamed");
+        sandbox.write("notes/walnut.md", &new);
+        let (rule, why) = if by_field {
+            (FIELD.to_owned(), BY_FIELD.to_owned())
+        } else {
+            (
+                sandbox.rule("notes/walnut.md"),
+                sandbox.by_path("notes/walnut.md"),
+            )
+        };
+        sandbox.configure(&rule);
+
+        let run = sandbox.refresh();
+
+        assert!(
+            !run.stderr
+                .iter()
+                .any(|line| line.contains("forgot") || line.contains("passed over")),
+            "{name}: {:?}",
+            run.stderr
+        );
+        assert_eq!(sandbox.entry(&second), Some(held), "{name}");
+        assert_eq!(sandbox.entry(&first), None, "{name}");
+        let (found, _) = sandbox.recall("walnut");
+        assert_eq!(found.code, 0, "{name}: {:?}", found.stderr);
+        let (found, _) = sandbox.recall("cellar");
+        assert_eq!(found.stdout, "", "{name}");
+
+        let again = sandbox.refresh();
+        assert_eq!(
+            again.stderr,
+            [format!("bilbo: excluded {}: {why}", first.display())],
+            "{name}"
+        );
+        assert_eq!(
+            totals(&again),
+            "new 0, appended 0, new generation 0, unchanged 1, refused 0",
+            "{name}"
+        );
+    }
+}
+
+/// The limits the reference states for a rename that `exclude` cannot follow.
+#[test]
+fn a_marked_note_whose_old_name_another_file_takes_is_not_followed() {
+    let marked = Id::from_bytes([7; 16]);
+    let other = Id::from_bytes([8; 16]);
+    let walnut = format!("---\nid: {marked}\n---\n# Walnut plan\n\nThe walnut bed.\n");
+    let beet = format!("---\nid: {other}\n---\n# Beet plan\n\nThe beet bed.\n");
+    let restricted = format!(
+        "---\nid: {marked}\nsensitivity: restricted\n---\n# Walnut plan\n\nThe walnut bed.\n"
+    );
+
+    let sandbox = Sandbox::new("exclude-swapped");
+    let first = sandbox.write("notes/walnut.md", &walnut);
+    let second = sandbox.write("notes/hazel.md", &beet);
+    sandbox.refresh();
+    sandbox.write("notes/walnut.md", &beet);
+    sandbox.write("notes/hazel.md", &restricted);
+    sandbox.configure(FIELD);
+    let run = sandbox.run(&["refresh"]);
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert!(
+        run.stderr
+            .iter()
+            .any(|line| line.starts_with("bilbo: refused ")
+                && line.ends_with(&format!("but this path was kept as entry {marked}"))),
+        "{:?}",
+        run.stderr
+    );
+    assert!(
+        said(
+            &run,
+            &format!("bilbo: excluded {}: {BY_FIELD}", second.display())
+        ),
+        "{:?}",
+        run.stderr
+    );
+    assert_eq!(sandbox.entry(&first), Some(marked));
+    let (found, _) = sandbox.recall("walnut");
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+
+    let sandbox = Sandbox::new("exclude-name-taken");
+    let first = sandbox.write("notes/walnut.md", &walnut);
+    sandbox.refresh();
+    fs::rename(&first, sandbox.path("notes/hazel.md")).expect("renamed");
+    sandbox.write("notes/hazel.md", &restricted);
+    sandbox.write("notes/walnut.md", "# Cellar\n\nThe cellar key.\n");
+    sandbox.configure(FIELD);
+    sandbox.refresh();
+    assert_eq!(sandbox.entry(&first), Some(marked));
+    let (found, _) = sandbox.recall("cellar");
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+    let (found, _) = sandbox.recall("walnut");
+    assert_eq!(found.stdout, "");
+}
+
+#[test]
 fn an_excluded_file_named_by_hand_says_which_rule_named_it() {
     let sandbox = Sandbox::new("exclude-by-hand");
     let secret = sandbox.write("notes/private/walnut.md", PUBLIC);
@@ -400,11 +523,23 @@ fn a_saved_page_from_an_excluded_file_is_refused() {
         "unsure.md",
         "---\nsensitivity: [restricted\n---\n# Walnut\n",
     );
+    let saved = sandbox.write(
+        "saved.html",
+        &format!("{RESTRICTED}<p>The walnut bed.</p>\n"),
+    );
+    let open = sandbox.write("open.md", PUBLIC);
+    let into = sandbox.path("into.md");
+    symlink(&by_path, &into).expect("a link into the folder");
+    let out = sandbox.path("notes/private/out.md");
+    symlink(&open, &out).expect("a link out of the folder");
     sandbox.configure(&format!("{}\n{FIELD}", sandbox.rule("notes/private")));
 
     for (file, why) in [
         (&by_path, sandbox.by_path("notes/private")),
+        (&into, sandbox.by_path("notes/private")),
+        (&out, sandbox.by_path("notes/private")),
         (&by_field, BY_FIELD.to_owned()),
+        (&saved, BY_FIELD.to_owned()),
         (&unsure, "exclude cannot be judged: ".to_owned()),
     ] {
         for way in [&[][..], &["--look"]] {
@@ -563,6 +698,41 @@ fn setup_and_follow_leave_exclude_tables_as_they_were() {
 }
 
 #[test]
+fn a_renamed_note_whose_frontmatter_cannot_be_read_is_not_withdrawn() {
+    let sandbox = Sandbox::new("exclude-carried");
+    let held = Id::from_bytes([7; 16]);
+    let text = format!(
+        "---\nid: {held}\ntitle: a: b\nsensitivity: public\n---\n# Walnut plan\n\nThe walnut bed.\n"
+    );
+    let first = sandbox.write("notes/walnut.md", &text);
+    sandbox.write("notes/beet.md", PUBLIC);
+    sandbox.refresh();
+    let second = sandbox.path("notes/hazel.md");
+    fs::rename(&first, &second).expect("renamed");
+    sandbox.configure(FIELD);
+
+    let run = sandbox.run(&["refresh"]);
+
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    let refused = format!(
+        "bilbo: refused {}: exclude cannot be judged: ",
+        second.display()
+    );
+    assert!(
+        run.stderr.iter().any(|line| line.starts_with(&refused)),
+        "{:?}",
+        run.stderr
+    );
+    assert!(
+        !run.stderr.iter().any(|line| line.contains("withdrew")),
+        "{:?}",
+        run.stderr
+    );
+    let (found, _) = sandbox.recall("walnut");
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+}
+
+#[test]
 fn a_contradiction_at_close_leaves_what_the_verb_did_standing() {
     for verb in ["forget", "follow"] {
         let sandbox = Sandbox::new(&format!("exclude-at-close-{verb}"));
@@ -601,6 +771,27 @@ fn a_contradiction_at_close_leaves_what_the_verb_did_standing() {
 }
 
 #[test]
+fn an_unreadable_folder_a_rule_names_is_excluded_and_not_refused() {
+    let sandbox = Sandbox::new("exclude-locked");
+    sandbox.write("notes/beet.md", PUBLIC);
+    let private = sandbox.path("notes/private");
+    sandbox.configure(&sandbox.rule("notes/private"));
+    let mode = |mode| fs::set_permissions(&private, fs::Permissions::from_mode(mode));
+    mode(0o000).expect("a mode");
+
+    let run = sandbox.run(&["refresh"]);
+    mode(0o700).expect("a mode");
+
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    let excluded = format!(
+        "bilbo: excluded {}: {}",
+        private.display(),
+        sandbox.by_path("notes/private")
+    );
+    assert_eq!(run.stderr, [excluded]);
+}
+
+#[test]
 fn a_rule_over_a_default_follow_says_how_to_replace_the_defaults() {
     let sandbox = Sandbox::new("exclude-default-follow");
     sandbox.config(&sandbox.rule("home/.codex"));
@@ -615,6 +806,54 @@ fn a_rule_over_a_default_follow_says_how_to_replace_the_defaults() {
         sandbox.path("home/.codex/sessions").display()
     );
     assert!(said(&run, &stopped), "{:?}", run.stderr);
+}
+
+/// Flips the last byte of every sealed segment, so what was kept there cannot be read.
+fn damage(folder: &Path) -> usize {
+    let mut damaged = 0;
+    for found in fs::read_dir(folder).expect("a folder") {
+        let path = found.expect("an entry").path();
+        if path.is_dir() {
+            damaged += damage(&path);
+        } else if path.extension().is_some_and(|ext| ext == "seg")
+            && path.file_name().is_some_and(|name| name != "open.seg")
+        {
+            let mut bytes = fs::read(&path).expect("a segment");
+            *bytes.last_mut().expect("bytes") ^= 0xff;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("a mode");
+            fs::write(&path, bytes).expect("damaged");
+            damaged += 1;
+        }
+    }
+    damaged
+}
+
+#[test]
+fn an_entry_the_sweep_cannot_read_is_said_and_exits_1() {
+    let sandbox = Sandbox::new("exclude-unread");
+    let gone = sandbox.write("notes/walnut.md", PUBLIC);
+    sandbox.refresh();
+    let held = sandbox.entry(&gone).expect("kept");
+    // The pass that finds the segment old seals it, with that note alone.
+    stores::backdate(&sandbox.layout().state, 120);
+    sandbox.refresh();
+    let other = sandbox.write("notes/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");
+    sandbox.refresh();
+    let other = sandbox.entry(&other).expect("kept").to_string();
+    assert!(damage(&sandbox.layout().root) > 0, "nothing was sealed");
+    fs::remove_file(&gone).expect("gone");
+    sandbox.configure(FIELD);
+    let unread = format!("bilbo: cannot ask exclude of entry {held}: ");
+    let says = |run: &Run| run.stderr.iter().any(|line| line.starts_with(&unread));
+
+    let pass = sandbox.run(&["refresh"]);
+    assert_eq!(pass.code, 1, "{:?}", pass.stderr);
+    assert!(says(&pass), "{:?}", pass.stderr);
+
+    sandbox.ask_again();
+    let again = sandbox.run(&["tag", &other, "--add", "garden"]);
+    assert_eq!(again.code, 1, "{:?}", again.stderr);
+    assert!(says(&again), "{:?}", again.stderr);
 }
 
 #[test]

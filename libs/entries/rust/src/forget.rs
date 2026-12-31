@@ -54,6 +54,19 @@ pub(crate) fn emptied(head: &Head) -> bool {
     head.generation.0 > 0 && head.records == 0
 }
 
+/// A forget has nothing left to write for an entry that is forgotten and emptied.
+fn spent(forgotten: bool, head: Option<&Head>) -> bool {
+    forgotten && head.is_some_and(emptied)
+}
+
+pub(crate) fn settled(
+    entries: &dyn Entries,
+    id: Id,
+    label: &CaptureLabel,
+) -> Result<bool, StoreError> {
+    Ok(Forgotten::read(id, label).is_some() && spent(true, entries.by_capture(label)?.as_ref()))
+}
+
 pub fn held(entries: &dyn Entries) -> Result<Vec<Forgotten>, StoreError> {
     Ok(entries
         .captures_with(SCHEME)?
@@ -229,7 +242,7 @@ impl Plan {
     }
 
     fn settled(&self) -> bool {
-        !self.relabel && self.head.as_ref().is_some_and(emptied)
+        spent(!self.relabel, self.head.as_ref())
     }
 
     fn held(&self) -> Option<Generation> {
@@ -297,29 +310,30 @@ fn planned(
     })
 }
 
+/// Each entry that goes with one of `ids`, beside the one it is named by: one of `ids`, or an entry
+/// that belongs to one.
 fn belonging<S: Entries + Labels>(
     store: &S,
-    id: Id,
+    ids: &[Id],
     labelled: &Labelled<'_>,
     forgotten: &[Forgotten],
-) -> Result<BTreeSet<Id>, StoreError> {
-    let below = store.belonging_to(&[id])?;
-    let mut found: BTreeSet<Id> = below.iter().copied().collect();
-    for owner in std::iter::once(id).chain(below) {
+) -> Result<Vec<(Id, Id)>, StoreError> {
+    let below = store.belonging_to(ids)?;
+    let mut members: Vec<(Id, Id)> = below.iter().map(|&member| (member, member)).collect();
+    for owner in ids.iter().copied().chain(below) {
         for label in labelled(owner) {
             if let Some(head) = store.by_capture(&label)? {
-                found.insert(head.id);
+                members.push((head.id, owner));
             }
-            found.extend(
+            members.extend(
                 forgotten
                     .iter()
                     .filter(|forgotten| forgotten.had == label)
-                    .map(|forgotten| forgotten.id),
+                    .map(|forgotten| (forgotten.id, owner)),
             );
         }
     }
-    found.remove(&id);
-    Ok(found)
+    Ok(members)
 }
 
 fn write<S: Entries>(store: &mut S, plan: &Plan, named: &[Id]) -> Result<Gone, Error> {
@@ -373,8 +387,7 @@ fn done_with(store: &dyn Entries, id: Id) -> Result<bool, StoreError> {
     let Some(label) = store.meta(id)?.and_then(|meta| meta.labels.capture) else {
         return Ok(true);
     };
-    Ok(Forgotten::read(id, &label).is_some()
-        && store.by_capture(&label)?.as_ref().is_some_and(emptied))
+    settled(store, id, &label)
 }
 
 /// Of `ids`, those a forget still has something to write for: the entry, or one that belongs to it.
@@ -391,25 +404,7 @@ pub fn unsettled<S: Entries + Labels>(
         }
     }
     let asked: BTreeSet<Id> = ids.iter().copied().collect();
-    let below = store.belonging_to(ids)?;
-    let forgotten = held(store)?;
-    let mut members = Vec::new();
-    for &member in &below {
-        members.push((member, member));
-    }
-    for owner in asked.iter().copied().chain(below) {
-        for label in labelled(owner) {
-            if let Some(head) = store.by_capture(&label)? {
-                members.push((head.id, owner));
-            }
-            members.extend(
-                forgotten
-                    .iter()
-                    .filter(|forgotten| forgotten.had == label)
-                    .map(|forgotten| (forgotten.id, owner)),
-            );
-        }
-    }
+    let members = belonging(store, ids, labelled, &held(store)?)?;
     for (member, from) in members {
         if done_with(store, member)? {
             continue;
@@ -445,8 +440,11 @@ pub fn forget<S: Entries + Labels>(
     let mut taken: BTreeSet<Id> = named.iter().copied().collect();
     let mut groups = Vec::new();
     for (id, meta, label) in owners {
-        let found =
-            belonging(&*store, id, labelled, &forgotten).map_err(|error| stopped(error, &named))?;
+        let found: BTreeSet<Id> = belonging(&*store, &[id], labelled, &forgotten)
+            .map_err(|error| stopped(error, &named))?
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect();
         let owner = planned(&*store, id, meta, label).map_err(|error| stopped(error, &named))?;
         let mut members = Vec::new();
         for member in found {

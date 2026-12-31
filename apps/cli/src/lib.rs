@@ -19,6 +19,7 @@ use std::ffi::OsString;
 use std::rc::Rc;
 
 use bilbo_entries::exclude::Rules;
+use bilbo_entries::files::Files;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::reader::Reader;
 use bilbo_search::analyze::Detect;
@@ -711,22 +712,29 @@ fn kept_out(home: Option<&std::path::Path>, path: &std::path::Path) -> Option<St
     }
 }
 
-/// What a run judges the rules of `exclude` with.
 struct Excluding {
     rules: Rules,
-    files: Guarded,
+    files: Box<dyn Files>,
 }
 
 impl Excluding {
     fn new(settings: &Settings, var: &Var) -> Excluding {
         let home = folder::home(&**var).ok();
-        Excluding {
-            rules: Rules::new(&settings.exclude.value, &Disk),
-            files: Guarded::new(
-                &settings.follow.value,
-                Box::new(move |path| kept_out(home.as_deref(), path).is_some()),
-            ),
-        }
+        Excluding::guarding(
+            settings,
+            Box::new(move |path| kept_out(home.as_deref(), path).is_some()),
+        )
+    }
+
+    fn guarding(settings: &Settings, guards: Box<dyn Fn(&std::path::Path) -> bool>) -> Excluding {
+        let rules = Rules::new(&settings.exclude.value, &Disk);
+        // Only a rule makes a pass look for files on a guess.
+        let files: Box<dyn Files> = if rules.is_empty() {
+            Box::new(Disk)
+        } else {
+            Box::new(Guarded::new(&settings.follow.value, guards))
+        };
+        Excluding { rules, files }
     }
 
     fn round<'a>(&'a self, settings: &'a Settings, kinds: &'a [Box<dyn Kind>]) -> Round<'a> {
@@ -735,7 +743,7 @@ impl Excluding {
             kinds,
             rules: &self.rules,
             labelled: &labelled,
-            files: &self.files,
+            files: &*self.files,
             defaults: settings.follow.origin == bilbo_settings::key::Origin::Default,
         }
     }
@@ -1364,7 +1372,9 @@ mod tests {
     use std::ffi::OsString;
     use std::rc::Rc;
 
-    use super::{apart, bilbo, kinds, listed, notes, readers, rendering, run, run_command};
+    use super::{
+        Excluding, apart, bilbo, kinds, listed, notes, readers, rendering, run, run_command,
+    };
     use crate::console::env::Env;
     use crate::console::outcome::Failure;
     use crate::console::settings::Settings;
@@ -2049,6 +2059,25 @@ mod tests {
             &super::provider_keys(),
         )
         .expect("settings")
+    }
+
+    #[test]
+    fn only_a_rule_makes_a_pass_guard_the_paths_it_looks_at() {
+        let denied = |text: &str| {
+            let settings = configured(text);
+            let guards = |path: &std::path::Path| path.starts_with("/guarded");
+            let excluding = Excluding::guarding(&settings, Box::new(guards));
+            let looked = excluding
+                .round(&settings, &[])
+                .files
+                .node(std::path::Path::new("/guarded/absent"));
+            looked.expect_err("nothing is there").kind()
+        };
+        assert_eq!(
+            denied("exclude = [{ path = \"/other\" }]\n"),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(denied(""), std::io::ErrorKind::NotFound);
     }
 
     #[test]

@@ -1,10 +1,10 @@
 use bilbo_entries::exclude::Rules;
-use bilbo_entries::exclude::sweep::{Swept, sweep};
 use bilbo_entries::files::Files;
 use bilbo_entries::follows::{self, Follow, Planned};
 use bilbo_entries::forget::Labelled;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Output};
+use bilbo_entries::sweep::{Swept, sweep};
 use bilbo_search::index::Index;
 use bilbo_store::entries::{Entries, StoreError};
 use bilbo_store::labels::Labels;
@@ -369,13 +369,33 @@ pub fn outcome(kept: &Kept, diagnostics: Vec<Message>, failed: bool) -> Outcome 
 #[cfg(test)]
 mod tests {
     use bilbo_entries::exclude::Rules;
+    use bilbo_entries::sweep::Swept;
+    use bilbo_store::entries::StoreError;
+    use bilbo_store::id::Id;
     use std::path::PathBuf;
 
     use bilbo_entries::files::{Memory, Node};
     use bilbo_entries::follows::{Follow, plan};
 
-    use super::{again_line, planned_messages};
+    use super::{Kept, again_line, outcome, planned_messages};
     use crate::console::theme::Mark;
+
+    #[test]
+    fn an_entry_the_sweep_could_not_ask_of_makes_the_pass_exit_1() {
+        let unread = vec![(
+            Id::parse("01JC5Q3V7XKM4P8R2T6W9YB0DE").expect("an id"),
+            StoreError::Missing("a segment".to_owned()),
+        )];
+        let kept = Kept {
+            outputs: Vec::new(),
+            swept: Swept {
+                unread,
+                ..Swept::default()
+            },
+        };
+        assert_eq!(outcome(&kept, Vec::new(), false).exit_code(), 1);
+        assert_eq!(outcome(&Kept::default(), Vec::new(), false).exit_code(), 0);
+    }
 
     #[test]
     fn the_line_of_a_pass_run_again_keeps_the_plain_counts() {
