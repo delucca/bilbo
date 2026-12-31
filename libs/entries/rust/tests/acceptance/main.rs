@@ -2127,7 +2127,7 @@ fn a_follow_that_claims_no_file_withdraws_nothing() {
     let outputs = follows::keep(&planned, &registry, &files, &mut entries).expect("a pass");
     assert!(entries.seen.is_empty());
     assert!(outputs[0].items.is_empty());
-    assert_eq!(outputs[0].left, 2);
+    assert_eq!(outputs[0].left_in_recall, 2);
 }
 
 #[test]
@@ -2142,7 +2142,7 @@ fn a_missing_follow_and_a_follow_of_one_file_withdraw_nothing() {
     assert!(emptied(&entries).is_empty());
     let left: Vec<(&Path, u64)> = outputs
         .iter()
-        .map(|output| (output.target.as_path(), output.left))
+        .map(|output| (output.target.as_path(), output.left_in_recall))
         .collect();
     assert_eq!(left, [(Path::new("/t/a.fake"), 0), (Path::new("/gone"), 1)]);
     assert_eq!(
@@ -2310,7 +2310,7 @@ fn a_follow_whose_claimed_files_were_all_refused_withdraws_nothing() {
     let outputs = pass(&files, &mut entries, &["/t"]);
     assert_eq!(outputs[0].tally().refused, 1);
     assert!(emptied(&entries).is_empty());
-    assert_eq!(outputs[0].left, 2);
+    assert_eq!(outputs[0].left_in_recall, 2);
 }
 
 #[test]
@@ -2343,12 +2343,12 @@ fn a_follow_that_keeps_no_file_counts_only_the_entries_it_would_have_withdrawn()
         .expect("a head")
         .records = 0;
     let outputs = pass(&files, &mut entries, &["/t"]);
-    assert_eq!(outputs[0].left, 1);
+    assert_eq!(outputs[0].left_in_recall, 1);
     assert!(entries.seen.is_empty());
 
     let outputs = pass_of(FakeKind::new(), &files, &mut entries, &["/t", "/gone"]);
     assert_eq!(outputs.len(), 1);
-    assert_eq!(outputs[0].left, 0);
+    assert_eq!(outputs[0].left_in_recall, 0);
 }
 
 #[test]
@@ -2357,7 +2357,7 @@ fn an_entry_a_follow_above_withdrew_is_not_counted_by_the_empty_follow_below() {
     let mut entries = entry(FakeEntries::new().resolving(), "file:/n/sub/gone.fake", 4);
     let outputs = pass(&files, &mut entries, &["/n/sub", "/n/none", "/n"]);
     assert_eq!(emptied(&entries), ["file:/n/sub/gone.fake"]);
-    let left: Vec<u64> = outputs.iter().map(|output| output.left).collect();
+    let left: Vec<u64> = outputs.iter().map(|output| output.left_in_recall).collect();
     assert_eq!(left, [0, 0]);
 }
 
@@ -2366,7 +2366,7 @@ fn a_missing_follow_of_one_file_counts_its_entry() {
     let files = Memory::new().folder("/t");
     let mut entries = entry(FakeEntries::new().resolving(), "file:/t/a.fake", 4);
     let outputs = pass(&files, &mut entries, &["/t/a.fake"]);
-    assert_eq!(outputs[0].left, 1);
+    assert_eq!(outputs[0].left_in_recall, 1);
     assert!(entries.seen.is_empty());
 }
 
@@ -2381,7 +2381,7 @@ fn an_entry_whose_id_a_refused_file_carries_is_not_counted() {
     assert_eq!(outputs[0].items.len(), 1);
     assert_eq!(outputs[0].items[0].carried, Some(held()));
     assert_eq!(outputs[0].tally().refused, 1);
-    assert_eq!(outputs[0].left, 0);
+    assert_eq!(outputs[0].left_in_recall, 0);
 }
 
 #[test]
@@ -2407,7 +2407,7 @@ fn a_missing_follow_counts_under_the_canonical_path_of_the_folder_above_it() {
     );
     let outputs = pass(&files, &mut entries, &["/link/notes/deep"]);
     assert_eq!(outputs[0].target, Path::new("/real/notes/deep"));
-    assert_eq!(outputs[0].left, 1);
+    assert_eq!(outputs[0].left_in_recall, 1);
 }
 
 #[test]
