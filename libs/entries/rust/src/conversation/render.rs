@@ -1,6 +1,3 @@
-//! Everything a stranger chose goes through `clean` before it is printed, indexed, listed or
-//! quoted.
-
 use std::collections::HashMap;
 
 use bilbo_store::entries::RecordRange;
@@ -10,8 +7,11 @@ use super::file::{self, Header, Message};
 use crate::read::outline::shown;
 use crate::reader::{Passage, Piece};
 
-const NAME_WIDTH: usize = 80;
-const QUOTE_WIDTH: usize = 60;
+#[derive(Debug, Clone, Copy)]
+pub struct Widths {
+    pub name: usize,
+    pub quote: usize,
+}
 
 /// `Default_Ignorable_Code_Point` of Unicode 18.0.0, `DerivedCoreProperties.txt`, with adjacent
 /// ranges joined: the characters that print nothing.
@@ -35,7 +35,6 @@ const IGNORABLE: &[(char, char)] = &[
     ('\u{e0000}', '\u{e0fff}'),
 ];
 
-/// The interlinear annotation characters hide text too, though Unicode does not list them there.
 fn unseen(c: char) -> bool {
     ('\u{fff9}'..='\u{fffb}').contains(&c)
         || IGNORABLE
@@ -43,7 +42,6 @@ fn unseen(c: char) -> bool {
             .any(|&(first, last)| (first..=last).contains(&c))
 }
 
-/// Every kind of line break becomes a line feed, a tab a space, and what cannot be seen goes.
 fn clean(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -67,8 +65,8 @@ fn one_line(text: &str, width: usize) -> String {
     shown(&words, width)
 }
 
-pub fn name(text: &str) -> String {
-    let line = one_line(text, NAME_WIDTH);
+pub fn name(text: &str, width: usize) -> String {
+    let line = one_line(text, width);
     if line.is_empty() {
         "(no name)".to_owned()
     } else {
@@ -76,25 +74,22 @@ pub fn name(text: &str) -> String {
     }
 }
 
-/// Keeps the quotes around a stranger's words bilbo's own.
 fn quotable(text: &str) -> String {
     text.replace('"', "'")
 }
 
-/// The fixed words come first, so that a name cannot stand in front of them.
-pub fn mark(header: Option<&Header>) -> String {
+pub fn mark(header: Option<&Header>, name_width: usize) -> String {
     match header {
         Some(header) => format!(
             "{CAUTION} From {}, \"{}\":",
             header.source,
-            quotable(&name(&header.name))
+            quotable(&name(&header.name, name_width))
         ),
         None => CAUTION.to_owned(),
     }
 }
 
-/// What a message shows after its author; `None` when it shows nothing.
-fn body(message: &Message) -> Option<String> {
+fn body(message: &Message, name_width: usize) -> Option<String> {
     if message.deleted {
         return None;
     }
@@ -105,7 +100,7 @@ fn body(message: &Message) -> Option<String> {
         if !body.is_empty() {
             body.push(' ');
         }
-        match one_line(attachment, NAME_WIDTH) {
+        match one_line(attachment, name_width) {
             name if name.is_empty() => body.push_str("[attachment]"),
             name => {
                 body.push_str("[attachment: ");
@@ -122,21 +117,18 @@ struct Quoted {
     words: String,
 }
 
-/// One passage a message. A reply is resolved and a day told apart only by the messages above, so
-/// that appended records change no earlier passage.
-pub fn passages(records: &[&[u8]]) -> Vec<Passage> {
+pub fn passages(records: &[&[u8]], widths: Widths) -> Vec<Passage> {
     let mut above: HashMap<String, Quoted> = HashMap::new();
     let mut day = String::new();
     let mut passages = Vec::new();
-    // Record 1 is the header.
     for (record, number) in records.iter().zip(1u64..).skip(1) {
         let Ok(message) = file::message(record) else {
             continue;
         };
-        let Some(body) = body(&message) else {
+        let Some(body) = body(&message, widths.name) else {
             continue;
         };
-        let from = name(&message.from);
+        let from = name(&message.from, widths.name);
         let reply = message
             .reply_to
             .as_ref()
@@ -155,7 +147,7 @@ pub fn passages(records: &[&[u8]]) -> Vec<Passage> {
         });
         above.entry(message.id).or_insert_with(|| Quoted {
             from: quotable(&from),
-            words: quotable(&one_line(&body, QUOTE_WIDTH)),
+            words: quotable(&one_line(&body, widths.quote)),
         });
         passages.push(Passage {
             range: RecordRange {
@@ -176,17 +168,26 @@ pub fn passages(records: &[&[u8]]) -> Vec<Passage> {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{clean, mark, name, passages, unseen};
+    use super::{Widths, clean, mark, name, passages, unseen};
     use crate::conversation::file::Header;
     use crate::reader::Passage;
 
+    const WIDTHS: Widths = Widths {
+        name: 80,
+        quote: 60,
+    };
+
     fn read(messages: &[Value]) -> Vec<Passage> {
+        read_with(messages, WIDTHS)
+    }
+
+    fn read_with(messages: &[Value], widths: Widths) -> Vec<Passage> {
         let lines: Vec<String> = std::iter::once(&json!({}))
             .chain(messages)
             .map(|line| format!("{line}\n"))
             .collect();
         let records: Vec<&[u8]> = lines.iter().map(String::as_bytes).collect();
-        passages(&records)
+        passages(&records, widths)
     }
 
     fn message(id: &str, fields: Value) -> Value {
@@ -236,9 +237,6 @@ mod tests {
         );
     }
 
-    /// One of each way to hide or to restyle: an escape, a bell, a nul, a delete, a C1 control,
-    /// marks of direction, zero-width characters, a soft hyphen, variation selectors, fillers,
-    /// annotation anchors and a whole word in the tag block.
     const HIDDEN: &str = "\u{1b}\u{7}\u{0}\u{7f}\u{9b}\u{202e}\u{2066}\u{200f}\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}\u{fe0f}\u{e0100}\u{3164}\u{ffa0}\u{fff9}\u{fffb}\u{e0001}\u{e0069}\u{e0067}\u{e007f}";
 
     #[test]
@@ -264,7 +262,7 @@ mod tests {
             name: spiked("name"),
             part: None,
         };
-        assert!(mark(Some(&header)).ends_with(" From x, \"namex\":"));
+        assert!(mark(Some(&header), 80).ends_with(" From x, \"namex\":"));
         for text in [
             format!("{HIDDEN}\u{200b}"),
             HIDDEN.to_owned(),
@@ -319,24 +317,24 @@ mod tests {
     }
 
     #[test]
-    fn a_name_of_any_length_is_one_line_of_at_most_80_characters() {
+    fn a_name_of_any_length_is_one_line_of_at_most_its_width() {
         let long = "word\t\r\n\u{2028}".repeat(1000);
         assert_eq!(long.chars().filter(char::is_ascii_alphabetic).count(), 4000);
-        let line = name(&long);
+        let line = name(&long, 80);
         assert_eq!(
             line,
             format!("{}…", "word ".repeat(16).get(..79).expect("ascii"))
         );
         assert_eq!(line.chars().count(), 80);
         let wide = "é".repeat(5000);
-        assert_eq!(name(&wide), format!("{}…", "é".repeat(79)));
-        assert_eq!(name(&"n".repeat(80)), "n".repeat(80));
+        assert_eq!(name(&wide, 80), format!("{}…", "é".repeat(79)));
+        assert_eq!(name(&"n".repeat(80), 80), "n".repeat(80));
         assert_eq!(
-            name("  Horta \u{3000}\u{a0} do  prédio "),
+            name("  Horta \u{3000}\u{a0} do  prédio ", 80),
             "Horta do prédio"
         );
         for nothing in ["", " \n\t", "\u{200b}\u{1b}"] {
-            assert_eq!(name(nothing), "(no name)", "{nothing:?}");
+            assert_eq!(name(nothing, 80), "(no name)", "{nothing:?}");
         }
     }
 
@@ -387,6 +385,33 @@ mod tests {
         assert_eq!(
             found[3],
             format!("2026-12-03 14:05 Ana (to Ana: \"{}…\"): no", "a".repeat(59))
+        );
+    }
+
+    #[test]
+    fn each_width_cuts_its_own_fields() {
+        let long = "a".repeat(100);
+        let found = read_with(
+            &[
+                message(
+                    "a",
+                    json!({"from": long, "text": long, "attachments": [long]}),
+                ),
+                message("b", json!({"text": "no", "reply_to": "a"})),
+            ],
+            Widths {
+                name: 20,
+                quote: 30,
+            },
+        );
+        let (name, quote) = ("a".repeat(19), "a".repeat(29));
+        assert_eq!(
+            found[0].text,
+            format!("2026-12-03 14:05 {name}…: {long} [attachment: {name}…]")
+        );
+        assert_eq!(
+            found[1].text,
+            format!("2026-12-03 14:05 Ana (to {name}…: \"{quote}…\"): no")
         );
     }
 
@@ -451,7 +476,7 @@ mod tests {
             b"",
             big.as_bytes(),
         ];
-        let found = passages(&held);
+        let found = passages(&held, WIDTHS);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].range.first, 6);
         assert_eq!(found[0].ends, [found[0].text.len()]);

@@ -1,5 +1,3 @@
-//! The real conversation kind through `remember` and `forget`: what was forgotten stays so.
-
 use std::path::Path;
 
 use bilbo_entries::conversation::Conversation;
@@ -41,7 +39,7 @@ fn pass(entries: &mut FakeEntries, files: &[(&str, &str)], target: &str, run: Ru
     let files = files.iter().fold(Memory::new(), |memory, (path, text)| {
         memory.file(*path, *text)
     });
-    let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation)];
+    let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation::default())];
     let mut asked = request(target);
     asked.run = run;
     let plan = remember::plan(&asked, &kinds, &files).expect("plan");
@@ -164,7 +162,7 @@ fn a_path_keeps_one_conversation_until_it_is_forgotten() {
 
 #[test]
 fn a_target_that_is_gone_is_an_error_as_a_file_of_no_kind_is() {
-    let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation)];
+    let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation::default())];
     let asked = request(Path::new(PATH).to_str().expect("utf-8"));
     assert!(remember::plan(&asked, &kinds, &Memory::new()).is_err());
 }
