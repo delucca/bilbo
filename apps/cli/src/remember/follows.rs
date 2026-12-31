@@ -1,3 +1,4 @@
+use bilbo_entries::exclude;
 use bilbo_entries::follows::{self, Follow, Planned};
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Output};
@@ -46,7 +47,7 @@ impl<'k> Pass<'k> {
         kinds: &'k [Box<dyn Kind>],
         files: &dyn bilbo_entries::files::Files,
     ) -> Pass<'k> {
-        let planned = follows::plan(follows, kinds, files);
+        let planned = follows::plan(follows, kinds, &exclude::NONE, files);
         Pass {
             messages: planned_messages(&planned),
             failed: planned
@@ -307,6 +308,7 @@ pub fn outcome(
 
 #[cfg(test)]
 mod tests {
+    use bilbo_entries::exclude;
     use std::path::PathBuf;
 
     use bilbo_entries::files::{Memory, Node};
@@ -345,6 +347,7 @@ mod tests {
                 follow("/notes", None),
             ],
             &kinds,
+            &exclude::NONE,
             &files,
         );
         let lines: Vec<(Mark, String)> = planned_messages(&planned)

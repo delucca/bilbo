@@ -15,6 +15,7 @@ use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use bilbo_entries::exclude;
 use bilbo_entries::follows::Follow;
 use bilbo_entries::forget::Labelled;
 use bilbo_entries::kind::Kind;
@@ -486,12 +487,16 @@ fn keep_files(
     indexing
         .progress
         .phase_at("looking for files under", &request.target);
-    let mut plan = remember::plan(request, kinds, &Disk).map_err(|error| match error {
-        remember::Error::UnknownKind { .. } | remember::Error::SeveralKinds { .. } => {
-            usage(root, sanitize(&error.to_string()), Some("remember"))
-        }
-        remember::Error::Target { .. } | remember::Error::Store(_) => refused(&error),
-    })?;
+    let mut plan =
+        remember::plan(request, kinds, &exclude::NONE, &Disk).map_err(|error| match error {
+            remember::Error::UnknownKind { .. } | remember::Error::SeveralKinds { .. } => {
+                usage(root, sanitize(&error.to_string()), Some("remember"))
+            }
+            remember::Error::Target { .. }
+            | remember::Error::Store(_)
+            | remember::Error::Forget(_)
+            | remember::Error::Contradiction { .. } => refused(&error),
+        })?;
     plan.labelled = Some(way.labelled);
     indexing.progress.phase(|| {
         format!(

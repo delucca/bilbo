@@ -1,3 +1,4 @@
+use bilbo_entries::exclude;
 use std::time::{Duration, SystemTime};
 
 use bilbo_entries::files::{Call, Files, Memory, Turning};
@@ -1069,7 +1070,7 @@ fn by_hand(
 ) -> Result<Output, Error> {
     let files = memory(&[("/t/a.fake", "x|y|z|")], settled());
     let registry = vec![Box::new(FakeKind::new()) as Box<dyn bilbo_entries::kind::Kind>];
-    let mut plan = bilbo_entries::remember::plan(request, &registry, &files)?;
+    let mut plan = bilbo_entries::remember::plan(request, &registry, &exclude::NONE, &files)?;
     plan.labelled = labelled;
     bilbo_entries::remember::keep(&plan, &files, entries)
 }

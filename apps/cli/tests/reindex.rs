@@ -2369,6 +2369,7 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
             run: bilbo_entries::remember::Run::ByHand,
         },
         &kinds,
+        &bilbo_entries::exclude::NONE,
         &bilbo_cli::remember::disk::Disk,
     )
     .expect("a plan");

@@ -4,9 +4,15 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use bilbo_settings::fault;
+use bilbo_store::entries::{Entries, Generation, RecordRange, StoreError};
+use bilbo_store::id::Id;
+use bilbo_store::labels::CaptureLabel;
 
-use crate::files::Files;
+use crate::files::{At, Files, at};
+use crate::forget::Forgotten;
 use crate::kind::{Claim, Fields, Kind};
+
+pub mod sweep;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
@@ -96,14 +102,20 @@ impl Rules {
         })
     }
 
+    /// The path of the first rule that names `path` or a folder above it, as written.
     #[must_use]
-    pub fn path(&self, path: &Path) -> Verdict {
+    pub fn over(&self, path: &Path) -> Option<&Path> {
         self.paths
             .iter()
             .find(|rule| path.starts_with(&rule.written) || path.starts_with(&rule.resolved))
-            .map_or(Verdict::Clear, |rule| {
-                Verdict::Excluded(format!("exclude names the path {}", rule.written.display()))
-            })
+            .map(|rule| rule.written.as_path())
+    }
+
+    #[must_use]
+    pub fn path(&self, path: &Path) -> Verdict {
+        self.over(path).map_or(Verdict::Clear, |rule| {
+            Verdict::Excluded(format!("exclude names the path {}", rule.display()))
+        })
     }
 
     #[must_use]
@@ -161,6 +173,89 @@ impl Rules {
             }
         }
     }
+}
+
+/// The file a kept entry was kept from, also once it is forgotten.
+fn path_of(id: Id, label: &CaptureLabel) -> Option<PathBuf> {
+    match Forgotten::read(id, label) {
+        Some(forgotten) => forgotten.had.path().map(Path::to_path_buf),
+        None => label.path().map(Path::to_path_buf),
+    }
+}
+
+fn kind_of<'k>(kinds: &'k [Box<dyn Kind>], name: &str) -> Option<&'k dyn Kind> {
+    kinds
+        .iter()
+        .find(|kind| kind.name() == name)
+        .map(|kind| &**kind)
+}
+
+/// What the file says as it is now; `None` when no file of that path can be read.
+fn on_disk(rules: &Rules, kind: &dyn Kind, files: &dyn Files, path: &Path) -> Option<Verdict> {
+    if at(files, path) != At::File {
+        return None;
+    }
+    let bytes = files.read(path).ok()?;
+    Some(match kind.unpack(path, bytes) {
+        Ok(bytes) => rules.document(kind, &bytes),
+        Err(refusal) => Verdict::Untold(refusal.to_string()),
+    })
+}
+
+/// What the newest generation that holds records says.
+fn kept(
+    rules: &Rules,
+    kind: &dyn Kind,
+    entries: &dyn Entries,
+    id: Id,
+) -> Result<Verdict, StoreError> {
+    let Some((mut generation, mut count)) = entries.extent(id, None)? else {
+        return Ok(Verdict::Clear);
+    };
+    while count == 0 && generation.0 > 1 {
+        let Some(before) = entries.extent(id, Some(Generation(generation.0 - 1)))? else {
+            break;
+        };
+        (generation, count) = before;
+    }
+    if count == 0 {
+        return Ok(Verdict::Clear);
+    }
+    let records = entries.read(id, generation, RecordRange { first: 1, count })?;
+    Ok(rules.document(kind, &records.concat()))
+}
+
+/// A kept entry as a pass judges it: by its path, else by its file as it is now, else by the text it
+/// kept last. A doubt is never a reason to forget, so `Untold` stays `Untold`.
+pub fn entry(
+    rules: &Rules,
+    kinds: &[Box<dyn Kind>],
+    files: &dyn Files,
+    entries: &dyn Entries,
+    id: Id,
+    label: &CaptureLabel,
+) -> Result<Verdict, StoreError> {
+    let Some(path) = path_of(id, label) else {
+        return Ok(Verdict::Clear);
+    };
+    let named = rules.path(&path);
+    if named != Verdict::Clear || rules.fields.is_empty() {
+        return Ok(named);
+    }
+    let Some(meta) = entries.meta(id)? else {
+        return Ok(Verdict::Clear);
+    };
+    let Some(kind) = kind_of(kinds, &meta.kind).filter(|kind| rules.reads(*kind)) else {
+        return Ok(Verdict::Clear);
+    };
+    Ok(match on_disk(rules, kind, files, &path) {
+        Some(Verdict::Untold(why)) => match kept(rules, kind, entries, id)? {
+            excluded @ Verdict::Excluded(_) => excluded,
+            _ => Verdict::Untold(why),
+        },
+        Some(judged) => judged,
+        None => kept(rules, kind, entries, id)?,
+    })
 }
 
 /// Whether `text` holds the name as a key, with `:` or `=` since it may be no YAML. The bare word is
@@ -327,6 +422,16 @@ mod tests {
         let said: Vec<(&Path, &str)> = rules.unfound().collect();
         assert_eq!(said.len(), 1);
         assert_ne!(said[0].1, "no such file or folder");
+    }
+
+    #[test]
+    fn a_rule_through_a_link_to_nothing_is_kept_as_spelt_and_said() {
+        let files = Memory::new()
+            .folder("/home")
+            .alias("/home/link", "/disk/gone");
+        let rules = paths(&["/home/link"], &files);
+        assert!(excluded(&rules, "/home/link/a.md"));
+        assert_eq!(rules.unfound().count(), 1);
     }
 
     #[test]

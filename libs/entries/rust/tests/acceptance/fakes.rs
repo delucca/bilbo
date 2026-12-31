@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use bilbo_entries::files::{Files, Memory, Node};
 use bilbo_entries::forget::{Request as Forget, forget};
-use bilbo_entries::kind::{Claim, Claims, Kind, Proposal, Refusal};
+use bilbo_entries::kind::{Claim, Claims, Field, Fields, Kind, Proposal, Refusal};
 use bilbo_entries::read::refs::Target;
 use bilbo_store::entries::{
     Capture, CaptureError, Captured, Change, Cursor, Entries, Generation, Head, Kept, Mark, Meta,
@@ -29,6 +29,29 @@ pub struct FakeKind {
     pub overrun: bool,
     pub promises: bool,
     pub keeps: bool,
+    pub fielded: bool,
+}
+
+/// A document's first line `name=value` is its one field; a first `?` cannot be told.
+fn first_line(bytes: &[u8]) -> Fields {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if text.starts_with('?') {
+        return Fields::Untold {
+            reason: "the fake kind cannot tell it".into(),
+            text,
+        };
+    }
+    let first = text.split(['|', '\n']).next().unwrap_or_default();
+    Fields::Told(
+        first
+            .split_once('=')
+            .map(|(name, value)| Field {
+                name: name.into(),
+                values: vec![value.into()],
+            })
+            .into_iter()
+            .collect(),
+    )
 }
 
 impl FakeKind {
@@ -38,6 +61,14 @@ impl FakeKind {
             overrun: false,
             promises: false,
             keeps: false,
+            fielded: false,
+        }
+    }
+
+    pub fn fielded() -> FakeKind {
+        FakeKind {
+            fielded: true,
+            ..FakeKind::new()
         }
     }
 
@@ -162,6 +193,10 @@ impl Kind for FakeKind {
 
     fn keeps_identity(&self) -> bool {
         self.keeps
+    }
+
+    fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
+        self.fielded.then_some(first_line as fn(&[u8]) -> Fields)
     }
 
     fn propose(&self, claim: &Claim, bytes: &[u8], kept: &dyn Fn(&Path) -> Option<Id>) -> Proposal {

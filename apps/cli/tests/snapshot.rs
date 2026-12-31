@@ -856,7 +856,8 @@ fn a_codex_session_as_the_store_keeps_it() {
         tags: Tagging::default(),
         run: bilbo_entries::remember::Run::ByHand,
     };
-    let plan = remember::plan(&request, &kinds, &files).expect("plan");
+    let plan =
+        remember::plan(&request, &kinds, &bilbo_entries::exclude::NONE, &files).expect("plan");
     let mut store = Store::open(&layout, Options::default(), &mut |_| {}).expect("open");
     remember::keep(&plan, &files, &mut store).expect("keep");
     let head = store

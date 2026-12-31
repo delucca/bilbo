@@ -1,5 +1,7 @@
+use bilbo_entries::exclude;
 mod cite;
 mod conversations;
+mod excluded;
 mod fakes;
 mod forget;
 mod forgotten;
@@ -71,7 +73,7 @@ fn run(
     request: &Request,
 ) -> Result<Output, Error> {
     let registry = kinds(kind);
-    let plan = remember::plan(request, &registry, files)?;
+    let plan = remember::plan(request, &registry, &exclude::NONE, files)?;
     remember::keep(&plan, files, entries)
 }
 
@@ -295,7 +297,7 @@ fn an_unkept_plan_lists_only_its_refusals_and_counts_nothing() {
     kind.refused
         .push((PathBuf::from("/t/locked"), "cannot read: denied".into()));
     let registry = kinds(kind);
-    let plan = remember::plan(&request("/t"), &registry, &files).expect("plan");
+    let plan = remember::plan(&request("/t"), &registry, &exclude::NONE, &files).expect("plan");
     assert!(plan.kind.is_none());
 
     let mut entries = FakeEntries::new();
@@ -546,7 +548,7 @@ fn a_pass_keeps_each_follow_in_order_and_skips_a_missing_folder() {
             kind: Some("fake".into()),
         },
     ];
-    let planned = follows::plan(&follows, &registry, &files);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &files);
     assert!(matches!(&planned[1], Planned::Missing(follow) if follow.path == Path::new("/gone")));
     let mut entries = FakeEntries::new();
     let outputs = follows::keep(&planned, &files, &mut entries).expect("keep");
@@ -679,7 +681,7 @@ fn refusal(output: &Output) -> &str {
 
 fn kept_under(files: &dyn Files, counting: &Counting, entries: &mut FakeEntries) -> Output {
     let registry = kinds(FakeKind::new());
-    let plan = remember::plan(&request("/t"), &registry, files).expect("plan");
+    let plan = remember::plan(&request("/t"), &registry, &exclude::NONE, files).expect("plan");
     remember::keep(&plan, counting, entries).expect("keep")
 }
 
@@ -878,7 +880,8 @@ fn a_missing_target_is_planned_when_a_kind_claims_it_through_another_file() {
     for (present, asked) in [("/t/x.fake.z", "/t/x.fake"), ("/t/x.fake", "/t/x.fake.z")] {
         let files = Memory::new().file(present, "za|");
         let registry = kinds(FakeKind::new());
-        let plan = remember::plan(&request(asked), &registry, &files).expect("plan");
+        let plan =
+            remember::plan(&request(asked), &registry, &exclude::NONE, &files).expect("plan");
         assert_eq!(plan.target, PathBuf::from(asked));
         assert_eq!(plan.claims.len(), 1);
         assert_eq!(plan.claims[0].label(), PathBuf::from("/t/x.fake"));
@@ -905,7 +908,7 @@ fn a_missing_target_no_kind_claims_is_the_error_it_was() {
                 tags: Tagging::default(),
                 run: Run::ByHand,
             };
-            match remember::plan(&request, &registry, &files) {
+            match remember::plan(&request, &registry, &exclude::NONE, &files) {
                 Err(Error::Target { path, fault }) => {
                     assert_eq!(path, PathBuf::from(target));
                     assert_eq!(fault.kind(), std::io::ErrorKind::NotFound, "{target}");
@@ -927,7 +930,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
     let mut entries = FakeEntries::new();
 
     let plain = Memory::new().file("/t/x.fake", "a|");
-    let planned = follows::plan(&follows, &registry, &plain);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &plain);
     let kept = follows::keep(&planned, &plain, &mut entries).expect("plain");
     assert_eq!(kept[0].items[0].outcome, Outcome::New(id(1)));
 
@@ -935,7 +938,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
         .script
         .insert("file:/t/x.fake".into(), Script::Unchanged);
     let packed = Memory::new().file("/t/x.fake.z", "za|");
-    let planned = follows::plan(&follows, &registry, &packed);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &packed);
     assert!(matches!(planned[0], Planned::Ready(..)));
     let kept = follows::keep(&planned, &packed, &mut entries).expect("packed");
     assert_eq!(kept[0].items[0].outcome, Outcome::Unchanged(id(1)));
@@ -944,7 +947,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
         .script
         .insert("file:/t/x.fake".into(), Script::Appended);
     let grown = Memory::new().file("/t/x.fake", "a|b|");
-    let planned = follows::plan(&follows, &registry, &grown);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &grown);
     let kept = follows::keep(&planned, &grown, &mut entries).expect("grown");
     assert_eq!(kept[0].items[0].outcome, Outcome::Appended(id(1)));
     assert!(
@@ -959,7 +962,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
         kind: None,
     }];
     assert!(matches!(
-        follows::plan(&gone, &registry, &grown)[0],
+        follows::plan(&gone, &registry, &exclude::NONE, &grown)[0],
         Planned::Missing(_)
     ));
 
@@ -969,7 +972,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
     }];
     let mut entries = FakeEntries::new();
     let packed = Memory::new().file("/t/x.fake.z", "za|");
-    let planned = follows::plan(&follows, &registry, &packed);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &packed);
     let kept = follows::keep(&planned, &packed, &mut entries).expect("packed");
     assert_eq!(kept[0].items[0].outcome, Outcome::New(id(1)));
 
@@ -977,7 +980,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
         .script
         .insert("file:/t/x.fake".into(), Script::Appended);
     let grown = Memory::new().file("/t/x.fake", "a|b|");
-    let planned = follows::plan(&follows, &registry, &grown);
+    let planned = follows::plan(&follows, &registry, &exclude::NONE, &grown);
     assert!(matches!(planned[0], Planned::Ready(..)));
     let kept = follows::keep(&planned, &grown, &mut entries).expect("grown");
     assert_eq!(kept[0].items[0].outcome, Outcome::Appended(id(1)));
@@ -1485,7 +1488,8 @@ fn a_run_that_stops_hands_back_what_it_kept_before_it_stopped() {
         .file("/t/b.fake", "y|");
     let mut entries = FakeEntries::new().on("file:/t/b.fake", Script::Failure);
     let registry = kinds(FakeKind::new());
-    let plan = bilbo_entries::remember::plan(&request("/t"), &registry, &files).expect("a plan");
+    let plan = bilbo_entries::remember::plan(&request("/t"), &registry, &exclude::NONE, &files)
+        .expect("a plan");
     let mut kept = Output::unkept(&plan);
     let stopped = bilbo_entries::remember::keep_into(&plan, &files, &mut entries, &mut kept);
     assert!(stopped.is_err());
@@ -1497,7 +1501,7 @@ fn a_run_that_stops_hands_back_what_it_kept_before_it_stopped() {
         path: PathBuf::from("/t"),
         kind: None,
     }];
-    let planned = follows::plan(&follow, &registry, &files);
+    let planned = follows::plan(&follow, &registry, &exclude::NONE, &files);
     let mut entries = FakeEntries::new().on("file:/t/b.fake", Script::Failure);
     let mut outputs = Vec::new();
     assert!(follows::keep_into(&planned, &files, &mut entries, &mut outputs).is_err());
@@ -1980,7 +1984,7 @@ fn pass_of(
             kind: None,
         })
         .collect();
-    let planned = follows::plan(&paths, &registry, files);
+    let planned = follows::plan(&paths, &registry, &exclude::NONE, files);
     follows::keep(&planned, files, entries).expect("a pass")
 }
 
@@ -2050,7 +2054,7 @@ fn an_id_the_previous_pass_carried_does_not_protect_a_gone_file_in_this_one() {
         }]
     };
     let mut outputs = Vec::new();
-    let first = follows::plan(&follow("/t"), &registry, &files);
+    let first = follows::plan(&follow("/t"), &registry, &exclude::NONE, &files);
     follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(
         outputs[0].items[0].carried,
@@ -2058,7 +2062,7 @@ fn an_id_the_previous_pass_carried_does_not_protect_a_gone_file_in_this_one() {
         "the first pass carries it"
     );
     assert!(emptied(&entries).is_empty());
-    let second = follows::plan(&follow("/u"), &registry, &files);
+    let second = follows::plan(&follow("/u"), &registry, &exclude::NONE, &files);
     follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
 }
@@ -2085,11 +2089,11 @@ fn a_second_call_with_the_same_vector_withdraws_only_what_its_own_follow_should(
         }]
     };
     let mut outputs = Vec::new();
-    let first = follows::plan(&follow("/t"), &registry, &files);
+    let first = follows::plan(&follow("/t"), &registry, &exclude::NONE, &files);
     follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
     assert!(emptied(&entries).is_empty());
     let before = outputs[0].items.len();
-    let second = follows::plan(&follow("/u"), &registry, &files);
+    let second = follows::plan(&follow("/u"), &registry, &exclude::NONE, &files);
     follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
     assert_eq!(outputs.len(), 2);
@@ -2123,7 +2127,7 @@ fn a_follow_that_claims_no_file_withdraws_nothing() {
         path: PathBuf::from("/t"),
         kind: Some("fake".to_string()),
     }];
-    let planned = follows::plan(&named, &registry, &files);
+    let planned = follows::plan(&named, &registry, &exclude::NONE, &files);
     let outputs = follows::keep(&planned, &files, &mut entries).expect("a pass");
     assert!(entries.seen.is_empty());
     assert!(outputs[0].items.is_empty());
