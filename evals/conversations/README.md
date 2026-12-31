@@ -61,4 +61,6 @@ bilbo 1.2.0, 2026-12-31: 16 conversations, 357 messages, 40 questions
 | email (10) | 2500 | 10/10 (100%) | 10/10 (100%) | 8/10 (80%) |
 | email (10) | 4000 | 10/10 (100%) | 10/10 (100%) | 8/10 (80%) |
 
-At the default budget of 2500 tokens, `recall` shows the right conversation for 37 of the 40 questions and puts it first for 20. The corpus is small, so a budget of 2500 shows about a sixth of it and finds some answers by luck: the 20 say more than the 37. `recall` matches words, and these questions were written on purpose in others than the messages use. Why each miss happens was not looked into. The default is the notes' own budget and was not chosen from these numbers.
+At the default budget of 1000 tokens, `recall` shows the right conversation for 32 of the 40 questions, and at 2500 for 37. It puts it first for 20 at every budget. The corpus is small, so a budget of 2500 shows about a sixth of it and finds some answers by luck: the 20 say more than the 37. `recall` matches words, and these questions were written on purpose in others than the messages use. Why each miss happens was not looked into.
+
+The default is the smaller one because the room comes on top of the 6,500 tokens of the other two lists, and a long answer is cut by the harness that asked for it.
