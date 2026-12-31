@@ -549,7 +549,7 @@ fn a_pass_keeps_each_follow_in_order_and_skips_a_missing_folder() {
     let planned = follows::plan(&follows, &registry, &files);
     assert!(matches!(&planned[1], Planned::Missing(follow) if follow.path == Path::new("/gone")));
     let mut entries = FakeEntries::new();
-    let outputs = follows::keep(&planned, &files, &mut entries).expect("keep");
+    let outputs = follows::keep(&planned, &registry, &files, &mut entries).expect("keep");
     let kept: Vec<(&Path, u64)> = outputs
         .iter()
         .map(|output| (output.target.as_path(), output.records))
@@ -928,7 +928,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
 
     let plain = Memory::new().file("/t/x.fake", "a|");
     let planned = follows::plan(&follows, &registry, &plain);
-    let kept = follows::keep(&planned, &plain, &mut entries).expect("plain");
+    let kept = follows::keep(&planned, &registry, &plain, &mut entries).expect("plain");
     assert_eq!(kept[0].items[0].outcome, Outcome::New(id(1)));
 
     entries
@@ -937,7 +937,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
     let packed = Memory::new().file("/t/x.fake.z", "za|");
     let planned = follows::plan(&follows, &registry, &packed);
     assert!(matches!(planned[0], Planned::Ready(..)));
-    let kept = follows::keep(&planned, &packed, &mut entries).expect("packed");
+    let kept = follows::keep(&planned, &registry, &packed, &mut entries).expect("packed");
     assert_eq!(kept[0].items[0].outcome, Outcome::Unchanged(id(1)));
 
     entries
@@ -945,7 +945,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
         .insert("file:/t/x.fake".into(), Script::Appended);
     let grown = Memory::new().file("/t/x.fake", "a|b|");
     let planned = follows::plan(&follows, &registry, &grown);
-    let kept = follows::keep(&planned, &grown, &mut entries).expect("grown");
+    let kept = follows::keep(&planned, &registry, &grown, &mut entries).expect("grown");
     assert_eq!(kept[0].items[0].outcome, Outcome::Appended(id(1)));
     assert!(
         entries
@@ -970,7 +970,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
     let mut entries = FakeEntries::new();
     let packed = Memory::new().file("/t/x.fake.z", "za|");
     let planned = follows::plan(&follows, &registry, &packed);
-    let kept = follows::keep(&planned, &packed, &mut entries).expect("packed");
+    let kept = follows::keep(&planned, &registry, &packed, &mut entries).expect("packed");
     assert_eq!(kept[0].items[0].outcome, Outcome::New(id(1)));
 
     entries
@@ -979,7 +979,7 @@ fn a_followed_file_is_kept_after_it_changes_form() {
     let grown = Memory::new().file("/t/x.fake", "a|b|");
     let planned = follows::plan(&follows, &registry, &grown);
     assert!(matches!(planned[0], Planned::Ready(..)));
-    let kept = follows::keep(&planned, &grown, &mut entries).expect("grown");
+    let kept = follows::keep(&planned, &registry, &grown, &mut entries).expect("grown");
     assert_eq!(kept[0].items[0].outcome, Outcome::Appended(id(1)));
     assert_eq!(entries.heads.len(), 1);
     assert!(
@@ -1500,7 +1500,7 @@ fn a_run_that_stops_hands_back_what_it_kept_before_it_stopped() {
     let planned = follows::plan(&follow, &registry, &files);
     let mut entries = FakeEntries::new().on("file:/t/b.fake", Script::Failure);
     let mut outputs = Vec::new();
-    assert!(follows::keep_into(&planned, &files, &mut entries, &mut outputs).is_err());
+    assert!(follows::keep_into(&planned, &registry, &files, &mut entries, &mut outputs).is_err());
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0].tally().new, 1);
 }
@@ -1981,7 +1981,7 @@ fn pass_of(
         })
         .collect();
     let planned = follows::plan(&paths, &registry, files);
-    follows::keep(&planned, files, entries).expect("a pass")
+    follows::keep(&planned, &registry, files, entries).expect("a pass")
 }
 
 fn emptied(entries: &FakeEntries) -> Vec<&str> {
@@ -2051,7 +2051,7 @@ fn an_id_the_previous_pass_carried_does_not_protect_a_gone_file_in_this_one() {
     };
     let mut outputs = Vec::new();
     let first = follows::plan(&follow("/t"), &registry, &files);
-    follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
+    follows::keep_into(&first, &registry, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(
         outputs[0].items[0].carried,
         Some(id(7)),
@@ -2059,7 +2059,7 @@ fn an_id_the_previous_pass_carried_does_not_protect_a_gone_file_in_this_one() {
     );
     assert!(emptied(&entries).is_empty());
     let second = follows::plan(&follow("/u"), &registry, &files);
-    follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
+    follows::keep_into(&second, &registry, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
 }
 
@@ -2086,11 +2086,11 @@ fn a_second_call_with_the_same_vector_withdraws_only_what_its_own_follow_should(
     };
     let mut outputs = Vec::new();
     let first = follows::plan(&follow("/t"), &registry, &files);
-    follows::keep_into(&first, &files, &mut entries, &mut outputs).expect("a pass");
+    follows::keep_into(&first, &registry, &files, &mut entries, &mut outputs).expect("a pass");
     assert!(emptied(&entries).is_empty());
     let before = outputs[0].items.len();
     let second = follows::plan(&follow("/u"), &registry, &files);
-    follows::keep_into(&second, &files, &mut entries, &mut outputs).expect("a pass");
+    follows::keep_into(&second, &registry, &files, &mut entries, &mut outputs).expect("a pass");
     assert_eq!(emptied(&entries), ["file:/u/gone.fake"]);
     assert_eq!(outputs.len(), 2);
     assert_eq!(outputs[0].items.len(), before);
@@ -2124,9 +2124,10 @@ fn a_follow_that_claims_no_file_withdraws_nothing() {
         kind: Some("fake".to_string()),
     }];
     let planned = follows::plan(&named, &registry, &files);
-    let outputs = follows::keep(&planned, &files, &mut entries).expect("a pass");
+    let outputs = follows::keep(&planned, &registry, &files, &mut entries).expect("a pass");
     assert!(entries.seen.is_empty());
     assert!(outputs[0].items.is_empty());
+    assert_eq!(outputs[0].left, 2);
 }
 
 #[test]
@@ -2137,9 +2138,17 @@ fn a_missing_follow_and_a_follow_of_one_file_withdraw_nothing() {
         "file:/t/gone.fake",
         2,
     );
-    pass(&files, &mut entries, &["/gone", "/t/a.fake"]);
+    let outputs = pass(&files, &mut entries, &["/gone", "/t/a.fake"]);
     assert!(emptied(&entries).is_empty());
-    assert_eq!(*entries.asked.borrow(), vec!["forgotten:".to_string()]);
+    let left: Vec<(&Path, u64)> = outputs
+        .iter()
+        .map(|output| (output.target.as_path(), output.left))
+        .collect();
+    assert_eq!(left, [(Path::new("/t/a.fake"), 0), (Path::new("/gone"), 1)]);
+    assert_eq!(
+        *entries.asked.borrow(),
+        vec!["forgotten:".to_string(), "/gone".to_string()]
+    );
     assert_eq!(entries.seen.len(), 1);
     assert_eq!(entries.seen[0].label, "file:/t/a.fake");
 
@@ -2301,6 +2310,68 @@ fn a_follow_whose_claimed_files_were_all_refused_withdraws_nothing() {
     let outputs = pass(&files, &mut entries, &["/t"]);
     assert_eq!(outputs[0].tally().refused, 1);
     assert!(emptied(&entries).is_empty());
+    assert_eq!(outputs[0].left, 2);
+}
+
+#[test]
+fn a_follow_that_keeps_no_file_counts_only_the_entries_it_would_have_withdrawn() {
+    let files = Memory::new()
+        .folder("/t")
+        .denied("/t/denied.fake")
+        .file("/t/there.txt", "x|");
+    let mut entries = FakeEntries::new().resolving().kept_under(
+        Some("file:/t/other.fake"),
+        id(1),
+        "other",
+        Tags::default(),
+    );
+    for (n, label) in [
+        "file:/t/gone.fake",
+        "file:/t/empty.fake",
+        "file:/t/denied.fake",
+        "file:/t/there.txt",
+        "file:/t2/gone.fake",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        entries = entry(entries, label, n as u8 + 2);
+    }
+    entries
+        .heads
+        .get_mut("file:/t/empty.fake")
+        .expect("a head")
+        .records = 0;
+    let outputs = pass(&files, &mut entries, &["/t"]);
+    assert_eq!(outputs[0].left, 1);
+    assert!(entries.seen.is_empty());
+
+    let outputs = pass_of(FakeKind::new(), &files, &mut entries, &["/t", "/gone"]);
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].left, 0);
+}
+
+#[test]
+fn an_entry_a_follow_above_withdrew_is_not_counted_by_the_empty_follow_below() {
+    let files = Memory::new().file("/n/x.fake", "x|").folder("/n/sub");
+    let mut entries = entry(FakeEntries::new().resolving(), "file:/n/sub/gone.fake", 4);
+    let outputs = pass(&files, &mut entries, &["/n/sub", "/n/none", "/n"]);
+    assert_eq!(emptied(&entries), ["file:/n/sub/gone.fake"]);
+    let left: Vec<u64> = outputs.iter().map(|output| output.left).collect();
+    assert_eq!(left, [0, 0]);
+}
+
+#[test]
+fn a_missing_follow_counts_under_the_canonical_path_of_the_folder_above_it() {
+    let files = Memory::new().folder("/real").alias("/link", "/real");
+    let mut entries = entry(
+        FakeEntries::new().resolving(),
+        "file:/real/notes/deep/a.fake",
+        4,
+    );
+    let outputs = pass(&files, &mut entries, &["/link/notes/deep"]);
+    assert_eq!(outputs[0].target, Path::new("/real/notes/deep"));
+    assert_eq!(outputs[0].left, 1);
 }
 
 #[test]

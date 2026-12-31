@@ -351,6 +351,7 @@ fn remembered() -> Output {
         raw_bytes: 56789,
         stored_bytes: 12345,
         tagged: 0,
+        left: 0,
     }
 }
 
@@ -2608,6 +2609,7 @@ fn a_refusal_for_a_held_id_in_both_views() {
         raw_bytes: 0,
         stored_bytes: 0,
         tagged: 0,
+        left: 0,
     };
     let said = bilbo_cli::remember::messages::refusals(&[output]);
     let lines = |view: &View| both(&said.iter().flat_map(|m| m.lines(view)).collect::<Vec<_>>());
@@ -2741,6 +2743,7 @@ fn summary_output(items: Vec<Item>, claimed: u64, sizes: (u64, u64, u64)) -> Out
         raw_bytes: sizes.1,
         stored_bytes: sizes.2,
         tagged: 0,
+        left: 0,
     }
 }
 
@@ -2842,6 +2845,25 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
             files.asked()
         );
     }
+    let mut notes = nothing.clone();
+    notes.target = PathBuf::from("/bilbo-no-such-folder/notes");
+    notes.left = 1240;
+    let mut vault = nothing.clone();
+    vault.target = PathBuf::from("/bilbo-no-such-folder/vault");
+    vault.left = 1;
+    let left = [notes, vault];
+    let mut said = gone.messages.clone();
+    said.extend(bilbo_cli::remember::messages::left(&left));
+    let stale = bilbo_cli::remember::follows::outcome(&left, said, gone.failed);
+    assert_eq!(
+        streams(&stale, &View::HUMAN),
+        include_str!("snapshots/refresh-left.human.ansi")
+    );
+    assert_eq!(
+        streams(&stale, &View::PLAIN),
+        include_str!("snapshots/refresh-left.txt")
+    );
+    assert_eq!(stale.exit_code(), 0);
     let odd = bilbo_cli::remember::follows::Pass::plan_in(
         &[
             follow("/bilbo-no-such-folder/notes", None),

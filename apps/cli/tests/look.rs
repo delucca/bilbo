@@ -215,6 +215,11 @@ const BASELINES: &[Baseline] = &[
     listed("refresh-done", Family::Message),
     listed("refresh-help", Family::Records),
     with_data(
+        "refresh-left",
+        Family::Message,
+        &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
+    ),
+    with_data(
         "refresh-nothing",
         Family::Message,
         &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],

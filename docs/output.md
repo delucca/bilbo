@@ -64,6 +64,7 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | a follow saved whose folder could not be synced | `▲` on its own line, and the summary is `▲`; the exit code stays the run's own |
 | | a target that names a kind and no file of that kind is under it | `▲  nothing to keep: <kind> claims no file under <path>` by hand, exit 1; `○` for a follow of a pass |
 | | a pass whose follow's folder is not there | `○  skipped <path>: no such file or folder`, a note of the pass, exit 0 |
+| | a pass whose follow kept no file, with entries under it whose files are gone | `●  recall still gives <n> entries whose file is gone from <path>; a follow that keeps no file withdraws nothing`, beside the follow's own line, exit 0 |
 | | a target that cannot be read | `■  cannot read <path>: <reason>`, exit 1 |
 | | a file refused | `▲  refused <path>: <reason>` |
 | | a page kept (a URL, or a saved file with `--origin`) | the summary of an entry kept, `◆  remembered 1 entry`, with the line that says it was kept as a note, `●  kept <origin> as <id>`; `▲` when the run warned of its title or its headings, or the pair a keep of lines used could not be removed |

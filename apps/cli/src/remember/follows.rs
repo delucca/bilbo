@@ -7,7 +7,7 @@ use bilbo_store::segments::{Closed, Held, Options, Store};
 
 use super::disk::Disk;
 use super::index::update;
-use super::messages::{for_person, moves, passed, refusals, stopped, withdrawals};
+use super::messages::{for_person, left, moves, passed, refusals, stopped, withdrawals};
 use super::view;
 use crate::console::closing::Closing;
 use crate::console::env::Env;
@@ -31,6 +31,7 @@ pub struct Progress {
 
 pub struct Pass<'k> {
     planned: Vec<Planned<'k>>,
+    kinds: &'k [Box<dyn Kind>],
     pub messages: Vec<Message>,
     /// A follow could not run: the run exits 1.
     pub failed: bool,
@@ -53,6 +54,7 @@ impl<'k> Pass<'k> {
                 .iter()
                 .any(|planned| matches!(planned, Planned::Failed(..))),
             planned,
+            kinds,
         }
     }
 
@@ -71,7 +73,7 @@ impl<'k> Pass<'k> {
         entries: &mut dyn Entries,
         outputs: &mut Vec<Output>,
     ) -> Result<(), remember::Error> {
-        follows::keep_into(&self.planned, &Disk, entries, outputs)
+        follows::keep_into(&self.planned, self.kinds, &Disk, entries, outputs)
     }
 }
 
@@ -121,6 +123,7 @@ pub fn run(
         diagnostics.extend(moves(&outputs));
         diagnostics.extend(withdrawals(&outputs));
         diagnostics.extend(passed(&outputs));
+        diagnostics.extend(left(&outputs));
     }
     diagnostics.extend(closing.messages);
     Ok(outcome(
@@ -184,6 +187,7 @@ pub fn close(
                         let mut lines = moves(&outputs);
                         lines.extend(withdrawals(&outputs));
                         lines.extend(passed(&outputs));
+                        lines.extend(left(&outputs));
                         said.push((closing.messages.len(), lines));
                         closing.messages.push(again_line(&totals));
                         progress.kept += totals.kept();

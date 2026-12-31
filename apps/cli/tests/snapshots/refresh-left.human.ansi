@@ -1,0 +1,7 @@
+[2m○[22m  nothing to keep
+[2m○[22m  skipped /bilbo-no-such-folder/notes: no such file or folder
+[2m○[22m  skipped /bilbo-no-such-folder/vault: no such file or folder
+[34m●[39m  recall still gives 1,240 entries whose file is gone from
+   /bilbo-no-such-folder/notes; a follow that keeps no file withdraws nothing
+[34m●[39m  recall still gives 1 entry whose file is gone from
+   /bilbo-no-such-folder/vault; a follow that keeps no file withdraws nothing
