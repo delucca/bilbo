@@ -147,7 +147,15 @@ fn appending_records_changes_no_existing_passage() {
 fn each_kind_leaves_the_files_of_the_others() {
     let conversations = Memory::new()
         .file("/c/a.bilbo-conversation.jsonl", EXAMPLE)
-        .file("/c/b.bilbo-conversation.jsonl", HOSTILE);
+        .file("/c/b.bilbo-conversation.jsonl", HOSTILE)
+        .file(
+            "/c/5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03/subagents/agent-a.bilbo-conversation.jsonl",
+            EXAMPLE,
+        );
+    let packed = Memory::new().file(
+        "/z/5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03/subagents/agent-a.bilbo-conversation.jsonl.zst",
+        EXAMPLE,
+    );
     let others = Memory::new()
         .file("/o/note.md", "a note")
         .file("/o/5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03.jsonl", "{}\n")
@@ -161,7 +169,8 @@ fn each_kind_leaves_the_files_of_the_others() {
     let claimed = |kind: &dyn Kind, files: &Memory, under: &str| {
         kind.claims(files, Path::new(under)).entries.len()
     };
-    assert_eq!(claimed(&Conversation::default(), &conversations, "/c"), 2);
+    assert_eq!(claimed(&Conversation::default(), &conversations, "/c"), 3);
+    assert_eq!(claimed(&Session::default(), &packed, "/z"), 0);
     assert_eq!(claimed(&Markdown::default(), &conversations, "/c"), 0);
     assert_eq!(claimed(&Session::default(), &conversations, "/c"), 0);
     assert_eq!(claimed(&Conversation::default(), &others, "/o"), 0);

@@ -326,13 +326,12 @@ fn search(
     };
     let ranked =
         |index: &dyn Lookup, query: &Query| rank(index, query, request.candidates).map(rank::fuse);
+    let solo_alone = request.solo.as_ref().is_some_and(|solo| {
+        !query.kinds.is_empty() && query.kinds.iter().all(|kind| *kind == solo.kind)
+    });
     let fused = match &solo {
+        _ if solo_alone => Ranked::default(),
         None => ranked(index, query)?,
-        Some((solo, _))
-            if !query.kinds.is_empty() && query.kinds.iter().all(|kind| *kind == solo.kind) =>
-        {
-            Ranked::default()
-        }
         Some((solo, _)) => {
             let others: Vec<String> = readers
                 .iter()

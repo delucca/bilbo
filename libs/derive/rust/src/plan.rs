@@ -805,7 +805,10 @@ fn cover(
         found: Found::Due(Box::new(Wanted {
             due: Due {
                 instruction: Some(instruction.clone()),
-                preface: reader.preface(&records),
+                preface: reader
+                    .caution()
+                    .map(str::to_owned)
+                    .or_else(|| reader.preface(&records)),
                 held: head.map(|head| (head.generation, head.records)),
                 opens,
                 last: last.filter(|_| !opens),

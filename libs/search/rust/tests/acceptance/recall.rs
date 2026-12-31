@@ -2848,7 +2848,10 @@ fn a_solo_kind_changes_nothing_of_the_other_lists_on_any_page() {
                 asked.query.kinds = named.iter().map(|each| (*each).to_owned()).collect();
                 asked.page = page;
 
-                let (base, ..) = passes(&bare_log, &bare_index, &without_solo(&asked));
+                let (mut base, ..) = passes(&bare_log, &bare_index, &without_solo(&asked));
+                if named == [CHAT] {
+                    base.expanded.clear();
+                }
                 let (bare, ..) = passes(&bare_log, &bare_index, &asked);
                 assert_eq!(bare, base, "{case}");
                 let (with, ..) = passes(&with_log, &with_index, &asked);
@@ -3107,6 +3110,13 @@ fn each_pass_runs_only_when_it_can_list_something() {
     let (nothing, made) = run(&[CHAT], 0);
     assert_eq!(made, 0);
     assert!(nothing.hits.is_empty() && nothing.apart.is_empty());
+
+    let (log, index) = mixed(true, true, false);
+    let mut asked = with_solo("gardne hose");
+    asked.query.kinds = vec![CHAT.to_owned()];
+    let (output, ranked, _) = passes(&log, &index, &asked);
+    assert_eq!(ranked.len(), 0);
+    assert!(output.expanded.is_empty() && output.corrected.is_none());
 }
 
 #[test]

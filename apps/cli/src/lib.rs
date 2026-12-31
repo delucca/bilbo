@@ -418,6 +418,7 @@ pub fn lists<'a>(
     let markdown = markdown_name();
     let session = session_name();
     let shown = &settings.digest;
+    let name_width = registered(settings, &bilbo_entries::conversation::NAME_WIDTH)?;
     readers
         .iter()
         .map(|reader| {
@@ -433,7 +434,7 @@ pub fn lists<'a>(
                         old_after: None,
                         lists_belonging: true,
                         lists_parts: true,
-                        names_only: false,
+                        name_alone: None,
                     },
                 )
             } else if kind == session {
@@ -447,7 +448,7 @@ pub fn lists<'a>(
                         old_after: Some(shown.session_old_after.value),
                         lists_belonging: shown.session_subagents.value,
                         lists_parts: shown.session_parts.value,
-                        names_only: false,
+                        name_alone: None,
                     },
                 )
             } else if kind == bilbo_entries::note::NAME {
@@ -461,7 +462,7 @@ pub fn lists<'a>(
                         old_after: None,
                         lists_belonging: true,
                         lists_parts: true,
-                        names_only: false,
+                        name_alone: None,
                     },
                 )
             } else if kind == bilbo_entries::conversation::NAME {
@@ -475,7 +476,7 @@ pub fn lists<'a>(
                         old_after: None,
                         lists_belonging: true,
                         lists_parts: true,
-                        names_only: true,
+                        name_alone: Some(name_width),
                     },
                 )
             } else {
@@ -2041,8 +2042,9 @@ mod tests {
         assert_eq!((by(0).most, by(1).most, by(2).most), (1, 3, 7));
         assert_eq!(by(3).most, 5);
         assert!((by(3).floor - 6.0).abs() < f64::EPSILON);
-        let names_only: Vec<bool> = shelves.iter().map(|shelf| shelf.list.names_only).collect();
-        assert_eq!(names_only, [false, false, false, true]);
+        let name_alone: Vec<Option<usize>> =
+            shelves.iter().map(|shelf| shelf.list.name_alone).collect();
+        assert_eq!(name_alone, [None, None, None, Some(80)]);
         assert!(by(3).line.is_none() && by(3).lists_belonging && by(3).lists_parts);
         assert!((by(0).floor - 2.5).abs() < f64::EPSILON);
         assert!((by(1).floor - 4.0).abs() < f64::EPSILON);

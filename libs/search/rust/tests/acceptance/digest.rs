@@ -85,7 +85,7 @@ fn list_of(kind: &str, most: usize, floor: f64) -> List<'static> {
         old_after: None,
         lists_belonging: true,
         lists_parts: true,
-        names_only: false,
+        name_alone: None,
     }
 }
 
@@ -3453,17 +3453,17 @@ fn a_list_of_names_alone_quotes_nothing_and_asks_for_no_note_or_summary() {
         text: &summary_text,
     };
     let shows = |record: &[u8]| Some(String::from_utf8_lossy(record).into_owned());
-    let listed = |watched: &Watched<'_>, names_only: bool, kind: &str, text: &str| {
+    let listed = |watched: &Watched<'_>, name_alone: Option<usize>, kind: &str, text: &str| {
         let wanted = [List {
             line: Some(&shows),
-            names_only,
+            name_alone,
             ..list_of(kind, 6, 0.0)
         }];
         listed_summarised(watched, &index, Some(summary), &wanted, text).remove(0)
     };
 
     let watched = Watched::over(&log);
-    let quoting = listed(&watched, false, "lines", "turn eight");
+    let quoting = listed(&watched, None, "lines", "turn eight");
     let Said::Passage {
         records,
         day,
@@ -3479,13 +3479,13 @@ fn a_list_of_names_alone_quotes_nothing_and_asks_for_no_note_or_summary() {
     assert!(!watched.lookups.borrow().is_empty());
 
     let watched = Watched::over(&log);
-    let naming = listed(&watched, true, "lines", "turn eight");
+    let naming = listed(&watched, Some(3), "lines", "turn eight");
     assert_eq!(
         said(&naming, 1),
         &Said::Passage {
             records,
             day,
-            folder,
+            folder: folder.map(|label| format!("{}…", &label[..2])),
             line: None,
             written: None,
             summary: None,
@@ -3494,7 +3494,7 @@ fn a_list_of_names_alone_quotes_nothing_and_asks_for_no_note_or_summary() {
     assert!(watched.lookups.borrow().is_empty(), "no note, no summary");
 
     let watched = Watched::over(&log);
-    let naming = listed(&watched, true, "memo", "garden hose");
+    let naming = listed(&watched, Some(3), "memo", "garden hose");
     assert!(matches!(
         said(&naming, 2),
         Said::Entry { summary: None, .. }

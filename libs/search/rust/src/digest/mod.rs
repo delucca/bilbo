@@ -36,7 +36,7 @@ pub struct List<'a> {
     pub old_after: Option<Duration>,
     pub lists_belonging: bool,
     pub lists_parts: bool,
-    pub names_only: bool,
+    pub name_alone: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -541,7 +541,9 @@ fn row(
             title: reader
                 .title(&records)
                 .map(|title| outline::shown(&title, request.width)),
-            summary: (!list.names_only)
+            summary: list
+                .name_alone
+                .is_none()
                 .then(|| summary_of(request, entries, pick.found.entry))
                 .flatten(),
         });
@@ -555,7 +557,7 @@ fn row(
         .find_map(|passage| passage.at)
         .unwrap_or_else(|| instant(pick.found.extent.date));
     let line = match list.line {
-        _ if list.names_only => None,
+        _ if list.name_alone.is_some() => None,
         Some(shows) => usize::try_from(chunk.first)
             .ok()
             .and_then(|first| records.get(first.checked_sub(1)?))
@@ -565,12 +567,23 @@ fn row(
     Some(Said::Passage {
         records: chunk,
         day: day::utc(at),
-        folder: reader.entry_labels(&records).into_iter().next(),
+        folder: reader
+            .entry_labels(&records)
+            .into_iter()
+            .next()
+            .map(|label| match list.name_alone {
+                Some(width) => outline::shown(&label, width),
+                None => label,
+            }),
         line,
-        written: (!list.names_only)
+        written: list
+            .name_alone
+            .is_none()
             .then(|| written(request, entries, pick))
             .flatten(),
-        summary: (!list.names_only)
+        summary: list
+            .name_alone
+            .is_none()
             .then(|| summary_of(request, entries, pick.found.entry))
             .flatten(),
     })

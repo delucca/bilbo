@@ -8057,6 +8057,12 @@ fn a_conversation_derive_all_names_is_sent_for_its_notes_and_its_summary_and_dig
             && holds_the_chat(request)),
         "the notes' request"
     );
+    assert!(
+        !seen
+            .iter()
+            .any(|request| body(request).contains("Horta do pr")),
+        "a name stands outside what the instruction calls data"
+    );
     assert!(seen.iter().any(asks_for_tags));
     assert!(seen.iter().any(asks_for_summary));
     assert!(sandbox.notes_of(chat).is_some());

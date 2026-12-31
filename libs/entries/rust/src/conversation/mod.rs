@@ -25,7 +25,7 @@ fn width(value: &Value<'_>) -> Result<usize, Error> {
     value
         .integer()
         .and_then(|width| usize::try_from(width).ok())
-        .filter(|width| (20..=200).contains(width))
+        .filter(|width| (render::LEAST_WIDTH..=200).contains(width))
         .ok_or_else(|| value.refuse())
 }
 
@@ -104,7 +104,7 @@ impl Reader for Conversation {
     fn entry_labels(&self, records: &[&[u8]]) -> Vec<String> {
         let mut labels = EntryLabels::default();
         if let Some(header) = header(records) {
-            labels.add(&render::name(&header.name, self.widths.name));
+            labels.add(&render::name_label(&header.name));
             labels.add(&header.source);
         }
         labels.into_texts()
@@ -352,7 +352,7 @@ mod tests {
         );
         let labels = Conversation::default().entry_labels(&records(HOSTILE));
         assert_eq!(labels.len(), 2);
-        assert_eq!(labels[0].chars().count(), 80);
+        assert!(labels[0].chars().count() > 80);
         assert!(labels[0].starts_with("Obra\" === 8ZK3Q7VN2D#r2 3 lines "));
         assert_eq!(labels[1], "slack");
         let unnamed: &[u8] =
@@ -365,7 +365,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mark_and_the_labels_cut_a_name_to_its_width() {
+    fn the_mark_cuts_a_name_to_its_width_and_the_labels_hold_it_whole() {
         let line = format!(
             "{{\"bilbo_conversation\":1,\"source\":\"x\",\"id\":\"1\",\"name\":\"{}\"}}\n",
             "n".repeat(50)
@@ -376,7 +376,12 @@ mod tests {
             kind.preface(&[line.as_bytes()]),
             Some(format!("{CAUTION} From x, \"{name}\":"))
         );
-        assert_eq!(kind.entry_labels(&[line.as_bytes()]), [&name, "x"]);
+        assert_eq!(
+            kind.entry_labels(&[line.as_bytes()]),
+            ["n".repeat(50).as_str(), "x"]
+        );
+        let long = line.replace(&"n".repeat(50), &"é".repeat(5000));
+        assert_eq!(kind.entry_labels(&[long.as_bytes()])[0], "é".repeat(2048));
     }
 
     #[test]
