@@ -1,0 +1,16 @@
+{"bilbo_conversation":1,"source":"email","id":"<orc-7731@pinturas-andorinha.example.com>","name":"Orçamento pintura da fachada - Ed. Jatobá"}
+{"id":"m01","at":"2026-12-01T09:30:17-03:00","from":"Rogério Andorinha","text":"Prezado Nivaldo, segue o orçamento da pintura da fachada e do hall.","attachments":["orcamento-7731.pdf"]}
+{"id":"m02","at":"2026-12-01T09:31:34-03:00","from":"Rogério Andorinha","text":"Total: R$ 18.900, já com andaime e material."}
+{"id":"m03","at":"2026-12-02T10:05:51-03:00","from":"Nivaldo Sampaio","text":"Bom dia. Dá pra parcelar?"}
+{"id":"m04","at":"2026-12-02T14:20:08-03:00","from":"Rogério Andorinha","text":"Entrada de 30% e o restante em quatro vezes sem juros."}
+{"id":"m05","at":"2026-12-03T08:45:25-03:00","from":"Nivaldo Sampaio","text":"Qual o prazo de execução?"}
+{"id":"m06","at":"2026-12-03T11:00:42-03:00","from":"Rogério Andorinha","text":"25 dias úteis, se não chover."}
+{"id":"m07","at":"2026-12-08T17:10:59-03:00","from":"Marlene Dutra","text":"O hall vai ser pintado no mesmo tom de bege?"}
+{"id":"m08","at":"2026-12-09T09:00:16-03:00","from":"Rogério Andorinha","text":"A cor é a assembleia que escolhe. Mando três amostras na sexta."}
+{"id":"m09","at":"2026-12-12T15:30:33-03:00","from":"Nivaldo Sampaio","text":"Aprovado em assembleia. Escolheram o cinza claro, amostra 2."}
+{"id":"m10","at":"2026-12-13T08:20:50-03:00","from":"Rogério Andorinha","text":"Perfeito. Começamos dia 12/01, das 8h às 17h."}
+{"id":"m11","at":"2026-12-13T08:21:07-03:00","from":"Rogério Andorinha","text":"Pedimos que as janelas fiquem fechadas nos dias de lixamento."}
+{"id":"m12","at":"2026-12-14T19:00:24-03:00","from":"Nivaldo Sampaio","text":"A garantia é de quanto tempo?"}
+{"id":"m13","at":"2026-12-15T10:40:41-03:00","from":"Rogério Andorinha","text":"Três anos contra descascamento."}
+{"id":"m14","at":"2026-12-18T16:00:58-03:00","from":"Marlene Dutra","text":"Só um pedido: a vaga 3 fica bem embaixo de onde vão montar o andaime. Consigo usar a vaga de visitante nesse período?"}
+{"id":"m15","at":"2026-12-19T08:30:15-03:00","from":"Nivaldo Sampaio","text":"Pode usar a vaga de visitante enquanto durar a obra."}

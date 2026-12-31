@@ -1,0 +1,16 @@
+{"bilbo_conversation":1,"source":"email","id":"<bk-3391@wrenfield-barn.example.com>","name":"Offsite booking - Wrenfield Barn, March"}
+{"id":"m01","at":"2026-12-03T10:00:17+00:00","from":"Bea Lindqvist","text":"Hello, do you have space for 22 people on 11 and 12 March?"}
+{"id":"m02","at":"2026-12-03T15:45:34+00:00","from":"Wrenfield Barn","text":"We do. Day rate is 58 per head including lunch and coffee."}
+{"id":"m03","at":"2026-12-04T09:10:51+00:00","from":"Bea Lindqvist","text":"And overnight?"}
+{"id":"m04","at":"2026-12-04T11:00:08+00:00","from":"Wrenfield Barn","text":"We have 14 rooms. The rest would need the inn down the lane."}
+{"id":"m05","at":"2026-12-07T16:20:25+00:00","from":"Bea Lindqvist","text":"Can you do vegan and gluten free?"}
+{"id":"m06","at":"2026-12-08T09:00:42+00:00","from":"Wrenfield Barn","text":"Both, just send numbers two weeks before."}
+{"id":"m07","at":"2026-12-10T13:30:59+00:00","from":"Bea Lindqvist","text":"Please hold the dates."}
+{"id":"m08","at":"2026-12-10T14:00:16+00:00","from":"Wrenfield Barn","text":"Held until the 19th. A 500 deposit confirms.","attachments":["booking-terms.pdf"]}
+{"id":"m09","at":"2026-12-14T09:25:33+00:00","from":"Bea Lindqvist","text":"Deposit paid this morning, ref OFF-311."}
+{"id":"m10","at":"2026-12-15T10:10:50+00:00","from":"Wrenfield Barn","text":"Received, you're confirmed."}
+{"id":"m11","at":"2026-12-15T10:11:07+00:00","from":"Wrenfield Barn","text":"Free cancellation until 30 January, after that the deposit stays with us."}
+{"id":"m12","at":"2026-12-16T08:40:24+00:00","from":"Bea Lindqvist","text":"Is there a projector?"}
+{"id":"m13","at":"2026-12-16T12:05:41+00:00","from":"Wrenfield Barn","text":"Screen and projector in the main room, bring your own adapters."}
+{"id":"m14","at":"2026-12-18T09:00:58+00:00","from":"Bea Lindqvist","text":"Numbers are now 24, two more joiners. Does that change the rate?"}
+{"id":"m15","at":"2026-12-18T11:30:15+00:00","from":"Wrenfield Barn","text":"Same rate. You'll need two more rooms at the inn, I've asked them."}
