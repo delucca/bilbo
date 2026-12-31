@@ -21,11 +21,11 @@ The store root holds the sealed segments. New records go to `open.seg` in the st
 
 ## Entry, record and generation
 
-An entry is what bilbo keeps of one file, page or note, as a sequence of records, numbered from 1 for each generation. A Markdown file's records are its lines, and a session's are its complete lines. A file whose earlier text changed gets a new generation, and the older one stays readable. [Outcomes](reference/commands.md#outcomes) says when a file gets one.
+An entry is what bilbo keeps of one file, page or note, as a sequence of records, numbered from 1 for each generation. A Markdown file's records are its lines, and those of a session or a conversation are its complete lines. A file whose earlier text changed gets a new generation, and the older one stays readable. [Outcomes](reference/commands.md#outcomes) says when a file gets one.
 
 ## Kind
 
-A kind says which files bilbo claims and how they split into records. The kinds are `markdown`, `session` and `note`. `bilbo recall <query> --kind note` prints the notes alone. [Detection](reference/commands.md#detection) says how bilbo picks a kind.
+A kind says which files bilbo claims and how they split into records. The kinds are `markdown`, `session`, `conversation` and `note`. A conversation is a chat or an email thread that another program exported in [bilbo's format](reference/conversation-files.md), and bilbo marks its text as other people's words. `bilbo recall <query> --kind note` prints the notes alone. [Detection](reference/commands.md#detection) says how bilbo picks a kind.
 
 ## Follow
 

@@ -28,6 +28,8 @@ A Yes at `bilbo setup`, once you apply it and it turns sending on, lets bilbo se
 
 Setup adds no Markdown files to that choice. A Markdown file that `derive.in` names, or every Markdown file while `derive.all` holds `markdown`, can be sent for its summary. "Anything you excluded with `derive.not_in` stays out." A value of `derive.in` can reach more than sessions: "A word that names sessions by their folder names the files kept from that folder too", and a tag names every entry that carries it. And "Where `derive.in` names it, a run may send its text to the provider for its summary" is what the reference says of a note kept with `bilbo remember -`.
 
+Conversations stay out until you name them, because other people wrote them: only `derive.all = ["session", "conversation"]` sends them, and no value of `derive.in` does. A session in which your agent read a conversation holds that text, though, and is sent as any session is. A note a model then writes about it is printed among the notes, without the line that says other people wrote it.
+
 [The requests bilbo makes](../security.md#the-requests-bilbo-makes) lists the other requests bilbo can make.
 
 ## Turn it on

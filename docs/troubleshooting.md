@@ -115,6 +115,14 @@ Cause: a Markdown file that is not UTF-8 is refused. The run exits 1 when a file
 
 Fix: save the file as UTF-8, then run the command again. Another refusal names its own reason: [Outcomes](reference/commands.md#outcomes) lists the outcomes of a file.
 
+A conversation file is refused whole for one bad line, and the message names the line and the field:
+
+```text
+bilbo: refused /home/me/conversations/horta.bilbo-conversation.jsonl: line 3: at has no zone
+```
+
+Fix: correct the program that writes the file. Until then `recall` answers from the version kept before, and the timer's log gets the line at each run. [What bilbo refuses](reference/conversation-files.md#what-bilbo-refuses) has the list.
+
 ### Refresh says another bilbo is writing the store
 
 bilbo says `another bilbo is writing the store; requested another pass over the follows`.
