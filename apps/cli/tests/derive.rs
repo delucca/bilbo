@@ -7810,13 +7810,14 @@ fn a_dry_run_counts_every_entry_whatever_calls_is() {
     assert!(requests(&provider).is_empty());
 }
 
+// The shell claims the number itself: the `mkdir` of uutils, which Ubuntu has, can succeed in two processes at once.
 fn numbered_tool(sandbox: &Sandbox, extra: &str, body: &str) -> String {
     let config = tool_config(sandbox, &with_instruction());
     let script = sandbox.dir.join("tool.sh");
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\ndir=${{0%/*}}\nout=\"$dir/out\"\nn=0\nfor c in 1 2 3; do\n  if mkdir \"$out/n.$c\" 2>/dev/null; then n=$c; break; fi\ndone\npwd > \"$out/pwd.$n\"\ncat > /dev/null\n{body}\ncat \"$dir/reply.json\"\n"
+            "#!/bin/sh\ndir=${{0%/*}}\nout=\"$dir/out\"\nn=0\nfor c in 1 2 3; do\n  if (set -C; : > \"$out/n.$c\") 2>/dev/null; then n=$c; break; fi\ndone\npwd > \"$out/pwd.$n\"\ncat > /dev/null\n{body}\ncat \"$dir/reply.json\"\n"
         ),
     )
     .expect("a script");
