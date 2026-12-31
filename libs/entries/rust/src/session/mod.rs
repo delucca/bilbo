@@ -294,7 +294,10 @@ impl Walk {
         }
         let claim = Claim::file(label.clone()).or(packed::beside(&label));
         self.slots.push(match session {
-            Some(session) => Slot::Subagent(claim.belonging_to(session)),
+            Some(session) => {
+                let packed = packed::beside(&session);
+                Slot::Subagent(claim.belonging_to(session).owner_or(packed))
+            }
             None => Slot::Session(claim),
         });
     }
