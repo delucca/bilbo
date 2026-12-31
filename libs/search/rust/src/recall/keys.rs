@@ -47,17 +47,11 @@ pub const CONVERSATIONS_BUDGET: Key<usize> = Key {
     about: About {
         name: "recall.conversations_budget",
         variable: Some("BILBO_RECALL_CONVERSATIONS_BUDGET"),
-        default: Default::Toml("2500"),
+        default: Default::Toml("1000"),
         allowed: "0, or a whole number from 256 to 1000000",
         doc: "The most tokens of conversations bilbo recall prints after the notes, as the index's tokenizer counts them, each conversation's header included.",
     },
-    parse: |value| {
-        value
-            .integer()
-            .and_then(|tokens| usize::try_from(tokens).ok())
-            .filter(|tokens| *tokens == 0 || (256..=1_000_000).contains(tokens))
-            .ok_or_else(|| value.refuse())
-    },
+    parse: NOTES_BUDGET.parse,
     show: ToString::to_string,
 };
 
@@ -507,7 +501,7 @@ mod tests {
         let section = defaults();
         assert_eq!(section.budget.value, 4000);
         assert_eq!(section.notes_budget.value, 2500);
-        assert_eq!(section.conversations_budget.value, 2500);
+        assert_eq!(section.conversations_budget.value, 1000);
         assert_eq!(section.candidates.value, 400);
         assert_eq!(section.cap.value, 0);
         assert_eq!(section.record_cap.value, 2);
@@ -531,7 +525,7 @@ mod tests {
             [
                 "recall.budget = 4000 (default)",
                 "recall.notes_budget = 2500 (default)",
-                "recall.conversations_budget = 2500 (default)",
+                "recall.conversations_budget = 1000 (default)",
                 "recall.candidates = 400 (default)",
                 "recall.cap = 0 (default)",
                 "recall.record_cap = 2 (default)",

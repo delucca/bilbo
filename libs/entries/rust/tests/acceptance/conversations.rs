@@ -2,13 +2,10 @@ use std::path::Path;
 
 use bilbo_entries::conversation::Conversation;
 use bilbo_entries::files::Memory;
-use bilbo_entries::forget::{Request as Forget, forget};
 use bilbo_entries::kind::Kind;
-use bilbo_entries::read::refs::Target;
 use bilbo_entries::remember::{self, Met, Outcome, Output, Run};
-use bilbo_store::id::Id;
 
-use crate::fakes::FakeEntries;
+use crate::fakes::{FakeEntries, forgetting};
 use crate::request;
 
 const PATH: &str = "/c/horta.bilbo-conversation.jsonl";
@@ -52,14 +49,6 @@ fn walk(entries: &mut FakeEntries, files: &[(&str, &str)]) -> Vec<Outcome> {
         .into_iter()
         .map(|item| item.outcome)
         .collect()
-}
-
-fn forgetting(entries: &mut FakeEntries, id: Id) {
-    let asked = Forget {
-        targets: vec![Target::Entry(id)],
-        listed: 5,
-    };
-    forget(&asked, &|_| Vec::new(), entries).expect("forgotten");
 }
 
 fn records_captured(entries: &FakeEntries) -> usize {
@@ -158,6 +147,34 @@ fn a_path_keeps_one_conversation_until_it_is_forgotten() {
             "{what}: {new:?}"
         );
     }
+}
+
+#[test]
+fn a_renamed_conversation_is_kept_though_the_file_at_its_old_name_has_a_bad_line() {
+    let mut entries = FakeEntries::new().reading().belonging();
+    let first = chat("Horta", &["a mangueira"]);
+    let [Outcome::New(id)] = walk(&mut entries, &[(PATH, &first)])[..] else {
+        panic!("kept");
+    };
+    let grown = chat("Horta", &["a mangueira", "e a bomba"]);
+    let other = header("g-2", "Outro", "") + &message("m0", "oi").replace("-03:00", "");
+    let found = walk(&mut entries, &[(RENAMED, &grown), (PATH, &other)]);
+    assert!(
+        found.contains(&Outcome::Refused("line 2: at has no zone".to_owned())),
+        "{found:?}"
+    );
+    assert!(found.contains(&Outcome::Appended(id)), "{found:?}");
+
+    let torn = first.replace("-03:00", "");
+    let mut entries = FakeEntries::new().reading().belonging();
+    walk(&mut entries, &[(PATH, &first)]);
+    let found = walk(&mut entries, &[(RENAMED, &grown), (PATH, &torn)]);
+    assert!(
+        found
+            .iter()
+            .all(|outcome| matches!(outcome, Outcome::Refused(_))),
+        "{found:?}"
+    );
 }
 
 #[test]

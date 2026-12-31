@@ -98,6 +98,9 @@ fn about_lines(output: &Output, about: &About, show: &Show<'_>) -> String {
                 Label::Id(id) => format!("{SCHEME}{id}"),
                 Label::Tag(tag, By::Person) => tag.to_string(),
                 Label::Tag(tag, By::Model) => format!("{tag} (model)"),
+                Label::Text(text) if output.caution.is_some() => {
+                    format!("\"{}\"", line(show.view, &text.replace('"', "'")))
+                }
                 Label::Text(text) => line(show.view, text),
             },
         ));

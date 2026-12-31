@@ -49,9 +49,10 @@ pub struct Message {
 
 fn object(line: &[u8]) -> Result<Fields, String> {
     let text = std::str::from_utf8(line).map_err(|_| "not UTF-8".to_owned())?;
-    match serde_json::from_str(text) {
+    match serde_json::from_str(text.trim_end_matches('\n')) {
         Ok(Value::Object(fields)) => Ok(fields),
-        _ => Err("not a JSON object".to_owned()),
+        Ok(_) => Err("not a JSON object".to_owned()),
+        Err(error) => Err(format!("not JSON, at column {}", error.column().max(1))),
     }
 }
 
@@ -343,29 +344,35 @@ mod tests {
     fn a_line_that_is_no_json_object_or_no_utf8_refuses_the_file() {
         let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
         let nested = format!("{{\"id\":{deep}}}");
-        for line in [
-            "",
-            "   ",
-            "Secretline",
-            "[]",
-            "\"text\"",
-            "4",
-            "null",
-            "{\"id\":",
-            "{} {}",
-            "{\"id\":\"\\ud800\"}",
-            &deep,
-            &nested,
-        ] {
+        for line in ["[]", "\"text\"", "4", "null"] {
             assert_eq!(
                 refusal(&file(&[HEADER, line])),
                 "line 2: not a JSON object",
-                "{line:.60}"
+                "{line}"
             );
             assert_eq!(refusal(&file(&[line])), "line 1: not a JSON object");
         }
         let marked = format!("\u{feff}{HEADER}");
-        assert_eq!(refusal(&file(&[&marked])), "line 1: not a JSON object");
+        for (line, column) in [
+            ("", 1),
+            ("Secretline", 1),
+            ("{\"id\":", 6),
+            ("{} {}", 4),
+            ("{\"id\":\"ok \\ud83d\"}", 17),
+            (&deep, 128),
+            (&nested, 133),
+            (&marked, 1),
+        ] {
+            assert_eq!(
+                refusal(&file(&[HEADER, line])),
+                format!("line 2: not JSON, at column {column}"),
+                "{line:.60}"
+            );
+            assert_eq!(
+                refusal(&file(&[line])),
+                format!("line 1: not JSON, at column {column}")
+            );
+        }
         let mut bytes = file(&[HEADER, MESSAGE]);
         bytes.extend_from_slice(b"{\"id\":\"\xff\"}\n");
         assert_eq!(refusal(&bytes), "line 3: not UTF-8");
@@ -378,7 +385,7 @@ mod tests {
         for bytes in [b"".as_slice(), half, HEADER.as_bytes()] {
             assert_eq!(refusal(bytes), "line 1: no complete header line");
         }
-        assert_eq!(refusal(b"\n"), "line 1: not a JSON object");
+        assert_eq!(refusal(b"\n"), "line 1: not JSON, at column 1");
         assert_eq!(
             refusal(&file(&[MESSAGE])),
             "line 1: bilbo_conversation is missing"

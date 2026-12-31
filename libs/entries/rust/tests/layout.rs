@@ -20,6 +20,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
         &["src/conversation/", "src/note/", "tests/contract/"],
     ),
     ("time", &["src/", "tests/"]),
+    ("OffsetDateTime", &["src/conversation/file.rs"]),
     ("zstd", &["src/session/"]),
     ("bilbo_settings", &["src/", "tests/"]),
     ("bilbo_store", &["src/", "tests/"]),

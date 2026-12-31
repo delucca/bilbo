@@ -421,11 +421,7 @@ fn search(
     let solo_selection = RefCell::new(Selection::new(request.limits));
     let solo_budget = solo.as_ref().map_or(0, |(solo, _)| solo.budget);
     let mut solo_list = List {
-        place: if solo_budget == 0 {
-            Place::closed()
-        } else {
-            Place::default()
-        },
+        place: Place::default(),
         rest: own.candidates.into_iter(),
         apart: true,
     };

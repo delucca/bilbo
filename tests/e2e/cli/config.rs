@@ -66,7 +66,7 @@ fn each_key_shows_the_source_that_won_a_variable_over_the_file_over_the_default(
              search.list_limit = \"64 MiB\" (default)\n\
              recall.budget = 4000 (default)\n\
              recall.notes_budget = 2500 (default)\n\
-             recall.conversations_budget = 2500 (default)\n\
+             recall.conversations_budget = 1000 (default)\n\
              recall.candidates = 400 (default)\n\
              recall.cap = 0 (default)\n\
              recall.record_cap = 2 (default)\n\

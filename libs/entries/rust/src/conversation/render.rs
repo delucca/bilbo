@@ -60,6 +60,20 @@ fn clean(text: &str) -> String {
     out
 }
 
+fn blanks_joined(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut empty = 0;
+    for line in clean(text).lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        empty = if words.is_empty() { empty + 1 } else { 0 };
+        if empty < 2 {
+            out.push_str(&words.join(" "));
+            out.push('\n');
+        }
+    }
+    out.trim().to_owned()
+}
+
 fn one_line(text: &str, width: usize) -> String {
     let words = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
     shown(&words, width)
@@ -93,9 +107,7 @@ fn body(message: &Message, name_width: usize) -> Option<String> {
     if message.deleted {
         return None;
     }
-    let mut body = clean(message.text.as_deref().unwrap_or_default())
-        .trim()
-        .to_owned();
+    let mut body = blanks_joined(message.text.as_deref().unwrap_or_default());
     for attachment in &message.attachments {
         if !body.is_empty() {
             body.push(' ');
@@ -154,7 +166,10 @@ pub fn passages(records: &[&[u8]], widths: Widths) -> Vec<Passage> {
                 first: number,
                 count: 1,
             },
-            pieces: vec![Piece { start: 0, label }],
+            pieces: vec![Piece {
+                start: 0,
+                label: format!("{label}, the same message goes on:"),
+            }],
             ends: vec![text.len()],
             text,
             at: Some(message.at.instant),
@@ -169,7 +184,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{Widths, clean, mark, name, passages, unseen};
-    use crate::conversation::file::Header;
+    use crate::conversation::file::{self, Header};
     use crate::reader::Passage;
 
     const WIDTHS: Widths = Widths {
@@ -238,6 +253,68 @@ mod tests {
     }
 
     const HIDDEN: &str = "\u{1b}\u{7}\u{0}\u{7f}\u{9b}\u{202e}\u{2066}\u{200f}\u{200b}\u{200c}\u{200d}\u{2060}\u{feff}\u{ad}\u{fe0f}\u{e0100}\u{3164}\u{ffa0}\u{fff9}\u{fffb}\u{e0001}\u{e0069}\u{e0067}\u{e007f}";
+
+    #[test]
+    fn a_run_of_blanks_is_one_blank_and_a_run_of_empty_lines_one_empty_line() {
+        let wide = " ".repeat(40_000);
+        assert_eq!(
+            text_of(json!({"text": format!("one{wide}two\n{wide}\u{a0}\u{3000}three")})),
+            format!("{OPENING}one two\n  three")
+        );
+        assert_eq!(
+            text_of(json!({"text": format!("one{}two", "\n \t".repeat(10_000))})),
+            format!("{OPENING}one\n  \n  two")
+        );
+    }
+
+    #[test]
+    fn whatever_the_bytes_reading_ends_and_a_prefix_reads_alike() {
+        const PARTS: [&str; 16] = [
+            "{\"id\":\"a\",\"at\":\"2026-12-03T14:05:00Z\",\"from\":\"A\",\"text\":\"t\"}",
+            "{\"bilbo_conversation\":1,\"source\":\"x\",\"id\":\"1\",\"name\":\"n\"}",
+            "\"reply_to\":\"a\"",
+            "\"deleted\":true",
+            "\\ud83d",
+            "\u{202e}",
+            "\u{e0041}",
+            "\n",
+            "\n",
+            "\n",
+            "{",
+            "}",
+            ",",
+            "\"",
+            "9",
+            "é",
+        ];
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % bound as u64).expect("below the bound")
+        };
+        let mut read = 0;
+        for _ in 0..20_000 {
+            let mut bytes: Vec<u8> = (0..next(12))
+                .flat_map(|_| PARTS[next(PARTS.len())].bytes())
+                .collect();
+            if !bytes.is_empty() && next(4) == 0 {
+                let at = next(bytes.len());
+                bytes[at] = 0xff;
+            }
+            if let Ok(ends) = file::split(&bytes) {
+                assert!(ends.is_sorted() && ends.last().is_some_and(|end| *end <= bytes.len()));
+            }
+            let records: Vec<&[u8]> = bytes.split_inclusive(|byte| *byte == b'\n').collect();
+            let whole = passages(&records, WIDTHS);
+            read += whole.len();
+            let cut = next(records.len() + 1);
+            let part = passages(&records[..cut], WIDTHS);
+            assert_eq!(part, whole[..part.len()]);
+        }
+        assert!(read > 100, "{read}");
+    }
 
     #[test]
     fn no_field_carries_a_character_that_cannot_be_seen() {

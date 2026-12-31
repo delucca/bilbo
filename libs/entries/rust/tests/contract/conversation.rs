@@ -29,7 +29,7 @@ fn passage(record: u64, label: &str, rest: &str, seconds: u64, outline: bool) ->
         },
         pieces: vec![Piece {
             start: 0,
-            label: label.to_owned(),
+            label: format!("{label}, the same message goes on:"),
         }],
         ends: vec![text.len()],
         outline: outline.then(|| text.lines().next().unwrap_or_default().to_owned()),

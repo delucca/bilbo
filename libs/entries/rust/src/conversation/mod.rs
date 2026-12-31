@@ -25,7 +25,7 @@ fn width(value: &Value<'_>) -> Result<usize, Error> {
     value
         .integer()
         .and_then(|width| usize::try_from(width).ok())
-        .filter(|width| (20..=1000).contains(width))
+        .filter(|width| (20..=200).contains(width))
         .ok_or_else(|| value.refuse())
 }
 
@@ -34,7 +34,7 @@ pub const NAME_WIDTH: Key<usize> = Key {
         name: "conversation.name_width",
         variable: Some("BILBO_CONVERSATION_NAME_WIDTH"),
         default: Default::Toml("80"),
-        allowed: "a whole number from 20 to 1000",
+        allowed: "a whole number from 20 to 200",
         doc: "The most characters a conversation's name, a message's author or an attachment's name may have where bilbo shows it, an ellipsis included: a longer one is cut and ends in one.",
     },
     parse: width,
@@ -46,7 +46,7 @@ pub const QUOTE_WIDTH: Key<usize> = Key {
         name: "conversation.quote_width",
         variable: Some("BILBO_CONVERSATION_QUOTE_WIDTH"),
         default: Default::Toml("60"),
-        allowed: "a whole number from 20 to 1000",
+        allowed: "a whole number from 20 to 200",
         doc: "The most characters a reply shows of the message it answers, an ellipsis included: a longer quote is cut and ends in one.",
     },
     parse: width,
@@ -208,7 +208,7 @@ mod tests {
     use bilbo_settings::key::Source;
 
     use super::{CAUTION, Conversation, NAME, NAME_WIDTH, QUOTE_WIDTH, RENDER};
-    use crate::files::{Files, Memory};
+    use crate::files::{Files, Memory, Node};
     use crate::kind::{Claim, Kind};
     use crate::reader::Reader;
 
@@ -365,7 +365,36 @@ mod tests {
     }
 
     #[test]
-    fn each_width_is_20_to_1000_characters() {
+    fn the_mark_and_the_labels_cut_a_name_to_its_width() {
+        let line = format!(
+            "{{\"bilbo_conversation\":1,\"source\":\"x\",\"id\":\"1\",\"name\":\"{}\"}}\n",
+            "n".repeat(50)
+        );
+        let kind = Conversation::new(20, 30);
+        let name = format!("{}…", "n".repeat(19));
+        assert_eq!(
+            kind.preface(&[line.as_bytes()]),
+            Some(format!("{CAUTION} From x, \"{name}\":"))
+        );
+        assert_eq!(kind.entry_labels(&[line.as_bytes()]), [&name, "x"]);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_refused_and_the_walk_goes_on() {
+        let files = Memory::new()
+            .file("/c/a.bilbo-conversation.jsonl", "")
+            .unreadable("/c/locked", Node::Folder)
+            .unreadable("/c/b.bilbo-conversation.jsonl", Node::Other);
+        let claims = Conversation::default().claims(&files, Path::new("/c"));
+        assert_eq!(claims.entries.len(), 1);
+        assert!(!claims.refused.is_empty());
+        for (_, reason) in &claims.refused {
+            assert!(reason.starts_with("cannot read: "), "{reason}");
+        }
+    }
+
+    #[test]
+    fn each_width_is_20_to_200_characters() {
         let file = File::default();
         for (key, default) in [(&NAME_WIDTH, 80), (&QUOTE_WIDTH, 60)] {
             let resolve = |text: Option<&str>| {
@@ -382,12 +411,12 @@ mod tests {
             };
             assert_eq!(resolve(None), Ok(default));
             assert_eq!(resolve(Some("20")), Ok(20));
-            assert_eq!(resolve(Some("1000")), Ok(1000));
-            for text in ["19", "1001", "-1", "wide"] {
+            assert_eq!(resolve(Some("200")), Ok(200));
+            for text in ["19", "201", "-1", "wide"] {
                 assert_eq!(
                     resolve(Some(text)),
                     Err(format!(
-                        "{} must be a whole number from 20 to 1000, got \"{text}\"",
+                        "{} must be a whole number from 20 to 200, got \"{text}\"",
                         key.about.variable.expect("a variable")
                     ))
                 );
