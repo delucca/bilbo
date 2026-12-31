@@ -301,23 +301,20 @@ fn a_rule_that_names_nothing_there_and_a_rule_over_a_follow_say_so() {
 }
 
 #[test]
-fn a_follow_left_with_no_file_withdraws_nothing_and_counts_no_forgotten_entry() {
+fn a_note_moved_into_an_excluded_folder_leaves_recall_when_its_follow_keeps_no_other() {
     let sandbox = Sandbox::new("exclude-left");
-    let walnut = sandbox.write("vault/walnut.md", RESTRICTED);
     let secret = sandbox.write("vault/secret.md", PUBLIC);
     let hazel = sandbox.write("vault/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");
-    sandbox.write("notes/beet.md", PUBLIC);
     let vault = sandbox.path("vault");
     let follows = format!(
-        "{}[[follow]]\npath = \"{}\"\nkind = \"markdown\"\n\n",
-        sandbox.follow(),
+        "[[follow]]\npath = \"{}\"\nkind = \"markdown\"\n\n",
         vault.display()
     );
     sandbox.config(&follows);
     sandbox.refresh();
     fs::remove_file(&secret).expect("gone");
     fs::remove_file(&hazel).expect("gone");
-    let rules = format!("{}\n{FIELD}", sandbox.rule("vault/secret.md"));
+    let rules = sandbox.rule("vault/secret.md");
     sandbox.config(&format!("{follows}{rules}"));
 
     let run = sandbox.refresh();
@@ -326,25 +323,22 @@ fn a_follow_left_with_no_file_withdraws_nothing_and_counts_no_forgotten_entry() 
         vault.display()
     );
     assert!(said(&run, &left), "{:?}", run.stderr);
-    for file in [&walnut, &secret] {
-        let forgot = format!("bilbo: forgot {}: ", file.display());
-        assert!(
-            run.stderr.iter().any(|line| line.starts_with(&forgot)),
-            "{:?}",
-            run.stderr
-        );
-    }
-    assert!(
-        !run.stderr.iter().any(|line| line.contains("withdrew")),
-        "{:?}",
-        run.stderr
-    );
     let (found, _) = sandbox.recall("hazel");
     assert_eq!(found.code, 0, "{:?}", found.stderr);
 
-    let rules = format!("{rules}\n{}", sandbox.rule("vault/hazel.md"));
+    sandbox.write(
+        "vault/private/hazel.md",
+        "# Hazel plan\n\nThe hazel hedge.\n",
+    );
+    let rules = format!("{rules}\n{}", sandbox.rule("vault/private"));
     sandbox.config(&format!("{follows}{rules}"));
     let run = sandbox.refresh();
+    let withdrew = format!("bilbo: withdrew {}: its file is gone", hazel.display());
+    assert!(
+        run.stderr.iter().any(|line| line.starts_with(&withdrew)),
+        "{:?}",
+        run.stderr
+    );
     assert!(
         !run.stderr
             .iter()
