@@ -132,7 +132,7 @@ fn kept_a_file(output: &Output) -> bool {
     output
         .items
         .iter()
-        .any(|item| !matches!(item.outcome, Outcome::Refused(_) | Outcome::Excluded(_)))
+        .any(|item| !matches!(item.outcome, Outcome::Refused(_)))
 }
 
 /// Capture labels hold canonical paths, and a missing path has none of its own.
