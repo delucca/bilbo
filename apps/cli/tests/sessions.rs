@@ -1212,6 +1212,13 @@ fn a_file_that_comes_back_is_appended_into_its_entry() {
     assert_eq!(sandbox.records(&file), [b"b again\n".to_vec()]);
 }
 
+fn left_line(entries: &str, folder: &Path) -> String {
+    format!(
+        "bilbo: recall still gives {entries} whose file is gone from {}; a follow that keeps no file withdraws nothing",
+        text(folder)
+    )
+}
+
 #[test]
 fn a_follow_whose_folder_holds_no_file_withdraws_nothing() {
     let (sandbox, notes) = followed_notes("emptied", &[("a.md", "a\n"), ("b.md", "b\n")]);
@@ -1231,10 +1238,13 @@ fn a_follow_whose_folder_holds_no_file_withdraws_nothing() {
     );
     assert_eq!(
         run.stderr,
-        [format!(
-            "bilbo: nothing to keep: markdown claims no file under {}",
-            text(&notes)
-        )]
+        [
+            format!(
+                "bilbo: nothing to keep: markdown claims no file under {}",
+                text(&notes)
+            ),
+            left_line("2 entries", &notes),
+        ]
     );
     assert_eq!(
         (
@@ -1243,6 +1253,53 @@ fn a_follow_whose_folder_holds_no_file_withdraws_nothing() {
         ),
         heads
     );
+}
+
+#[test]
+fn a_missing_follow_says_what_recall_still_gives_until_one_file_is_put_back() {
+    let (sandbox, notes) = followed_notes("left", &[("a.md", "a\n"), ("b.md", "b\n")]);
+    sandbox.refresh();
+    let ids = [
+        sandbox.meta(&notes.join("a.md")).id,
+        sandbox.meta(&notes.join("b.md")).id,
+    ];
+    fs::remove_dir_all(&notes).expect("remove");
+    let skipped = format!("bilbo: skipped {}: no such file or folder", text(&notes));
+
+    let run = sandbox.refresh();
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [skipped.clone(), left_line("2 entries", &notes)]
+    );
+
+    let other = sandbox.dir.join("other");
+    write(&other.join("x.md"), b"x\n");
+    fs::write(sandbox.again(), b"1").expect("the flag another bilbo set");
+    let run = sandbox.run(&[text(&other)]);
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [
+            skipped,
+            left_line("2 entries", &notes),
+            "bilbo: ran the follows again for another bilbo: new 0, appended 0, new generation 0, unchanged 0, refused 0".to_owned(),
+        ]
+    );
+
+    write(&notes.join("new.md"), b"new\n");
+    let run = sandbox.refresh();
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [
+            withdrew_line(&notes.join("a.md"), ids[0], 1),
+            withdrew_line(&notes.join("b.md"), ids[1], 1),
+        ]
+    );
+    fs::remove_file(notes.join("new.md")).expect("remove");
+    let run = sandbox.refresh();
+    assert_eq!(run.stderr[1..], [left_line("1 entry", &notes)]);
 }
 
 #[test]

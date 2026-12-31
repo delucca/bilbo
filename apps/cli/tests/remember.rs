@@ -1835,7 +1835,10 @@ fn a_named_link_is_claimed_by_the_resolved_file_not_the_name_given() {
 fn a_named_kind_that_claims_nothing_says_so() {
     let sandbox = Sandbox::new("kind_claims_nothing");
     sandbox.write("x.txt", "text\n");
+    let gone = sandbox.write("a.md", "a\n");
     let notes = sandbox.notes();
+    assert_eq!(sandbox.remember_notes().counts(), counts(1, 0, 0, 0, 0));
+    fs::remove_file(&gone).expect("remove");
     let run = sandbox.remember(&[text(&notes), "--kind", "markdown"]);
     assert_eq!(run.code, 1);
     assert_eq!(run.counts(), counts(0, 0, 0, 0, 0));

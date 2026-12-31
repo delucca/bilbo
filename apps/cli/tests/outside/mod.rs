@@ -125,6 +125,10 @@ pub const VALUES: &[(&str, &[&str])] = &[
     ("message-narrow", &["/notes/garden/nothere.md"]),
     ("message-os-error", &["~/notes/nothere.md"]),
     (
+        "refresh-left",
+        &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
+    ),
+    (
         "refresh-nothing",
         &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
     ),
