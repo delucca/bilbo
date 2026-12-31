@@ -69,6 +69,8 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | a run by hand in which `exclude` left out everything claimed | `▲  nothing to keep: exclude leaves out <path>`, or `... every file under <folder>`, exit 1 |
 | | an entry a pass forgot under `exclude` | `●  forgot <path>: <why>`, with the command that keeps it again or prints what it held; it counts among the updated entries |
 | | a rule that is or holds a followed path | `■  exclude names the path <rule>, which is or holds the followed <follow>: take one of the two out of the config`, exit 1 |
+| | a rule that is or holds a default follow | `■  exclude names the path <rule>, which is or holds the default follow <follow>: declare your follows with a [[follow]] list in the config, which replaces the default ones`, exit 1 |
+| | a follow a rule names, which `--follow` does not save | `▲  not saved as a follow: exclude names the path <rule>, which is or holds <target>` |
 | | an entry the pass could not ask `exclude` about | `▲  cannot ask exclude of entry <id>: <reason>` |
 | | a target that cannot be read | `■  cannot read <path>: <reason>`, exit 1 |
 | | a file refused | `▲  refused <path>: <reason>` |
@@ -86,7 +88,8 @@ What takes which mark, by verb. A line beside a result takes its own mark by wha
 | | a call refused or failed, the run ended early, a replay dropped work or stopped part way, calls not logged, a close refused or failed | `▲`, and the exit code is the run's own (0 when only the log failed) |
 | | derive is off | `○  derive is off: <why>` |
 | | a ref on the command line that `exclude` names | `▲  <ref> is left out by exclude` |
-| | an answer dropped at the replay because `exclude` now names its entry | `▲  dropped a run kept for <id>: exclude leaves it out`, and the same with `the tags kept` and `the summary kept` |
+| | a ref on the command line whose file is gone or cannot be read while a rule is set | `▲  <ref> is not sent: exclude cannot be asked, since its file is gone or cannot be read` |
+| | an answer dropped at the replay because `exclude` now leaves its entry out | `▲  dropped a run kept for <id>: exclude leaves it out`, or `... exclude cannot be asked, since its file is gone or cannot be read`, and the same with `the tags kept` and `the summary kept` |
 | `forget` | something forgotten / only what belonged / nothing new | `◆` / `◆` / `◇`; `▲` after a close refused or failed |
 | `tag` | tags changed / nothing changed | `◆` / `◇`; `▲` after a close refused or failed |
 | | no tag in the store | `○  no entry carries a tag`, exit 0 |
