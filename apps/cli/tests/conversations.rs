@@ -621,6 +621,13 @@ fn the_widths_of_the_config_cut_a_name_and_a_quote() {
             &"pump".repeat(30)[..quote - 1]
         );
         assert!(read.stdout.contains(&reply), "{}", read.stdout);
+        let listed = sandbox.digest(
+            &format!("00000000-0000-4000-8000-0000000000{name}"),
+            "north",
+            vars,
+        );
+        let row = format!("\t{}…\t-\n", "n".repeat(name - 1));
+        assert!(listed.stdout.contains(&row), "{}", listed.stdout);
     }
 }
 
