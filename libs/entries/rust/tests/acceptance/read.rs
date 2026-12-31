@@ -100,6 +100,29 @@ impl Tokens for Wide {
     }
 }
 
+/// `Lines`, with a sentence of its own for `read` to print first.
+struct Cautious;
+
+const CAUTION: &str = "strangers";
+
+impl Reader for Cautious {
+    fn kind(&self) -> &'static str {
+        "cautious"
+    }
+
+    fn passages(&self, records: &[&[u8]]) -> Vec<Passage> {
+        Lines.passages(records)
+    }
+
+    fn appends_only(&self) -> bool {
+        true
+    }
+
+    fn caution(&self) -> Option<&'static str> {
+        Some(CAUTION)
+    }
+}
+
 struct Kept {
     meta: Meta,
     generations: Vec<Vec<&'static str>>,
@@ -276,7 +299,7 @@ fn shelf() -> Shelf {
 }
 
 fn readers() -> Vec<Box<dyn Reader>> {
-    vec![Box::new(Lines)]
+    vec![Box::new(Lines), Box::new(Cautious)]
 }
 
 fn run_with(shelf: &Shelf, reference: &str, outline: bool, budget: usize) -> Result<Output, Error> {
@@ -1112,4 +1135,92 @@ fn the_most_labels_a_reader_can_give_are_bounded_at_the_smallest_budget() {
     assert!(texts(&output).is_empty());
     assert_eq!(more(&output), 256);
     assert_eq!(lines(&output).1, [(257, "user: a note")]);
+}
+
+/// Each block's locator, text and newline as `read` prints them.
+fn cost(output: &Output) -> usize {
+    blocks(output)
+        .iter()
+        .map(|block| {
+            let locator = output.locator(block.records).to_string();
+            Wide.count(&locator) + 1 + Wide.count(&block.text) + 1
+        })
+        .sum()
+}
+
+fn cautious(records: &[&[&'static str]]) -> Shelf {
+    Shelf::default().with_generations(id(1), "cautious", None, records)
+}
+
+#[test]
+fn a_readers_caution_comes_with_every_page_and_outline_and_out_of_its_budget() {
+    let old: &[&str] = &["user: one", "user: two", "user: three"];
+    let new: &[&str] = &["user: one", "user: two", "user: changed"];
+    let shelf = cautious(&[old, new]);
+    let above = Wide.count(CAUTION) + 1;
+
+    let outline = run(&shelf, &first()).expect("an outline");
+    assert_eq!(outline.caution, Some(CAUTION));
+    for reference in [format!("{}#r1-3", first()), format!("{}#g1:r1-3", first())] {
+        let mut asked = Some(reference);
+        let mut pages = 0;
+        while let Some(reference) = asked {
+            let page = run_with(&shelf, &reference, false, 512).expect("a page");
+            assert_eq!(page.caution, Some(CAUTION), "{reference}");
+            assert!(cost(&page) + above <= 512, "{reference}: {}", cost(&page));
+            asked = page
+                .more
+                .map(|records| format!("{}{}", first(), page.pinned(records)));
+            pages += 1;
+        }
+        assert!(pages >= 2, "{pages}");
+    }
+}
+
+#[test]
+fn the_lines_of_an_outline_get_what_the_callers_caution_leaves() {
+    let records: &[&str] = &["user: one", "user: two"];
+    let shelf = cautious(&[records]);
+    let request = Request {
+        reference: Ref::parse(&first()).expect("a ref"),
+        outline: true,
+        budget: Budget::try_from(500).expect("a budget"),
+        outline_width: 100,
+        matches_listed: 5,
+    };
+    let fetched = read::fetch(&request, &shelf).expect("the entry");
+    let shown = Shown {
+        tokens: &Wide,
+        beside: &|frame: &Output| frame.caution.unwrap_or_default().to_owned(),
+        summary: None,
+    };
+    let output = read::render(&fetched, &request, &readers(), &shown).expect("an outline");
+    assert_eq!(lines(&output).1.len(), 1);
+}
+
+#[test]
+fn the_budget_a_cut_names_holds_the_caution_and_prints_the_record_whole() {
+    // 52 characters: whole under 1000 tokens alone, and not beside the caution.
+    let long: &'static str = "user: the whole of a long line that a page must cut.";
+    assert_eq!(long.len(), 52);
+    let shelf = cautious(&[&[long], &["user: new"]]);
+    let reference = format!("{}#g1:r1", first());
+    let page = run_with(&shelf, &reference, false, 256).expect("a page");
+    let cut = blocks(&page)[0].cut.expect("a cut");
+    let whole = run_with(&shelf, &reference, false, cut.budget.tokens()).expect("a page");
+    assert_eq!(blocks(&whole), [block(1, long)]);
+}
+
+#[test]
+fn a_reader_with_no_caution_spends_no_budget_on_one() {
+    let records: &[&str] = &["user: one", "user: two"];
+    let shelf = cautious(&[records]).with(2, "lines", None, records);
+    let printed = |n: u8| {
+        let reference = format!("{}#r1-2", id(n));
+        let page = run_with(&shelf, &reference, false, 400).expect("a page");
+        (page.caution, blocks(&page).len())
+    };
+    // A block is 194 tokens: two fit 400, and one beside the 145 of the caution.
+    assert_eq!(printed(2), (None, 2));
+    assert_eq!(printed(1), (Some(CAUTION), 1));
 }

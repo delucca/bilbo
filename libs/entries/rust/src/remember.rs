@@ -559,6 +559,17 @@ fn look(
         let entries: &dyn Entries = entries;
         kind.propose(claim, records, &|other| kept(entries, other))
     };
+    if kind.keeps_identity()
+        && let Some(head) = head
+        && let Some(id) = proposal.id
+        && head.id != id
+    {
+        trail.carried = Some(id);
+        return Ok(refused(format!(
+            "this path was kept as entry {}, and the file now holds another one: give the new one a file of its own",
+            head.id
+        )));
+    }
     let holder = match proposal.id {
         Some(id) if head.is_none_or(|head| head.id != id) => entries.meta(id)?,
         _ => None,

@@ -22,6 +22,15 @@ rust_library(
 )
 
 filegroup(
+    name = "conversation_fixtures",
+    srcs = glob(["fixtures/conversation/*"]),
+    visibility = [
+        "//apps/cli:__pkg__",
+        "//tests/e2e/cli:__pkg__",
+    ],
+)
+
+filegroup(
     name = "markdown_fixtures",
     srcs = glob(["fixtures/markdown/*"]),
     visibility = [
@@ -51,6 +60,7 @@ filegroup(
 bilbo_rust_test(
     name = "unit",
     compile_data = [
+        ":conversation_fixtures",
         ":markdown_fixtures",
         ":note_fixtures",
         ":session_fixtures",
@@ -75,11 +85,17 @@ bilbo_rust_test(
 bilbo_rust_test(
     name = "contract",
     srcs = glob(["tests/contract/*.rs"]),
-    compile_data = glob(["tests/contract/*.jsonl"]) + [":session_fixtures"],
+    compile_data = glob(["tests/contract/*.jsonl"]) + [
+        ":conversation_fixtures",
+        ":session_fixtures",
+    ],
     crate_root = "tests/contract/main.rs",
     layer = "contract",
     lint_config = ":lints",
-    deps = [":rust"] + all_crate_deps(normal = True, normal_dev = True),
+    deps = [
+        ":rust",
+        "//libs/store:rust",
+    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
 bilbo_rust_test(

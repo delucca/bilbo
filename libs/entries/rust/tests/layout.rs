@@ -3,10 +3,25 @@ use std::sync::OnceLock;
 use bilbo_layout::{Tables, Tree, bans, complete, words};
 
 const PLACEMENT: &[(&str, &[&str])] = &[
-    ("markdown", &["src/markdown/"]),
+    // The session kind uses the word for AGY's folders.
+    (
+        "conversation",
+        &[
+            "src/conversation/",
+            "src/session/",
+            "tests/acceptance/",
+            "tests/contract/",
+        ],
+    ),
+    ("markdown", &["src/markdown/", "tests/contract/"]),
     ("note", &["src/note/"]),
     ("session", &["src/session/", "tests/contract/"]),
-    ("serde_json", &["src/note/", "tests/contract/"]),
+    (
+        "serde_json",
+        &["src/conversation/", "src/note/", "tests/contract/"],
+    ),
+    // `std::time` is the same word.
+    ("time", &["src/", "tests/"]),
     ("zstd", &["src/session/"]),
     ("bilbo_settings", &["src/", "tests/"]),
     ("bilbo_store", &["src/", "tests/"]),
@@ -15,7 +30,7 @@ const CORE: &[&str] = &[
     "cite", "day", "fake", "files", "follows", "forget", "kind", "read", "reader", "remember",
     "tag", "tokens",
 ];
-const ADAPTERS: &[&str] = &["markdown", "note", "session"];
+const ADAPTERS: &[&str] = &["conversation", "markdown", "note", "session"];
 const ROOTS: &[&str] = &["crate", "bilbo_entries"];
 const SUITES: &[&str] = &[
     "tests/acceptance/main.rs",
