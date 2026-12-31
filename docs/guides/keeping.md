@@ -164,7 +164,7 @@ records 0, raw bytes 0, stored bytes 0
 
 ## Keep something out
 
-`exclude` in the config names what bilbo never keeps and `bilbo derive` never sends: a file, a folder with all under it, or each Markdown file whose frontmatter field holds one of the values.
+`exclude` in the config names what bilbo never keeps and `bilbo derive` never sends: a file, a folder with all under it, or each Markdown file and saved page whose frontmatter field holds one of the values.
 
 ```toml
 [[exclude]]
