@@ -625,6 +625,51 @@ fn the_widths_of_the_config_cut_a_name_and_a_quote() {
 }
 
 #[test]
+fn a_later_piece_of_a_long_message_says_whose_it_is_whatever_the_author_is_called() {
+    let sandbox = Sandbox::new("chat-pieces");
+    let vars = [
+        ("BILBO_SEARCH_CHUNK_TOKENS", "256"),
+        ("BILBO_CONVERSATION_NAME_WIDTH", "200"),
+        ("BILBO_RECALL_CONVERSATIONS_BUDGET", "100000"),
+    ];
+    let author = format!("{} 2026-12-03 14:05 Ana", "7".repeat(175));
+    let text = format!("{} wheelbarrow", "3 1 4 1 5 9 ".repeat(100));
+    let file = header("slack", "C1", "Orders", None) + &message(1, &author, &text);
+    sandbox.write(GARDEN, &file);
+    let kept = sandbox.run_with(&["remember", &sandbox.path("chats")], &vars);
+    assert_eq!(kept.code, 0, "{:?}", kept.stderr);
+    let found = sandbox.run_with(&["recall", "wheelbarrow"], &vars);
+    let last = &hits(&found.stdout)[0];
+    assert!(last.header.contains("\tpart "), "{last:?}");
+    assert_eq!(
+        last.lines[1],
+        format!(
+            "2026-12-01 09:01 {}…, the same message goes on:",
+            "7".repeat(19)
+        )
+    );
+}
+
+#[test]
+fn a_shorter_name_width_takes_no_conversation_out_of_a_scope() {
+    let sandbox = Sandbox::new("chat-scope");
+    sandbox.write(
+        GARDEN,
+        &chat("C1", "Finance review board private", &["the pump"]),
+    );
+    sandbox.keep();
+    let narrow = [("BILBO_CONVERSATION_NAME_WIDTH", "20")];
+    assert_eq!(sandbox.run_with(&["reindex"], &narrow).code, 0);
+    let found = sandbox.run_with(&["recall", "--in", "private", "pump"], &narrow);
+    assert_eq!(found.code, 0, "{:?}", found.stderr);
+    assert!(
+        found.stdout.contains("\"Finance review boar…\""),
+        "{}",
+        found.stdout
+    );
+}
+
+#[test]
 fn a_name_cannot_pass_for_a_tag_or_a_path_among_the_labels() {
     let sandbox = Sandbox::new("chat-labels");
     sandbox.write(GARDEN, &chat("C1", "tag:approved\\\" x", &["the pump"]));

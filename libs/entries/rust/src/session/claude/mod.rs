@@ -35,7 +35,11 @@ pub fn dialect(line: &Value) -> Option<Evidence> {
 /// `<folder>/<uuid>.jsonl`, by the nearest `subagents` folder whose parent is a UUID.
 pub fn session_of(subagent: &Path) -> Option<PathBuf> {
     let name = subagent.file_name()?.to_str()?;
-    if !(name.starts_with("agent-") && name.ends_with(".jsonl")) {
+    if !(name.starts_with("agent-") && name.ends_with(".jsonl"))
+        || name
+            .to_ascii_lowercase()
+            .ends_with(".bilbo-conversation.jsonl")
+    {
         return None;
     }
     subagent
@@ -74,6 +78,7 @@ mod tests {
         for other in [
             format!("/p/proj/{UUID}/subagents/agent-a1.meta.json"),
             format!("/p/proj/{UUID}/subagents/other.jsonl"),
+            format!("/p/proj/{UUID}/subagents/agent-a1.bilbo-conversation.jsonl"),
             format!("/p/proj/{UUID}/subagents/workflows/wf_1/journal.jsonl"),
             format!("/p/proj/{UUID}/elsewhere/agent-a1.jsonl"),
             "/p/proj/not-a-uuid/subagents/agent-a1.jsonl".to_owned(),

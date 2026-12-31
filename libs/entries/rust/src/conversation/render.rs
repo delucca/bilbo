@@ -5,7 +5,9 @@ use bilbo_store::entries::RecordRange;
 use super::CAUTION;
 use super::file::{self, Header, Message};
 use crate::read::outline::shown;
-use crate::reader::{Passage, Piece};
+use crate::reader::{MAX_ENTRY_LABEL_BYTES, Passage, Piece};
+
+pub const LEAST_WIDTH: usize = 20;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Widths {
@@ -77,6 +79,12 @@ fn blanks_joined(text: &str) -> String {
 fn one_line(text: &str, width: usize) -> String {
     let words = clean(text).split_whitespace().collect::<Vec<_>>().join(" ");
     shown(&words, width)
+}
+
+/// Whole, whatever the widths are: `derive.not_in` and `recall --in` go by its words.
+pub fn name_label(text: &str) -> String {
+    let line = name(text, usize::MAX);
+    line[..line.floor_char_boundary(MAX_ENTRY_LABEL_BYTES)].to_owned()
 }
 
 pub fn name(text: &str, width: usize) -> String {
@@ -168,7 +176,10 @@ pub fn passages(records: &[&[u8]], widths: Widths) -> Vec<Passage> {
             },
             pieces: vec![Piece {
                 start: 0,
-                label: format!("{label}, the same message goes on:"),
+                label: format!(
+                    "{written} {}, the same message goes on:",
+                    name(&message.from, LEAST_WIDTH)
+                ),
             }],
             ends: vec![text.len()],
             text,
