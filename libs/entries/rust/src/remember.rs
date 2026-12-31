@@ -99,8 +99,7 @@ pub struct Output {
     pub raw_bytes: u64,
     pub stored_bytes: u64,
     pub tagged: u64,
-    /// Entries whose files are gone, not withdrawn because the follow kept no file.
-    pub left: u64,
+    pub left_in_recall: u64,
 }
 
 impl Output {
@@ -129,7 +128,7 @@ impl Output {
             raw_bytes: 0,
             stored_bytes: 0,
             tagged: 0,
-            left: 0,
+            left_in_recall: 0,
         }
     }
 

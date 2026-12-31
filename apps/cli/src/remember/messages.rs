@@ -115,11 +115,11 @@ pub fn passed(outputs: &[Output]) -> Vec<Message> {
 pub fn left(outputs: &[Output]) -> Vec<Message> {
     outputs
         .iter()
-        .filter(|output| output.left > 0)
+        .filter(|output| output.left_in_recall > 0)
         .map(|output| {
             Message::info(&format!(
                 "recall still gives {} whose file is gone from {}; a follow that keeps no file withdraws nothing",
-                count(output.left, "entry", "entries"),
+                count(output.left_in_recall, "entry", "entries"),
                 output.target.display()
             ))
         })
@@ -201,7 +201,7 @@ mod tests {
             raw_bytes: 0,
             stored_bytes: 0,
             tagged: 0,
-            left: 0,
+            left_in_recall: 0,
         }
     }
 

@@ -653,7 +653,7 @@ mod tests {
             raw_bytes: 0,
             stored_bytes: 0,
             tagged: 0,
-            left: 0,
+            left_in_recall: 0,
         }
     }
 

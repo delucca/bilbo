@@ -63,7 +63,6 @@ pub fn keep(
     Ok(outputs)
 }
 
-/// A missing follow has an output only when it leaves entries in `recall`, after those of the follows that ran.
 pub fn keep_into(
     planned: &[Planned<'_>],
     kinds: &[Box<dyn Kind>],
@@ -102,7 +101,7 @@ pub fn keep_into(
     };
     for output in &mut outputs[start..] {
         if !kept_a_file(output) {
-            output.left = left(&output.target, output.kind.as_deref())?;
+            output.left_in_recall = left(&output.target, output.kind.as_deref())?;
         }
     }
     for planned in planned {
@@ -119,7 +118,7 @@ pub fn keep_into(
                     raw_bytes: 0,
                     stored_bytes: 0,
                     tagged: 0,
-                    left,
+                    left_in_recall: left,
                 });
             }
         }
@@ -134,7 +133,7 @@ fn kept_a_file(output: &Output) -> bool {
         .any(|item| !matches!(item.outcome, Outcome::Refused(_)))
 }
 
-/// Capture labels hold canonical paths, and a missing path has none: the nearest folder above it that is there gives it.
+/// Capture labels hold canonical paths, and a missing path has none of its own.
 fn resolved(path: &Path, files: &dyn Files) -> PathBuf {
     path.ancestors()
         .skip(1)
@@ -145,7 +144,6 @@ fn resolved(path: &Path, files: &dyn Files) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// The entries of `kinds` kept at or under `target` that hold a record and whose files are gone.
 fn gone_under(
     target: &Path,
     kinds: &[&str],
