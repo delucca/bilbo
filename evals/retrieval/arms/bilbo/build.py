@@ -53,7 +53,8 @@ DERIVE_TRIES = re.compile(r"^derive\.tries = (\d+) ", re.M)
 DERIVE_KINDS = re.compile(r"^kinds: .+$", re.M)
 ENTRY_ID = re.compile(r"^[0-9A-Z]{26}$")
 STATES = ("due", "covered", "passed over", "left out: labels not current", "left out: no instruction",
-          "left out: belongs to another entry", "left out: not named by derive.in", "left out: derive.not_in", "still growing")
+          "left out: belongs to another entry", "left out: not named by derive.in", "left out: not named by derive.all",
+          "left out: derive.not_in", "still growing")
 DERIVE_DEFAULTS = {"calls_per_run": 20, "ceilings": {"calls": 1000, "tokens": 10000000, "refusals": 100},
                    "cache": {"write": False, "timeout": 240}}
 KEY_VARIABLES = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}

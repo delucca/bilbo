@@ -10,7 +10,7 @@ default; a number is passed as BILBO_RECALL_TYPO_TERMS), `pair_weight` (None kee
 BILBO_RECALL_PAIR_WEIGHT), `notes_budget` (the same, as BILBO_RECALL_NOTES_BUDGET) and `in` (None, or "repo":
 each recall is scoped with --in <remembered folder>/<the question's repository>, and its `--in kept` line must count the
 entries of that repository). Every row also holds `passed`, `typos` (`[[term, [near, ...]], ...]` from recall's `typos:` line,
-empty without one), `run` (the store's key, the driver's 12 hex and the settings
+and not from a `typos in <kind>:` one; empty without it), `run` (the store's key, the driver's 12 hex and the settings
 in force) and, scoped, `in` and `kept`. The four paths
 default to the container's, so a native run is the same code with other paths. Run as a script it uses DEFAULTS; the
 comparison's variants are drivers (scripts/variants/<name>/drive.py) that call `run` with their own. `search.py loop`
@@ -35,6 +35,7 @@ HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d
 SEARCHED = re.compile(r"^bilbo: searched [\d,]+ entr(?:y|ies)$")
 PASSED_OVER = re.compile(r"^bilbo: passed over: .+$")
 TYPOS = re.compile(r"^bilbo: typos: (.+)$")
+TYPOS_IN_KIND = re.compile(r"^bilbo: typos in ([a-z]+): (.+)$")
 TYPO_ITEM = re.compile(r"^([a-z]+) as ([a-z]+(?:, [a-z]+)*)$")
 IN_KEPT = re.compile(r"^bilbo: --in kept ([\d,]+) entr(?:y|ies)( and left out (?:none|[\d,]+) of the best [\d,]+(?:: .+)?)?$")
 SOURCE = r"[0-9A-HJKMNP-TV-Z]{26}#g(\d+):r(\d+)(?:-(\d+))?"
@@ -122,9 +123,9 @@ def passed_over(question, form, line):
     return counts
 
 
-def typos(question, form, line):
+def typos(question, form, line, pattern=TYPOS):
     found = []
-    for item in TYPOS.match(line).group(1).split("; "):
+    for item in pattern.match(line).groups()[-1].split("; "):
         m = TYPO_ITEM.match(item)
         if not m:
             sys.exit(f"search: {question}/{form}: typos: an item the arm does not know: {item[:200]!r}")
@@ -168,6 +169,8 @@ def recall(question, form, name, text, settings, binary=BILBO, store=STORE, scop
             passed = passed_over(question, form, line)
         elif TYPOS.match(line):
             misspelt = typos(question, form, line)
+        elif TYPOS_IN_KIND.match(line):
+            typos(question, form, line, TYPOS_IN_KIND)
         elif not SEARCHED.match(line):
             stray.append(line)
     if stray:
@@ -405,6 +408,10 @@ def lines():
         if typos("q", "query", line) != expected:
             print(f"lines: {line!r} gave {typos('q', 'query', line)}, expected {expected}")
             return 1
+    apart = "bilbo: typos in conversation: carot as carrot"
+    if TYPOS.match(apart) or typos("q", "query", apart, TYPOS_IN_KIND) != [["carot", ["carrot"]]]:
+        print(f"lines: {apart!r} was read wrong")
+        return 1
     for line in ("bilbo: typos: carot2 as carrot", "bilbo: typos: carot as carrot2", "bilbo: typos: carot as carrot; x1 as y"):
         try:
             typos("q", "query", line)

@@ -20,7 +20,7 @@ BILBO = "/usr/local/bin/bilbo"
 HEADER = re.compile(r"^=== (([0-9A-HJKMNP-TV-Z]{10}|[0-9A-HJKMNP-TV-Z]{26})#r(\d+)(?:-(\d+))?)\t(\d+) lines?(?:\t(?!cut(?:\t|$))([a-z]+))?(?:\tpart \d+/\d+)?(?:\tcut)?$")
 SEARCHED = re.compile(r"^bilbo: searched ([\d,]+) entr(?:y|ies)$")
 PASSED_OVER = re.compile(r"^bilbo: passed over: .+$")
-TYPOS = re.compile(r"^bilbo: typos: .+$")
+TYPOS = re.compile(r"^bilbo: typos(?: in [a-z]+)?: .+$")
 IN_KEPT = re.compile(r"^bilbo: --in kept ([\d,]+) entr(?:y|ies)( and left out (?:none|[\d,]+) of the best [\d,]+(?:: .+)?)?$")
 
 
@@ -251,6 +251,10 @@ def trailer_lines():
 def lines():
     if trailer_lines():
         return 1
+    for line in ("bilbo: typos: carot as carrot", "bilbo: typos in conversation: carot as carrot"):
+        if not TYPOS.match(line):
+            print(f"lines: {line!r} was not taken")
+            return 1
     ref = "2T6W9YB0DE#r1"
     for fields in HEADER_TAKEN:
         if headers(f"=== {ref}\t1 line{chr(9) + fields if fields else ''}\nbody\n") != [ref]:
