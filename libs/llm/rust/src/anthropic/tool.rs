@@ -111,7 +111,7 @@ pub const PROJECT_FILES: Key<Vec<String>> = Key {
             r#"["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json", ".claude/CLAUDE.md", ".claude/rules", ".claude/skills", ".claude/commands", ".claude/settings.json", ".claude/settings.local.json"]"#,
         ),
         allowed: "a list of relative paths with no .. part",
-        doc: "The files and folders the tool claude reads as a project's. bilbo does not start the tool when a folder above the one it runs in holds one.",
+        doc: "The files and folders the tool claude reads as a project's. bilbo does not start the tool when a folder above the one it runs in holds one, unless it is an empty file.",
     },
     parse: |value| {
         let items = value.items().ok_or_else(|| value.refuse())?;
@@ -272,7 +272,8 @@ pub fn above(work: &Path, files: &[String], home: Option<&str>) -> Result<(), St
                 continue;
             }
             let found = folder.join(file);
-            if fs::symlink_metadata(&found).is_ok() {
+            // Claude Code's sandbox leaves empty files at these names in a folder it may write.
+            if fs::symlink_metadata(&found).is_ok_and(|held| !held.is_file() || held.len() > 0) {
                 return Err(format!(
                     "llm.anthropic.tool: {} is above the folder the tool runs in, and claude reads it as a project's; set paths.state outside {}",
                     found.display(),

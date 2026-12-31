@@ -913,6 +913,47 @@ fn a_skills_folder_above_the_work_folder_starts_no_child() {
 }
 
 #[test]
+fn an_empty_project_file_above_the_work_folder_is_passed_over() {
+    let rig = rig("claude-empty");
+    let above = rig.scratch.path();
+    fs::create_dir_all(above.join(".claude")).expect("folder");
+    for file in [".mcp.json", ".claude/settings.json", ".claude/skills"] {
+        fs::write(above.join(file), "").expect("file");
+    }
+    let script = rig
+        .scratch
+        .executable("tool.sh", &format!("touch {}/MADE", rig.out.display()));
+    let mut writer = tool(&config("/bin/sh", &script, &AFTER, ""), &rig.work, None);
+    writer.prepare().expect("empty files are no project's");
+    writer.call(&prompt(), &limits());
+    assert!(rig.out.join("MADE").exists());
+
+    fs::remove_file(rig.out.join("MADE")).expect("remove");
+    fs::write(above.join(".mcp.json"), "{}").expect("file");
+    assert_eq!(
+        writer.call(&prompt(), &limits()),
+        Outcome::Stopped(Cause::new(What::NotStarted))
+    );
+    assert!(!rig.out.join("MADE").exists());
+}
+
+#[test]
+fn a_link_to_an_empty_file_above_the_work_folder_starts_no_child() {
+    let rig = rig("claude-empty-link");
+    let above = rig.scratch.path();
+    fs::write(above.join("nothing"), "").expect("file");
+    symlink(above.join("nothing"), above.join("CLAUDE.md")).expect("link");
+    let script = rig
+        .scratch
+        .executable("tool.sh", &format!("touch {}/MADE", rig.out.display()));
+    let mut writer = tool(&config("/bin/sh", &script, &AFTER, ""), &rig.work, None);
+    writer
+        .prepare()
+        .expect_err("what a link leads to can change");
+    assert!(!rig.out.join("MADE").exists());
+}
+
+#[test]
 fn a_count_of_a_server_tool_or_of_a_subagent_is_a_failed_call() {
     for (name, body) in [
         ("searched", SEARCHED),
