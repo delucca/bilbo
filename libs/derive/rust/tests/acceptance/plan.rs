@@ -5,13 +5,16 @@ use bilbo_derive::plan::{Asked, Counted, Plan, State, SummaryState, TagsState};
 use bilbo_derive::record::Run;
 use bilbo_derive::run::Ended;
 use bilbo_derive::scope::{Standing, Untrusted};
+use bilbo_derive::summary;
+use bilbo_derive::tags;
 use bilbo_derive::tries::Tries;
 use bilbo_entries::tokens::{Estimate, Tokens};
 use bilbo_store::entries::Generation;
 use bilbo_store::id::Id;
 
 use crate::fakes::{
-    NOW, Script, World, answer, at, no_note, summarising, with_tags, write_paragraph,
+    NOW, Plain, Script, World, answer, at, instruction_for, no_note, summarising, with_tags,
+    write_paragraph,
 };
 
 type Case = (bool, fn(&mut Run), State);
@@ -831,4 +834,243 @@ fn an_entry_that_holds_a_charge_is_cut_wherever_it_stands() {
     assert!(!due.windows[0].pass);
     assert!(saw(&seen, "oooo"));
     assert!(!saw(&seen, "aaaa"));
+}
+
+/// The kind held back, and a word only its entries hold.
+const HELD: &str = "chat";
+const SECRET: &str = "zebrafish";
+
+/// Every derive feature on, an instruction for the kind held back, and one entry due of another.
+fn holding_a_kind_back() -> (World, Id) {
+    let mut world = summarising();
+    with_tags(&mut world);
+    least(&mut world);
+    world.readers.push(Box::new(Plain {
+        kind: HELD,
+        appends_only: true,
+        silent: "",
+        preface: None,
+    }));
+    world.instructions.push(instruction_for(HELD));
+    world.held_back = vec![HELD];
+    let other = world.entry("plain", &["the seeds were sown in march"]);
+    (world, other)
+}
+
+fn least(world: &mut World) {
+    world.summary.as_mut().expect("on").least.value = 0;
+}
+
+/// Matched by `derive.in` through a folder, a tag and its own reference.
+fn named_every_way(world: &mut World, entry: Id) {
+    for value in ["a-folder", "tag:allotment", "its-reference"] {
+        world.table.names.push((value.to_owned(), vec![entry]));
+        world.section.named.value.push(value.to_owned());
+    }
+}
+
+/// An entry to write notes of, and one whose notes are complete, so that its tags and its summary
+/// are what is left to ask.
+fn chats(world: &mut World) -> [Id; 2] {
+    let unwritten = world.entry(HELD, &[&format!("the {SECRET} tank was cleaned")]);
+    let written = world.entry(HELD, &[&format!("who feeds the {SECRET} on sunday")]);
+    world.notes_saying(written, 1, &format!("The {SECRET} rota."), |_| {});
+    named_every_way(world, unwritten);
+    named_every_way(world, written);
+    [unwritten, written]
+}
+
+fn answering() -> Script {
+    Script::new().always(|prompt, _| {
+        if prompt.instruction == tags::instruction::text() {
+            answer("garden")
+        } else if prompt.instruction == summary::instruction::text() {
+            answer("The allotment log.")
+        } else if prompt.material.contains(SECRET) {
+            answer(&format!("r1\nThe {SECRET} tank was cleaned."))
+        } else {
+            answer("r1\nThe seeds were sown in March.")
+        }
+    })
+}
+
+/// The instructions of the requests that held the word.
+fn told(writer: &Script) -> Vec<&str> {
+    writer
+        .prompts
+        .iter()
+        .filter(|prompt| prompt.instruction.contains(SECRET) || prompt.material.contains(SECRET))
+        .map(|prompt| prompt.instruction.as_str())
+        .collect()
+}
+
+#[test]
+fn a_kind_held_back_reaches_no_model_however_derive_in_names_it() {
+    let (mut world, other) = holding_a_kind_back();
+    let [unwritten, written] = chats(&mut world);
+    let mut writer = answering();
+    world.derive(&mut writer);
+    assert!(!writer.prompts.is_empty(), "the other entry is sent");
+    assert_eq!(told(&writer), Vec::<&str>::new());
+
+    let plan = world.plan(Asked::Every);
+    for entry in [unwritten, written] {
+        assert_eq!(state_of(&plan, entry), State::KindNotNamed);
+        assert!(
+            plan.summaries
+                .contains(&(entry, SummaryState::Out(State::KindNotNamed)))
+        );
+        assert!(plan.tags.iter().all(|(held, _)| *held != entry));
+        assert!(plan.due.iter().all(|due| due.parent.id != entry));
+    }
+    assert_ne!(state_of(&plan, other), State::KindNotNamed);
+    let plan = world.plan(Asked::Only(&[unwritten, written]));
+    assert_eq!(
+        plan.states,
+        [
+            (unwritten, State::KindNotNamed),
+            (written, State::KindNotNamed)
+        ]
+    );
+    assert!(
+        plan.due.is_empty(),
+        "a name on the command line does not send it"
+    );
+}
+
+#[test]
+fn a_kind_held_back_is_sent_for_notes_tags_and_a_summary_when_derive_all_names_it() {
+    let (mut world, _) = holding_a_kind_back();
+    let [unwritten, written] = chats(&mut world);
+    world.section.all.value = vec![HELD.to_owned()];
+    let mut writer = answering();
+    world.derive(&mut writer);
+    let told = told(&writer);
+    for (what, instruction) in [
+        ("notes", instruction_for(HELD).text),
+        ("tags", tags::instruction::text().to_owned()),
+        ("summary", summary::instruction::text().to_owned()),
+    ] {
+        assert!(told.contains(&instruction.as_str()), "{what}");
+    }
+    let plan = world.plan(Asked::Every);
+    for entry in [unwritten, written] {
+        assert_ne!(state_of(&plan, entry), State::KindNotNamed);
+    }
+}
+
+#[test]
+fn an_entry_of_a_kind_held_back_is_not_counted_as_named() {
+    let (mut world, _) = holding_a_kind_back();
+    let [unwritten, _] = chats(&mut world);
+    world.name("out", &[unwritten]);
+    world.section.all.value = vec!["rewrite".to_owned()];
+    let held = world.plan(Asked::Every).counted;
+    assert_eq!(
+        held,
+        Counted {
+            named: 1,
+            left_out: 0
+        }
+    );
+    world.section.all.value.push(HELD.to_owned());
+    let sent = world.plan(Asked::Every).counted;
+    assert_eq!(
+        sent,
+        Counted {
+            named: 3,
+            left_out: 1
+        }
+    );
+}
+
+/// Takes the entry's reference out of `derive.in` and puts `value` there in its place.
+fn in_only_as(world: &mut World, entry: Id, value: &str) {
+    unnamed(world, entry);
+    world.table.names.push((value.to_owned(), vec![entry]));
+    world.section.named.value.push(value.to_owned());
+}
+
+fn allowed(world: &mut World) {
+    world.section.all.value = vec![HELD.to_owned(), "plain".to_owned()];
+}
+
+#[test]
+fn only_derive_all_lets_a_kind_held_back_past_the_gate() {
+    type Naming = fn(&mut World, Id);
+    let table: [(&str, Naming, State, State); 8] = [
+        (
+            "derive.in by folder",
+            |world, entry| in_only_as(world, entry, "a-folder"),
+            State::KindNotNamed,
+            State::Due,
+        ),
+        (
+            "derive.in by tag",
+            |world, entry| in_only_as(world, entry, "tag:allotment"),
+            State::KindNotNamed,
+            State::Due,
+        ),
+        (
+            "derive.in by reference",
+            |_, _| {},
+            State::KindNotNamed,
+            State::Due,
+        ),
+        (
+            "nothing names it",
+            unnamed,
+            State::KindNotNamed,
+            State::NotNamed,
+        ),
+        (
+            "derive.all",
+            |world, entry| {
+                unnamed(world, entry);
+                allowed(world);
+            },
+            State::Due,
+            State::Due,
+        ),
+        (
+            "derive.all and derive.not_in",
+            |world, entry| {
+                allowed(world);
+                world.name("out", &[entry]);
+            },
+            State::LeftOut,
+            State::LeftOut,
+        ),
+        (
+            "no instruction for the kind",
+            |world, _| world.instructions.clear(),
+            State::KindNotNamed,
+            State::NoInstruction,
+        ),
+        (
+            "no instruction, named by derive.all",
+            |world, _| {
+                world.instructions.clear();
+                allowed(world);
+            },
+            State::NoInstruction,
+            State::NoInstruction,
+        ),
+    ];
+    for (row, naming, held, open) in table {
+        for (kind, wanted) in [(HELD, held), ("plain", open)] {
+            let (mut world, _) = holding_a_kind_back();
+            let entry = world.entry(kind, &["alpha"]);
+            naming(&mut world, entry);
+            let plan = world.plan(Asked::Every);
+            assert_eq!(state_of(&plan, entry), wanted, "{row}, {kind}");
+            let plan = world.plan(Asked::Only(&[entry]));
+            assert_eq!(
+                state_of(&plan, entry),
+                wanted,
+                "{row}, {kind}, on the command line"
+            );
+        }
+    }
+    assert_eq!(State::KindNotNamed.words(), "kind not named");
 }

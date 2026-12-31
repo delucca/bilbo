@@ -1330,6 +1330,7 @@ pub struct World {
     pub summary_id: String,
     pub summary_text: String,
     pub cap: usize,
+    pub held_back: Vec<&'static str>,
     pub format_reads: Rc<Cell<usize>>,
     next: u8,
 }
@@ -1416,6 +1417,7 @@ impl World {
             summary_id: summary::instruction::id(),
             summary_text: summary::instruction::text().to_owned(),
             cap: 32,
+            held_back: Vec::new(),
             format_reads: Rc::new(Cell::new(0)),
             next: 0,
         }
@@ -1677,6 +1679,7 @@ impl World {
                 now: self.watch.now.get(),
                 tags: self.tags_rules(),
                 summary: self.summary_rules(),
+                held_back: &self.held_back,
             },
             &self.shelf.ids(),
             asked,
