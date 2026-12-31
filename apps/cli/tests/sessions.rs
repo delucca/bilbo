@@ -1256,6 +1256,30 @@ fn a_follow_whose_folder_holds_no_file_withdraws_nothing() {
 }
 
 #[test]
+fn a_follow_of_sessions_counts_no_markdown_entry() {
+    let (sandbox, notes) = followed_notes("left_other_kind", &[("a.md", "a\n")]);
+    sandbox.refresh();
+    fs::remove_file(notes.join("a.md")).expect("remove");
+    write(
+        &sandbox.dir.join("config/config.toml"),
+        format!(
+            "[[follow]]\npath = \"{}\"\nkind = \"session\"\n",
+            text(&notes)
+        )
+        .as_bytes(),
+    );
+    let run = sandbox.refresh();
+    assert_eq!(run.code, 0, "{:?}", run.stderr);
+    assert_eq!(
+        run.stderr,
+        [format!(
+            "bilbo: nothing to keep: session claims no file under {}",
+            text(&notes)
+        )]
+    );
+}
+
+#[test]
 fn a_missing_follow_says_what_recall_still_gives_until_one_file_is_put_back() {
     let (sandbox, notes) = followed_notes("left", &[("a.md", "a\n"), ("b.md", "b\n")]);
     sandbox.refresh();

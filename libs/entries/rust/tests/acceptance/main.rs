@@ -2362,6 +2362,42 @@ fn an_entry_a_follow_above_withdrew_is_not_counted_by_the_empty_follow_below() {
 }
 
 #[test]
+fn a_missing_follow_of_one_file_counts_its_entry() {
+    let files = Memory::new().folder("/t");
+    let mut entries = entry(FakeEntries::new().resolving(), "file:/t/a.fake", 4);
+    let outputs = pass(&files, &mut entries, &["/t/a.fake"]);
+    assert_eq!(outputs[0].left, 1);
+    assert!(entries.seen.is_empty());
+}
+
+#[test]
+fn an_entry_whose_id_a_refused_file_carries_is_not_counted() {
+    let files = Memory::new().file("/t/b.fake", with_id("x|").as_bytes());
+    let mut entries = FakeEntries::new()
+        .resolving()
+        .kept_under(Some("file:/t/a.fake"), held(), "fake", Tags::default())
+        .kept_under(Some("file:/t/b.fake"), id(7), "fake", Tags::default());
+    let outputs = pass(&files, &mut entries, &["/t"]);
+    assert_eq!(outputs[0].items.len(), 1);
+    assert_eq!(outputs[0].items[0].carried, Some(held()));
+    assert_eq!(outputs[0].tally().refused, 1);
+    assert_eq!(outputs[0].left, 0);
+}
+
+#[test]
+fn an_entry_kept_under_the_followed_path_itself_is_never_withdrawn() {
+    let before = Memory::new().file("/t.fake/a.fake", "x|");
+    let files = Turning::new(before, Memory::new(), Call::Node, "/t.fake/gone.fake");
+    let mut entries = entry(
+        entry(FakeEntries::new().resolving(), "file:/t.fake/gone.fake", 1),
+        "file:/t.fake",
+        2,
+    );
+    pass(&files, &mut entries, &["/t.fake"]);
+    assert_eq!(emptied(&entries), ["file:/t.fake/gone.fake"]);
+}
+
+#[test]
 fn a_missing_follow_counts_under_the_canonical_path_of_the_folder_above_it() {
     let files = Memory::new().folder("/real").alias("/link", "/real");
     let mut entries = entry(
