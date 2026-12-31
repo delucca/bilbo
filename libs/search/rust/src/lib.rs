@@ -1,3 +1,4 @@
+pub mod alone;
 pub mod analyze;
 pub mod bm25;
 pub mod chunk;

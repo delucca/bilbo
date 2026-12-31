@@ -16,11 +16,12 @@ use bilbo_store::entries::{Change, Entries, StoreError};
 use bilbo_store::id::Short;
 use bilbo_store::labels::Labels;
 
+use crate::alone::Alone;
 use crate::chunk::Size;
 use crate::index::IndexError;
 use crate::lookup::{Found, Lookup};
 use crate::position::{self, Manifest, Position, Standing};
-use crate::rank::{self, Candidate, Expanded, Query, Ranker};
+use crate::rank::{self, Candidate, Expanded, Query, Ranked};
 use hit::{Hit, Readback};
 use log::{Ended, QueryLog, Record};
 use pack::Place;
@@ -39,6 +40,21 @@ pub struct Request {
     pub apart_budget: usize,
     pub page: u64,
     pub at: SystemTime,
+    pub solo: Option<Solo>,
+}
+
+/// A kind ranked in a pass of its own, after the others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Solo {
+    pub kind: String,
+    pub budget: usize,
+}
+
+/// The corrections the solo pass made and the first did not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Corrected {
+    pub kind: String,
+    pub expanded: Vec<Expanded>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,11 +76,14 @@ pub enum Stand {
     Withheld,
 }
 
+/// Ranks the query over the index it is given, one `Ranked` for each ranker.
+pub type Rank<'a> = &'a dyn Fn(&dyn Lookup, &Query, usize) -> Result<Vec<Ranked>, IndexError>;
+
 #[derive(Clone, Copy)]
 pub enum Access<'a> {
     Read {
         index: &'a dyn Lookup,
-        rankers: &'a [&'a dyn Ranker],
+        rank: Rank<'a>,
     },
     NoIndex,
     Withheld,
@@ -80,6 +99,7 @@ pub struct Output {
     pub skipped: Skipped,
     pub scope: Option<Scoped>,
     pub expanded: Vec<Expanded>,
+    pub corrected: Option<Corrected>,
     pub more: bool,
     pub ended: Option<u64>,
 }
@@ -95,6 +115,7 @@ impl Output {
             skipped: Skipped::default(),
             scope: None,
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }
@@ -259,8 +280,8 @@ fn search(
     shown: &dyn Fn(&Hit) -> String,
 ) -> Result<Output, Error> {
     let Reads { entries, labels } = *reads;
-    let (index, rankers) = match access {
-        Access::Read { index, rankers } => (index, rankers),
+    let (index, rank) = match access {
+        Access::Read { index, rank } => (index, rank),
         Access::NoIndex => return Ok(Output::without_hits(Stand::NoIndex)),
         Access::Withheld => return Ok(Output::without_hits(Stand::Withheld)),
     };
@@ -286,7 +307,16 @@ fn search(
         });
         return Ok(output);
     }
-    let searched = index.totals()?.entries;
+    let totals = index.totals()?;
+    let searched = totals.entries;
+    // A solo kind the index holds nothing of leaves the run as it is without one.
+    let solo = match &request.solo {
+        Some(solo) => {
+            let view = Alone::within(index, std::slice::from_ref(&solo.kind), totals.bound)?;
+            (view.totals()?.documents > 0).then_some((solo, view))
+        }
+        None => None,
+    };
     let scoped_query;
     let query = match &scope {
         Some(scope) => {
@@ -298,12 +328,50 @@ fn search(
         }
         None => &request.query,
     };
-    let mut lists = Vec::with_capacity(rankers.len());
-    for ranker in rankers {
-        lists.push(ranker.rank(query, request.candidates)?);
-    }
-    let fused = rank::fuse(lists);
+    let ranked =
+        |index: &dyn Lookup, query: &Query| rank(index, query, request.candidates).map(rank::fuse);
+    let fused = match &solo {
+        None => ranked(index, query)?,
+        Some((solo, _))
+            if !query.kinds.is_empty() && query.kinds.iter().all(|kind| *kind == solo.kind) =>
+        {
+            Ranked::default()
+        }
+        // The other kinds are ranked as in an index that holds no document of the solo kind.
+        Some((solo, _)) => {
+            let others: Vec<String> = readers
+                .iter()
+                .map(|reader| reader.kind())
+                .filter(|kind| *kind != solo.kind)
+                .map(str::to_owned)
+                .collect();
+            ranked(&Alone::within(index, &others, totals.bound)?, query)?
+        }
+    };
+    let own = match &solo {
+        Some((solo, view))
+            if solo.budget > 0 && (query.kinds.is_empty() || query.kinds.contains(&solo.kind)) =>
+        {
+            let query = Query {
+                apart: Vec::new(),
+                ..query.clone()
+            };
+            ranked(view, &query)?
+        }
+        _ => Ranked::default(),
+    };
     let expanded = fused.expanded;
+    let corrected = solo.as_ref().and_then(|(solo, _)| {
+        let new: Vec<Expanded> = own
+            .expanded
+            .into_iter()
+            .filter(|each| !expanded.contains(each))
+            .collect();
+        (!new.is_empty()).then(|| Corrected {
+            kind: solo.kind.clone(),
+            expanded: new,
+        })
+    });
     let scoped = scope.map(|scope| {
         let mut outside: BTreeMap<String, u64> = BTreeMap::new();
         for candidate in &fused.unscoped {
@@ -324,6 +392,7 @@ fn search(
     let shorts: Vec<Short> = candidates
         .iter()
         .chain(&apart)
+        .chain(&own.candidates)
         .map(|candidate| candidate.found.entry.short())
         .collect();
     let shared = shared_shorts(shorts, entries)?;
@@ -354,13 +423,31 @@ fn search(
         rest: apart.into_iter(),
         apart: true,
     };
+    // The solo kind is judged among its own hits and is lent no room, nor lends any.
+    let solo_selection = RefCell::new(Selection::new(request.limits));
+    let solo_budget = solo.as_ref().map_or(0, |(solo, _)| solo.budget);
+    let mut solo_list = List {
+        place: if solo_budget == 0 {
+            Place::closed()
+        } else {
+            Place::default()
+        },
+        rest: own.candidates.into_iter(),
+        apart: true,
+    };
     let walked = walk(request.page, || {
         let hits = round(&context, &mut main, room, &selection)?;
-        let apart_hits = round(&context, &mut notes_list, request.apart_budget, &selection)?;
+        let mut apart_hits = round(&context, &mut notes_list, request.apart_budget, &selection)?;
+        apart_hits.extend(round(
+            &context,
+            &mut solo_list,
+            solo_budget,
+            &solo_selection,
+        )?);
         Ok::<Round, Error>(Round {
             hits,
             apart: apart_hits,
-            more: !(main.over() && notes_list.over()),
+            more: !(main.over() && notes_list.over() && solo_list.over()),
         })
     })?;
     let skipped = selection.borrow().skipped();
@@ -373,6 +460,7 @@ fn search(
         skipped,
         scope: scoped,
         expanded,
+        corrected,
         more: walked.more,
         ended: walked.ended,
     })

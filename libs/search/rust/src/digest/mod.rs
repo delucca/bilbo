@@ -1,4 +1,3 @@
-pub mod alone;
 pub mod held;
 pub mod keys;
 pub mod log;
@@ -16,13 +15,13 @@ use bilbo_store::entries::{Entries, Generation, RecordRange};
 use bilbo_store::id::{Id, Short};
 use bilbo_store::labels::{CaptureLabel, Labels};
 
+use crate::alone::Alone;
 use crate::analyze::Detect;
 use crate::index::{instant, millis};
 use crate::lookup::{Found, Lookup};
 use crate::position::Manifest;
 use crate::rank::{Candidate, Query, Ranker};
 use crate::recall::{self, Error, Stand, scope};
-use alone::Alone;
 use held::Held;
 use sessions::{Claimed, Sessions};
 
@@ -37,6 +36,8 @@ pub struct List<'a> {
     pub old_after: Option<Duration>,
     pub lists_belonging: bool,
     pub lists_parts: bool,
+    /// A row names its entry and quotes nothing of it, and no note or summary is looked up.
+    pub names_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -541,7 +542,9 @@ fn row(
             title: reader
                 .title(&records)
                 .map(|title| outline::shown(&title, request.width)),
-            summary: summary_of(request, entries, pick.found.entry),
+            summary: (!list.names_only)
+                .then(|| summary_of(request, entries, pick.found.entry))
+                .flatten(),
         });
     }
     let passages = reader.passages(&records);
@@ -553,6 +556,7 @@ fn row(
         .find_map(|passage| passage.at)
         .unwrap_or_else(|| instant(pick.found.extent.date));
     let line = match list.line {
+        _ if list.names_only => None,
         Some(shows) => usize::try_from(chunk.first)
             .ok()
             .and_then(|first| records.get(first.checked_sub(1)?))
@@ -564,8 +568,12 @@ fn row(
         day: day::utc(at),
         folder: reader.entry_labels(&records).into_iter().next(),
         line,
-        written: written(request, entries, pick),
-        summary: summary_of(request, entries, pick.found.entry),
+        written: (!list.names_only)
+            .then(|| written(request, entries, pick))
+            .flatten(),
+        summary: (!list.names_only)
+            .then(|| summary_of(request, entries, pick.found.entry))
+            .flatten(),
     })
 }
 

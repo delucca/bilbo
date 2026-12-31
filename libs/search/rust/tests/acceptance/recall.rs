@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -13,7 +14,9 @@ use bilbo_search::recall::hit::Hit;
 use bilbo_search::recall::log::QueryLog;
 use bilbo_search::recall::scope::Unnamed;
 use bilbo_search::recall::select::{Limits, Skipped};
-use bilbo_search::recall::{Access, Error, Finished, Output, Reads, Request, Scoped, Stand, run};
+use bilbo_search::recall::{
+    Access, Corrected, Error, Finished, Output, Reads, Request, Scoped, Solo, Stand, run,
+};
 use bilbo_search::reindex;
 use bilbo_search::tokenizer::Tokenizer;
 use bilbo_search::typo;
@@ -22,10 +25,14 @@ use bilbo_search::work::Request as Work;
 use bilbo_store::entries::RecordRange;
 use bilbo_store::id::Id;
 
+use crate::digest::counted;
 use crate::fakes::{
     Broken, Bytes, Dated, Docs, Failing, Fenced, Joined, Lines, Log, Logged, Never, Says, Scripted,
     at, id,
 };
+
+/// The kind ranked in a pass of its own.
+const CHAT: &str = "chat";
 
 const SIZE: Size = Size {
     tokens: 64,
@@ -67,6 +74,7 @@ fn readers() -> Vec<Box<dyn Reader>> {
         Box::new(Fenced("fenced")),
         Box::new(Joined("joined")),
         Box::new(Sourced("sourced")),
+        Box::new(Dated(CHAT)),
     ]
 }
 
@@ -149,6 +157,7 @@ fn request(text: &str) -> Request {
         apart_budget: 0,
         page: 1,
         at: at(1_700_000_000),
+        solo: None,
     }
 }
 
@@ -213,15 +222,6 @@ fn ask_weighted(
     typos: typo::Rule,
     pair_weight: f64,
 ) -> Finished {
-    let bm25 = Bm25 {
-        index: lookup,
-        k1: 1.2,
-        b: 0.75,
-        omit: Omit::default(),
-        batch: 4096,
-        typos,
-        pair_weight,
-    };
     run(
         request,
         &Reads {
@@ -232,11 +232,34 @@ fn ask_weighted(
         &Bytes,
         Access::Read {
             index: lookup,
-            rankers: &[&bm25],
+            rank: &|index, query, limit| {
+                let bm25 = Bm25 {
+                    index,
+                    k1: 1.2,
+                    b: 0.75,
+                    omit: Omit::default(),
+                    batch: 4096,
+                    typos,
+                    pair_weight,
+                };
+                Ok(vec![bm25.rank(query, limit)?])
+            },
         },
         &shown,
         kept,
     )
+}
+
+/// Ranks with the given rankers, whatever index recall hands over.
+fn ranks<'a>(
+    rankers: &'a [&'a dyn Ranker],
+) -> impl Fn(&dyn Lookup, &Query, usize) -> Result<Vec<Ranked>, IndexError> + 'a {
+    move |_, query, limit| {
+        rankers
+            .iter()
+            .map(|ranker| ranker.rank(query, limit))
+            .collect()
+    }
 }
 
 fn ask(log: &Log, index: &Docs, request: &Request) -> (Output, Logged) {
@@ -369,6 +392,7 @@ fn a_query_that_matches_nothing_ends_with_no_hit_and_the_count_searched() {
                 scope: None,
                 apart: Vec::new(),
                 expanded: Vec::new(),
+                corrected: None,
                 more: false,
                 ended: None,
             },
@@ -416,7 +440,7 @@ fn a_store_with_no_index_is_not_searched() {
         &Bytes,
         Access::Read {
             index: &Docs::default(),
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut kept,
@@ -433,6 +457,7 @@ fn a_store_with_no_index_is_not_searched() {
             scope: None,
             apart: Vec::new(),
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }
@@ -470,6 +495,7 @@ fn no_index_by_the_callers_word_is_the_no_index_answer_and_the_query_is_logged()
             scope: None,
             apart: Vec::new(),
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }
@@ -504,7 +530,7 @@ fn an_index_of_another_manifest_is_refused_before_any_search() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut kept,
@@ -526,7 +552,7 @@ fn an_index_of_another_manifest_is_refused_before_any_search() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut Logged::default(),
@@ -752,7 +778,7 @@ fn the_cap_and_the_candidates_bound_what_is_read() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut kept,
@@ -772,7 +798,7 @@ fn the_cap_and_the_candidates_bound_what_is_read() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut Logged::default(),
@@ -803,7 +829,7 @@ fn two_rankers_are_fused_in_order() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&first, &second],
+            rank: &ranks(&[&first, &second]),
         },
         &shown,
         &mut kept,
@@ -959,6 +985,7 @@ fn an_index_the_caller_withholds_is_not_read_and_the_query_is_logged() {
             scope: None,
             apart: Vec::new(),
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }
@@ -1085,7 +1112,7 @@ fn a_portuguese_query_ranks_by_its_content_words() {
             &Bytes,
             Access::Read {
                 index: &index,
-                rankers: &[&bm25],
+                rank: &ranks(&[&bm25]),
             },
             &shown,
             &mut kept,
@@ -1202,7 +1229,7 @@ fn a_cut_hit_that_repeats_a_hit_above_is_not_printed_and_the_next_is_tried() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut Logged::default(),
@@ -1472,7 +1499,7 @@ fn a_scope_that_names_nothing_searches_nothing() {
         &Bytes,
         Access::Read {
             index: &index,
-            rankers: &[&scripted],
+            rank: &ranks(&[&scripted]),
         },
         &shown,
         &mut kept,
@@ -2211,7 +2238,7 @@ fn ask_lists(log: &Log, index: &Docs, lists: &Lists, request: &Request) -> (Outp
         &Bytes,
         Access::Read {
             index,
-            rankers: &[lists],
+            rank: &ranks(&[lists]),
         },
         &shown,
         &mut kept,
@@ -2616,4 +2643,475 @@ fn a_note_that_waited_is_judged_again_against_the_chunks_of_its_page() {
     let (second, _) = ask_lists(&log, &index, &ranked, &on_page(&asked, 2));
     assert_eq!(entries_of(&second), Vec::<Id>::new());
     assert_eq!(apart_entries(&second), [id(5)]);
+}
+
+const FROM_A_SESSION: &str = "meeting moved to thursday at nine in the small room";
+const FROM_A_CHAT: &str = "bring the red ladder and the blue bucket to the yard";
+
+/// The same store with and without chats. The chats take the lowest ids and the first documents,
+/// so that leaving them out renumbers every other document.
+fn mixed(others: bool, notes: bool, chats: bool) -> (Log, Docs) {
+    let mut log = Log::new();
+    let mut deleted = Vec::new();
+    if chats {
+        log.put(
+            1,
+            CHAT,
+            &[
+                "mangueira nova in the shed",
+                "who took the garden hose reel",
+                "the garden hose is behind the door",
+            ],
+        );
+        log.put(2, CHAT, &[FROM_A_SESSION]);
+        log.put(3, CHAT, &[FROM_A_CHAT]);
+        log.put(4, CHAT, &["carrot carat carat soup", "a carat ring"]);
+        log.put(5, CHAT, &["garden garden hose"]);
+        log.put(6, CHAT, &["garden hose chat that was removed"]);
+        log.put(7, CHAT, &[&words("c", 30)]);
+        log.label(1, "file:/home/me/chats/shed");
+        deleted.push(6);
+    }
+    if others {
+        log.put(
+            21,
+            "session",
+            &[
+                "garden hose reel by the shed door",
+                "the shed key hangs behind the garden hose",
+                "water the garden with the hose on saturday",
+            ],
+        );
+        log.put(22, "session", &["carrot soup recipe for the garden party"]);
+        log.put(23, "session", &[FROM_A_SESSION]);
+        log.put(24, "session", &[FROM_A_CHAT]);
+        log.put(29, "session", &[FROM_A_SESSION]);
+        log.put(25, "session", &["garden hose session that was removed"]);
+        log.put(26, "session", &[&words("s", 30)]);
+        log.put(27, "session", &["gutter cleared before the autumn rain"]);
+        log.put(28, "session", &["gutter guard fitted on the north side"]);
+        log.put(31, "memo", &["garden hose notes and the spare reel"]);
+        log.put(
+            32,
+            "memo",
+            &["lisbon flights and the hotel list for the garden tour"],
+        );
+        log.put(
+            33,
+            "memo",
+            &["a long memo about the garden shed paint colours and the hose"],
+        );
+        log.put(34, "memo", &["removed memo of the garden hose"]);
+        log.put(35, "memo", &["gutter measurements and the ladder height"]);
+        log.label(21, "file:/home/me/src/shed");
+        log.label(31, "file:/home/me/src/shed");
+        deleted.extend([25, 34]);
+    }
+    if notes {
+        log.put(41, "note", &["decided the garden hose stays in the shed"]);
+        log.put(42, "note", &["carrot beds go by the fence"]);
+        log.put(43, "note", &["removed note about the garden hose"]);
+        deleted.push(43);
+    }
+    let mut index = index_of(&log);
+    for n in deleted {
+        index.delete_documents(id(n));
+    }
+    (log, index)
+}
+
+fn with_solo(text: &str) -> Request {
+    let mut request = request(text);
+    request.query.apart = vec!["note".to_owned()];
+    request.apart_budget = 100_000;
+    request.solo = Some(Solo {
+        kind: CHAT.to_owned(),
+        budget: 100_000,
+    });
+    request
+}
+
+fn without_solo(request: &Request) -> Request {
+    Request {
+        solo: None,
+        ..request.clone()
+    }
+}
+
+/// A run with the typo rule and the pair bonus of the defaults, and what each pass ranked.
+fn passes(log: &Log, lookup: &dyn Lookup, request: &Request) -> (Output, Vec<Ranked>, String) {
+    let ranked = RefCell::new(Vec::new());
+    let mut kept = Logged::default();
+    let finished = run(
+        request,
+        &Reads {
+            entries: log,
+            labels: log,
+        },
+        &readers(),
+        &Bytes,
+        Access::Read {
+            index: lookup,
+            rank: &|index, query, limit| {
+                let bm25 = Bm25 {
+                    index,
+                    k1: 1.2,
+                    b: 0.75,
+                    omit: Omit::default(),
+                    batch: 4096,
+                    typos: default_rule(),
+                    pair_weight: 0.25,
+                };
+                let each = bm25.rank(query, limit)?;
+                ranked.borrow_mut().push(each.clone());
+                Ok(vec![each])
+            },
+        },
+        &shown,
+        &mut kept,
+    );
+    let output = finished.result.expect("a run");
+    (output, ranked.into_inner(), kept.0.concat())
+}
+
+fn chats_of(output: &Output) -> Vec<&Hit> {
+    output
+        .apart
+        .iter()
+        .filter(|hit| hit.found.kind == CHAT)
+        .collect()
+}
+
+#[test]
+fn a_solo_kind_changes_nothing_of_the_other_lists_on_any_page() {
+    let queries = [
+        "garden hose reel",
+        "the garden hose in the shed",
+        "mangueira",
+        "mangueira hose",
+        "carot soup",
+        "mangeira shed",
+        "lisbn hotel",
+        "meeting moved thursday",
+        "red ladder blue bucket",
+        "gutter",
+        "release",
+        "zzzz",
+    ];
+    let tight = Limits {
+        per_entry: 1,
+        per_record: 1,
+        copy_share: 0.5,
+        copy_words: 5,
+    };
+    let rooms = [
+        (100_000, 100_000, 100_000),
+        (150, 100, 100),
+        (100_000, 100_000, 0),
+    ];
+    let scopes: [&[&str]; 2] = [&[], &["shed"]];
+    let kinds: [&[&str]; 7] = [
+        &[],
+        &["session"],
+        &["note"],
+        &[CHAT],
+        &["session", CHAT],
+        &["note", CHAT],
+        &["memo", "session"],
+    ];
+    // Every limit with every room, then every scope with every kind.
+    let mut cases = Vec::new();
+    for limits in [OFF, PASS, tight] {
+        for room in rooms {
+            for page in 1..=4 {
+                cases.push((limits, room, scopes[0], kinds[0], page));
+            }
+        }
+    }
+    for scope in scopes {
+        for named in kinds {
+            for page in 1..=2 {
+                cases.push((PASS, rooms[1], scope, named, page));
+            }
+        }
+    }
+    let (mut followed, mut later_pages, mut capped, mut parts, mut copies) = (0, 0, 0, 0, 0);
+    for notes in [false, true] {
+        let (with_log, with_index) = mixed(true, notes, true);
+        let (bare_log, bare_index) = mixed(true, notes, false);
+        for text in queries {
+            for (limits, (budget, apart_budget, solo_budget), scope, named, page) in cases.clone() {
+                let case = format!(
+                    "{text}, {limits:?}, {budget}/{apart_budget}/{solo_budget}, \
+                     {scope:?}, {named:?}, page {page}, notes {notes}"
+                );
+                let mut asked = with_solo(text);
+                asked.limits = limits;
+                asked.budget = budget;
+                asked.apart_budget = apart_budget;
+                asked.solo.as_mut().expect("a solo").budget = solo_budget;
+                asked.scope = scope.iter().map(|each| (*each).to_owned()).collect();
+                asked.query.kinds = named.iter().map(|each| (*each).to_owned()).collect();
+                asked.page = page;
+
+                let (base, ..) = passes(&bare_log, &bare_index, &without_solo(&asked));
+                let (bare, ..) = passes(&bare_log, &bare_index, &asked);
+                assert_eq!(bare, base, "{case}");
+                let (with, ..) = passes(&with_log, &with_index, &asked);
+
+                assert_eq!(with.hits, base.hits, "{case}");
+                assert!(with.apart.starts_with(&base.apart), "{case}");
+                let followers = &with.apart[base.apart.len()..];
+                assert!(followers.iter().all(|hit| hit.found.kind == CHAT), "{case}");
+                assert_eq!(with.skipped, base.skipped, "{case}");
+                // With the solo kind alone, the first pass is not run.
+                if named == [CHAT] {
+                    assert_eq!(with.expanded, [], "{case}");
+                } else {
+                    assert_eq!(with.expanded, base.expanded, "{case}");
+                }
+                assert_eq!(with.left_out, 0, "{case}");
+                assert_eq!(base.left_out, 0, "{case}");
+                assert_eq!(with.stand, base.stand, "{case}");
+                assert_eq!(with.searched, base.searched + 6, "{case}");
+                let beside = |output: &Output| {
+                    output
+                        .scope
+                        .clone()
+                        .map(|scoped| Scoped { kept: 0, ..scoped })
+                };
+                if named != [CHAT] {
+                    assert_eq!(beside(&with), beside(&base), "{case}");
+                }
+                assert!(with.more || !base.more, "{case}");
+                let out = solo_budget == 0 || !(named.is_empty() || named.contains(&CHAT));
+                if out {
+                    assert!(followers.is_empty(), "{case}");
+                    assert_eq!(with.corrected, None, "{case}");
+                }
+                followed += usize::from(!followers.is_empty());
+                later_pages += usize::from(page > 1 && !with.hits.is_empty());
+                capped += with.skipped.capped;
+                parts += with.skipped.parts;
+                copies += with.skipped.copies;
+            }
+        }
+    }
+    assert!(followed > 0 && later_pages > 0);
+    assert!(capped > 0 && parts > 0 && copies > 0);
+}
+
+#[test]
+fn each_pass_scores_as_an_index_that_holds_its_documents_alone() {
+    let (with_log, with_index) = mixed(true, true, true);
+    let (bare_log, bare_index) = mixed(true, true, false);
+    let (chat_log, chat_index) = mixed(false, false, true);
+    let mut moved = 0;
+    for text in [
+        "garden hose reel",
+        "the garden hose in the shed",
+        "carot soup",
+        "mangeira shed",
+        "lisbn hotel",
+    ] {
+        for scope in [&[][..], &["shed"]] {
+            let mut asked = with_solo(text);
+            asked.scope = scope.iter().map(|each: &&str| (*each).to_owned()).collect();
+            let (_, with, _) = passes(&with_log, &with_index, &asked);
+            let (_, bare, _) = passes(&bare_log, &bare_index, &without_solo(&asked));
+            let (_, chat, _) = passes(&chat_log, &chat_index, &without_solo(&asked));
+            assert_eq!((with.len(), bare.len(), chat.len()), (2, 1, 1), "{text}");
+            assert_eq!(with[0], bare[0], "{text} {scope:?}");
+            assert_eq!(with[1].candidates, chat[0].candidates, "{text} {scope:?}");
+            assert_eq!(with[1].expanded, chat[0].expanded, "{text} {scope:?}");
+            assert!(with[1].apart.is_empty());
+
+            let (_, whole, _) = passes(&with_log, &with_index, &without_solo(&asked));
+            let score = |ranked: &Ranked| {
+                ranked
+                    .candidates
+                    .iter()
+                    .find(|candidate| candidate.found.entry == id(21))
+                    .map(|candidate| candidate.score)
+            };
+            moved += usize::from(score(&whole[0]) != score(&bare[0]));
+        }
+    }
+    assert!(
+        moved > 0,
+        "over the whole index the chats would move scores"
+    );
+}
+
+#[test]
+fn a_solo_kind_is_judged_among_its_own_hits() {
+    let mut log = Log::new();
+    log.put(21, "session", &[FROM_A_SESSION]);
+    log.put(1, CHAT, &[FROM_A_SESSION]);
+    log.put(2, CHAT, &["beds weeded on monday by the whole team"]);
+    log.put(3, CHAT, &["beds weeded on monday by the whole team"]);
+    log.put(
+        4,
+        CHAT,
+        &[
+            "beds by the north wall need a lot of fresh compost",
+            "beds under the window are planted with winter leeks",
+            "beds near the gate were flooded twice during the storm",
+        ],
+    );
+    log.put(5, CHAT, &[&words("a", 20)]);
+    let index = index_of(&log);
+    let mut asked = with_solo("meeting beds release");
+    asked.limits = PASS;
+    let from = |output: &Output, entry: u8| {
+        chats_of(output)
+            .iter()
+            .filter(|hit| hit.found.entry == id(entry))
+            .count()
+    };
+
+    let (output, ..) = passes(&log, &index, &asked);
+    assert_eq!(entries_of(&output), [id(21)]);
+    assert_eq!(from(&output, 1), 1, "a session's copy does not remove it");
+    assert_eq!(from(&output, 2) + from(&output, 3), 1, "a chat's copy does");
+    assert_eq!(from(&output, 4), 3);
+    assert_eq!(from(&output, 5), 2, "the record cap");
+    assert_eq!(
+        output.skipped,
+        Skipped::default(),
+        "what a solo pass passes over is not counted"
+    );
+
+    asked.limits.per_entry = 1;
+    let (output, ..) = passes(&log, &index, &asked);
+    assert_eq!(from(&output, 4), 1, "the entry cap");
+    assert_eq!(from(&output, 5), 1);
+    assert_eq!(output.skipped, Skipped::default());
+}
+
+#[test]
+fn a_solo_hit_that_is_gone_is_left_out() {
+    let mut log = Log::new();
+    log.put(21, "session", &[RELEASE]);
+    log.put(1, CHAT, &[RELEASE]);
+    let index = index_of(&log);
+    log.remove(1);
+    let (output, ..) = passes(&log, &index, &with_solo("release checklist"));
+    assert_eq!(entries_of(&output), [id(21)]);
+    assert!(output.apart.is_empty());
+    assert_eq!(output.left_out, 1);
+}
+
+#[test]
+fn a_solo_hit_has_its_kinds_preface_on_a_later_page_and_when_cut() {
+    let mut log = Log::new();
+    log.put(1, CHAT, &[RELEASE]);
+    log.put(2, CHAT, &["release checklist for the yearly budget review"]);
+    let index = index_of(&log);
+    let mut asked = with_solo("release checklist");
+    asked.solo.as_mut().expect("a solo").budget = SHOWN_HEADER + 25;
+    for page in [1, 2] {
+        let (output, ..) = passes(&log, &index, &on_page(&asked, page));
+        assert_eq!(output.apart.len(), 1, "page {page}");
+        assert!(output.apart[0].cut, "page {page}");
+        assert_eq!(output.apart[0].preface.as_deref(), Some("1 records:"));
+    }
+}
+
+#[test]
+fn a_correction_made_for_the_solo_kind_alone_is_said_apart() {
+    let corrected = |memo: &str, chat: &str, text: &str| {
+        let mut log = Log::new();
+        log.put(21, "memo", &[memo]);
+        log.put(1, CHAT, &[chat]);
+        let index = index_of(&log);
+        let (output, _, line) = passes(&log, &index, &with_solo(text));
+        (output.expanded, output.corrected, line)
+    };
+    let as_near = |term: &str, near: &str| Expanded {
+        term: term.to_owned(),
+        near: vec![near.to_owned()],
+    };
+    let apart = |expanded: Vec<Expanded>| {
+        Some(Corrected {
+            kind: CHAT.to_owned(),
+            expanded,
+        })
+    };
+
+    let (first, second, line) =
+        corrected("carrot soup", "carrot cake, a lisbon trip", "carot lisbn");
+    assert_eq!(first, [as_near("carot", "carrot")]);
+    assert_eq!(second, apart(vec![as_near("lisbn", "lisbon")]));
+    assert!(line.contains("carot>carrot"), "{line}");
+    assert!(!line.contains("lisbn>"), "{line}");
+
+    let (first, second, _) = corrected("carrot soup", "carrot cake", "carot");
+    assert_eq!(first, [as_near("carot", "carrot")]);
+    assert_eq!(second, None, "both passes made it");
+
+    let (first, second, _) = corrected("carrot soup", "carat ring", "carot");
+    assert_eq!(first, [as_near("carot", "carrot")]);
+    assert_eq!(second, apart(vec![as_near("carot", "carat")]));
+}
+
+#[test]
+fn the_query_log_names_the_solo_hits_after_the_others() {
+    let mut log = Log::new();
+    log.put(21, "session", &[RELEASE]);
+    log.put(41, "note", &[RELEASE]);
+    log.put(1, CHAT, &[RELEASE]);
+    let index = index_of(&log);
+    let (output, _, line) = passes(&log, &index, &with_solo("release checklist"));
+    assert_eq!(output.searched, 3);
+    let place = |n: u8| line.find(&id(n).to_string()).expect("a reference");
+    assert!(place(21) < place(41) && place(41) < place(1), "{line}");
+}
+
+#[test]
+fn each_pass_runs_only_when_it_can_list_something() {
+    let (log, index) = mixed(true, true, true);
+    let run = |named: &[&str], budget: usize| {
+        let mut asked = with_solo("garden hose");
+        asked.query.kinds = named.iter().map(|each| (*each).to_owned()).collect();
+        asked.solo.as_mut().expect("a solo").budget = budget;
+        let (output, ranked, _) = passes(&log, &index, &asked);
+        (output, ranked.len())
+    };
+    let (both, made) = run(&[], 100_000);
+    assert_eq!(made, 2);
+    assert!(!both.hits.is_empty() && !chats_of(&both).is_empty());
+    let (alone, made) = run(&[CHAT], 100_000);
+    assert_eq!(made, 1);
+    assert!(alone.hits.is_empty());
+    assert_eq!(chats_of(&alone).len(), alone.apart.len());
+    assert!(!alone.apart.is_empty());
+    for (named, budget) in [(&[][..], 0), (&["session"], 100_000)] {
+        let (output, made) = run(named, budget);
+        assert_eq!(made, 1, "{named:?}");
+        assert!(chats_of(&output).is_empty(), "{named:?}");
+    }
+    let (nothing, made) = run(&[CHAT], 0);
+    assert_eq!(made, 0);
+    assert!(nothing.hits.is_empty() && nothing.apart.is_empty());
+}
+
+#[test]
+fn an_index_with_nothing_of_the_solo_kind_is_asked_two_things_more() {
+    let (log, index) = mixed(true, true, false);
+    let mut asked = with_solo("carot the garden hose");
+    asked.scope = vec!["shed".to_owned()];
+    let calls = |request: &Request| {
+        let counting = counted(&index, None);
+        passes(&log, &counting, request);
+        let mut calls = counting.calls.take();
+        calls.sort();
+        calls
+    };
+    let today = calls(&without_solo(&asked));
+    let mut wanted = today.clone();
+    wanted.extend(["holding".to_owned(), "length".to_owned()]);
+    wanted.sort();
+    assert_eq!(calls(&asked), wanted);
+    assert!(today.iter().any(|call| call.starts_with("near:")));
 }

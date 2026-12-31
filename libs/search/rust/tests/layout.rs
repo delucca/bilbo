@@ -11,6 +11,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ("frostem", &["src/analyze/mod.rs"]),
     ("strsim", &["src/typo.rs"]),
     ("xxhash_rust", &["src/chunk.rs"]),
+    ("conversation", &[]),
     ("markdown", &[]),
     ("note", &[]),
     ("session", &[]),
@@ -23,6 +24,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
     ("bilbo_store", &["src/", "tests/"]),
 ];
 const CORE: &[&str] = &[
+    "alone",
     "analyze",
     "bm25",
     "chunk",
