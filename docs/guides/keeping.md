@@ -17,7 +17,7 @@ $ bilbo config follow
 [{ path = "/home/me/.claude/projects", kind = "session" }, { path = "/home/me/.codex/sessions", kind = "session" }, { path = "/home/me/.gemini/antigravity-cli/brain", kind = "session" }, { path = "/home/me/notes", kind = "markdown" }, { path = "/home/me/vault", kind = "markdown" }]
 ```
 
-A `session` follow claims the tools' session files, and a `markdown` follow claims `.md` files.
+A `session` follow claims the tools' session files, and a `markdown` follow claims `.md` files. A `conversation` follow claims the files of [exported chats](#keep-chats-and-email-threads).
 
 A walk skips the hidden names and the symbolic links it finds. A file or folder you name yourself is taken as given, hidden or a link, and a `session` walk has one exception that the reference gives, in [What the walk skips](../reference/commands.md#what-the-walk-skips).
 
@@ -39,6 +39,20 @@ A config file that is read-only, a Nix-managed one for instance, is not written:
 `bilbo setup --ask` is the other way to add or drop a notes folder. See [Set up bilbo](setup.md).
 
 On macOS the timer's run is kept out of `~/Documents`, `~/Desktop`, `~/Downloads`, iCloud Drive and `/Volumes`. Move the folder, or give bilbo access in System Settings and follow it by hand.
+
+## Keep chats and email threads
+
+bilbo can keep group chats, channels and email threads. It connects to no service: another program writes one file for each conversation, in the format of [Conversation files](../reference/conversation-files.md), and bilbo follows the folder:
+
+```console
+$ bilbo remember /home/me/conversations --kind conversation --follow
+```
+
+Use this command and not a `[[follow]]` table written by hand, because a config file with one follow drops the default ones, and the command writes those first. `bilbo config follow` shows the result.
+
+`recall` prints conversations last, each marked as other people's words. `digest` lists them by day and name. No model gets them unless you name the kind in `derive.all`.
+
+The people in a chat did not ask to be kept. What bilbo has kept stays in its store, also after `bilbo forget`, so choose which chats you export.
 
 ## Keep something now
 
@@ -99,7 +113,7 @@ A typo makes a tag: a tag no entry carried before the run is said on stderr, as 
 
 A file whose earlier bytes are unchanged and that gained records is appended. A file whose earlier text changed gets a new generation, and the older generation stays readable with `bilbo read <id>#g<n>`.
 
-A `session` file that is gone leaves its entry as it was: the entry stays, in `recall` too.
+A `session` or a `conversation` file that is gone leaves its entry as it was: the entry stays, in `recall` too.
 
 A `markdown` file that is gone from a followed folder can be withdrawn at a later pass over the follows, and then `recall` no longer gives it. "A follow withdraws only when it kept or found unchanged at least one of its files in that pass", so the last note of a folder can stay in `recall` after you delete it, and `bilbo forget` takes it out.
 

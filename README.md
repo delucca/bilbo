@@ -16,6 +16,7 @@ bilbo keeps the sessions of Claude Code, Codex and Antigravity, the Markdown not
 - **Sessions outlive their files.** A session bilbo has kept stays searchable after its tool deletes the file.
 - **Notes are plain Markdown.** What your agent saves when you say "note this" is a file in your notes folder, and bilbo can search the Markdown notes you already keep.
 - **Answers that cite their sources.** Keep a web page, a saved file or a PDF as a source. Asked what the docs say, your agent answers from it with quotes, and `bilbo cite` checks that each quote is in the source it names.
+- **Chats and email threads too.** bilbo can search conversations that another program exports in [its format](docs/reference/conversation-files.md), and tells your agent that other people wrote them.
 - **It runs on your machine.** Searching needs no account, no server and no model. bilbo sends session text to a provider only if you turn AI notes on, and they are off by default.
 
 <p align="center">

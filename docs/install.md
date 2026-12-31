@@ -104,6 +104,8 @@ Get the new bilbo, then run `bilbo setup` again. From the installer, run the `cu
 
 From the installer, the timers run the new program at once, since it has the same path. From Nix, they run the old program until you run `bilbo setup`, and stop when Nix collects it. In both, each tool keeps the plugin of the version before until you run `bilbo setup`, and the skills are one version behind.
 
+From 1.1 to 1.2 the search index is made again once, because bilbo reads a new kind. Until then `recall` says that the index was made by another bilbo and `digest` lists nothing. Run `bilbo reindex` right after the upgrade, or the next run of the timer does it. Nothing else is asked of you: your settings and what bilbo keeps stay as they are. If you go back to 1.1, `recall` needs the index made again too, and a follow of `conversation` fails there with `unknown kind`.
+
 An agent session that is open during the upgrade keeps the plugin it started with. Start a new one to get the new plugin. Setup deletes no older copy of the plugin, because an open Claude Code session runs its hooks from the copy it started with. `bilbo setup --remove` deletes them.
 
 A unit runs this bilbo by its own path, so a bilbo at another path needs a new `bilbo setup`, and a step that is as it should be is `kept`.

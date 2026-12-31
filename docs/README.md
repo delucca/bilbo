@@ -22,6 +22,7 @@ These pages help you install bilbo, use it with your agent and look up the detai
 
 - [Commands](reference/commands.md): every verb, with its options, output and exit codes
 - [Configuration](reference/configuration.md): the config file, its keys, the folders and the environment variables
+- [Conversation files](reference/conversation-files.md): the format of a chat or an email thread that bilbo can keep
 
 ## Understand
 
