@@ -130,6 +130,7 @@ pub struct Hand<'a> {
     pub chunk: Size,
     pub render: &'a str,
     pub format: Format<'a>,
+    pub held_back: &'a [&'a str],
     pub writer: &'a dyn Fn(&Var, Named<'_>) -> Result<Built, Failure>,
     pub finish: &'a Finish<'a>,
     pub progress: Progress,
@@ -949,6 +950,7 @@ fn look(
             now: SystemTime::now(),
             tags: tags_rules(settings, tags, tags_model),
             summary: summary_rules(settings, summary),
+            held_back: hand.held_back,
         },
         &everything,
         asked,
@@ -1144,7 +1146,7 @@ fn dry(
             }
             State::BelongsToAnother => dry.not_due.belongs += 1,
             State::LabelsNotCurrent => dry.not_due.labels += 1,
-            State::NoInstruction | State::NotNamed => {}
+            State::NoInstruction | State::NotNamed | State::KindNotNamed => {}
         }
     }
     count_by_scope(&mut dry, &section.all.value, &looked.plan);
@@ -1360,6 +1362,9 @@ fn not_sent(
         )),
         State::BelongsToAnother => warning(format!("{text} belongs to another entry")),
         State::NotNamed => warning(format!("{text} is not named by derive.in")),
+        State::KindNotNamed => warning(format!(
+            "{text} is of the kind {kind}, which derive.all does not name"
+        )),
         State::LeftOut => warning(format!("{text} is left out by derive.not_in")),
         State::StillGrowing | State::Covered | State::PassedOver | State::Due => None,
     }

@@ -672,6 +672,31 @@ fn follow_table(path: &std::path::Path) -> String {
 }
 
 #[test]
+fn a_conversation_follow_goes_through_setup_untouched_and_unsaid() {
+    let sandbox = Sandbox::new("setup-conversation-follow");
+    let chats = sandbox.dir.join("chats");
+    fs::create_dir_all(&chats).expect("a folder");
+    let table = follow_table(&chats).replace("markdown", "conversation");
+    sandbox.put(&table);
+    let run = bilbo(sandbox.vars(), &["setup"]);
+    let list = follows_of(&sandbox);
+    assert!(
+        list.contains(&format!(
+            "{{ path = \"{}\", kind = \"conversation\" }}",
+            chats.display()
+        )),
+        "{list}"
+    );
+    assert!(sandbox.text().starts_with(&table), "{}", sandbox.text());
+    assert!(!run.stdout.contains("chats"), "{}", run.stdout);
+    assert!(
+        run.stderr.iter().all(|line| !line.contains("chats")),
+        "{:?}",
+        run.stderr
+    );
+}
+
+#[test]
 fn a_config_that_follows_a_markdown_folder_keeps_it() {
     let sandbox = Sandbox::new("setup-notes-own-folder");
     let mine = sandbox.dir.join("mine");
@@ -3938,11 +3963,11 @@ fn a_kind_derive_refuses_stops_a_persons_run_before_it_asks() {
     for (all, said) in [
         (
             "[\"note\", \"session\"]",
-            "derive.all: 'note' is the kind of the notes derive writes; the kinds are markdown, session",
+            "derive.all: 'note' is the kind of the notes derive writes; the kinds are conversation, markdown, session",
         ),
         (
             "[\"frob\"]",
-            "derive.all: no reader reads the kind 'frob'; the kinds are markdown, session",
+            "derive.all: no reader reads the kind 'frob'; the kinds are conversation, markdown, session",
         ),
     ] {
         let start = format!("derive.all = {all}\n");

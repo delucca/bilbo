@@ -10,6 +10,7 @@ exports_files(
         "dist-workspace.toml",
         "docs/reference/commands.md",
         "docs/reference/configuration.md",
+        "docs/reference/conversation-files.md",
         "docs/reference/timer/bilbo-derive.service",
         "docs/reference/timer/bilbo-derive.timer",
         "docs/reference/timer/bilbo-refresh.service",

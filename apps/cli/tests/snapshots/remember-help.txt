@@ -5,7 +5,7 @@ Usage:
   bilbo remember [<capture> --lines <ranges> | - | --edit]
 
 Options:
-      --kind <kind>      Run markdown or session, not the kind detected
+      --kind <kind>      Skip detection: markdown, session, conversation
       --tag <tag>        Declare this tag for every entry the run keeps
       --follow           Save the target as a follow in the config file
       --edit             Keep a note written in the editor remember.editor names

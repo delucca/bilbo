@@ -17,6 +17,7 @@ pub struct Reading<'a> {
     pub lookup: &'a dyn Fn(&Path) -> Box<dyn Lookup>,
     pub detect: &'a dyn Detect,
     pub apart: &'a [&'static str],
+    pub solo: &'static str,
 }
 
 pub fn of<'a>(
@@ -24,6 +25,7 @@ pub fn of<'a>(
     lookup: &'a dyn Fn(&Path) -> Box<dyn Lookup>,
     detect: &'a dyn Detect,
     apart: &'a [&'static str],
+    solo: &'static str,
 ) -> Reading<'a> {
     Reading {
         readers: indexing.readers,
@@ -33,5 +35,6 @@ pub fn of<'a>(
         lookup,
         detect,
         apart,
+        solo,
     }
 }

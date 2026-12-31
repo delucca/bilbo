@@ -523,7 +523,7 @@ fn a_move_is_not_said_when_the_runs_store_fails_at_the_close() {
         [
             moved_line(&new, ID_A, &old),
             format!(
-                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session",
+                "bilbo: follow {}: unknown kind 'pdf'; kinds: markdown, session, conversation",
                 text(&other.notes())
             ),
             "bilbo: ran the follows again for another bilbo: new 0, appended 0, new generation 0, unchanged 0, refused 0".to_owned(),

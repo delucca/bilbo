@@ -5,7 +5,7 @@ bilbo remember: keep files, a page or a note as entries, and what changed since.
   [36mbilbo remember [[39m[2m<capture>[22m[36m --lines [39m[2m<ranges>[22m[36m | - | --edit][39m
 
 [1mOptions:[22m
-      [1m--kind [22m[2m<kind>[22m      Run markdown or session, not the kind detected
+      [1m--kind [22m[2m<kind>[22m      Skip detection: markdown, session, conversation
       [1m--tag [22m[2m<tag>[22m        Declare this tag for every entry the run keeps
       [1m--follow[22m           Save the target as a follow in the config file
       [1m--edit[22m             Keep a note written in the editor remember.editor names

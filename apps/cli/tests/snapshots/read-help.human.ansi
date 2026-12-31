@@ -15,7 +15,7 @@ bilbo read: print an entry's outline, or its records a page at a time.
   [1mmore: bilbo read ...[22m   the last line: the command for the next page
   [1mend: ...[22m               the last line: nothing is left of what was asked
   [1mcut: ...; more: ...[22m    the last line after a cut record: how to read it whole
-[2mWith no #r: metadata and outline. Only the last line is bilbo's own.[22m
+[2mNo #r: metadata and outline. bilbo's own: the last line, a conversation's first.[22m
 
 [1mExit:[22m
   [1m0[22m  success, also when no record of the range renders

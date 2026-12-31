@@ -27,7 +27,10 @@ const OWN: &str = "bilbo_";
 const ADAPTERS: [(&str, &[&str]); 5] = [
     ("bilbo_llm", &["anthropic", "openai"]),
     ("bilbo_pages", &["htmd", "pdftotext", "ureq"]),
-    ("bilbo_entries", &["markdown", "note", "session"]),
+    (
+        "bilbo_entries",
+        &["conversation", "markdown", "note", "session"],
+    ),
     ("bilbo_search", &["qwen", "tantivy", "whichlang"]),
     (
         "bilbo_setup",

@@ -1241,6 +1241,7 @@ fn recalled() -> bilbo_search::recall::Output {
         scope: None,
         apart: Vec::new(),
         expanded: Vec::new(),
+        corrected: None,
         more: false,
         ended: None,
     }
@@ -1374,6 +1375,7 @@ fn recall_says_what_was_searched_and_that_nothing_matched_on_stderr() {
         scope: None,
         apart: Vec::new(),
         expanded: Vec::new(),
+        corrected: None,
         more: false,
         ended: None,
     };
@@ -3053,6 +3055,7 @@ fn recall_says_nothing_matched_in_both_views() {
         scope: None,
         apart: Vec::new(),
         expanded: Vec::new(),
+        corrected: None,
         more: false,
         ended: None,
     };

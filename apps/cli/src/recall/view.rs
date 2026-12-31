@@ -198,6 +198,7 @@ mod tests {
             skipped: Skipped::default(),
             scope: None,
             expanded: Vec::new(),
+            corrected: None,
             more: false,
             ended: None,
         }

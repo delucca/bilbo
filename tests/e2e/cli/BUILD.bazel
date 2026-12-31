@@ -7,6 +7,7 @@ bilbo_rust_test(
         "cli.rs",
         "cite.rs",
         "config.rs",
+        "conversations.rs",
         "derive.rs",
         "digest.rs",
         "forget.rs",
@@ -23,6 +24,7 @@ bilbo_rust_test(
         "tty.rs",
     ],
     compile_data = [
+        "//libs/entries/rust:conversation_fixtures",
         "//libs/entries/rust:markdown_fixtures",
         "//libs/pages/rust:page_fixtures",
         "//libs/pages/rust:program_fixtures",

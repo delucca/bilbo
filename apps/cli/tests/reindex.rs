@@ -659,7 +659,7 @@ fn the_index_records_the_manifest_it_was_made_with_and_the_stores_cursor() {
             "chunk_overlap 64",
             "analyzer bm25s-en/3",
             "tokenizer qwen3-embedding-0.6b/97b0c614be4d/def76fb08697/raw",
-            "render markdown/1/heading_width=100 session/3 note/1",
+            "render markdown/1/heading_width=100 session/3 note/1 conversation/1",
         ]
     );
     let store = sandbox.store();
@@ -706,7 +706,7 @@ fn the_index_records_the_manifest_it_was_made_with_and_the_stores_cursor() {
     assert!(
         sandbox
             .payload()
-            .contains("\nrender markdown/1/heading_width=40 session/3 note/1\n")
+            .contains("\nrender markdown/1/heading_width=40 session/3 note/1 conversation/1\n")
     );
 }
 
@@ -1994,7 +1994,7 @@ fn an_index_made_before_readers_gave_labels_is_made_again() {
     assert!(
         sandbox
             .payload()
-            .contains("\nrender markdown/1/heading_width=100 session/3 note/1\n")
+            .contains("\nrender markdown/1/heading_width=100 session/3 note/1 conversation/1\n")
     );
 }
 
@@ -2761,7 +2761,7 @@ fn an_index_made_before_the_note_reader_is_made_again_once() {
     assert!(
         sandbox
             .payload()
-            .contains("\nrender markdown/1/heading_width=100 session/3 note/1\n")
+            .contains("\nrender markdown/1/heading_width=100 session/3 note/1 conversation/1\n")
     );
     let once = sandbox.run(&["remember", &sandbox.path("sessions")]);
     assert_eq!(once.code, 0, "{:?}", once.stderr);
@@ -2802,7 +2802,7 @@ fn an_index_made_before_sessions_named_the_folders_they_were_given_is_made_again
     assert!(
         sandbox
             .payload()
-            .contains("\nrender markdown/1/heading_width=100 session/3 note/1\n")
+            .contains("\nrender markdown/1/heading_width=100 session/3 note/1 conversation/1\n")
     );
     let once = sandbox.run(&["remember", &sandbox.path("sessions")]);
     assert_eq!(once.code, 0, "{:?}", once.stderr);

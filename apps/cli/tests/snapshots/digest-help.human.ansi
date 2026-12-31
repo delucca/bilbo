@@ -17,8 +17,8 @@ bilbo digest: answer a session's first prompt with what bilbo keeps on it.
                                ref and day, its folder, and its outline's
                                line or the note's start. A fifth field,
                                note: [2m<text>[22m, is a note derive wrote of it
-  [1msummary: [22m[2m<text>[22m              a row's last field: the summary derive wrote
-                               of its entry, where there is one
+  [2m<ref>[22m[1m [22m[2m<day>[22m[1m [22m[2m<name>[22m           a conversation's row: a name, no instruction
+  [1msummary: [22m[2m<text>[22m              a row's last field: derive's summary of it
   [1mdigest.log[22m                   in the state folder: one line a run
 
 [1mExit:[22m

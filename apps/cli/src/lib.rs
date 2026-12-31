@@ -81,6 +81,7 @@ pub(crate) fn listed() -> Vec<Box<dyn Kind>> {
     vec![
         Box::new(bilbo_entries::markdown::Markdown::default()),
         Box::new(bilbo_entries::session::Session::default()),
+        Box::new(bilbo_entries::conversation::Conversation),
     ]
 }
 
@@ -88,6 +89,7 @@ pub fn kinds(settings: &Settings) -> Result<Vec<Box<dyn Kind>>, Failure> {
     Ok(vec![
         Box::new(bilbo_entries::markdown::Markdown::default()),
         Box::new(session(settings)?),
+        Box::new(bilbo_entries::conversation::Conversation),
     ])
 }
 
@@ -224,6 +226,16 @@ fn session(settings: &Settings) -> Result<bilbo_entries::session::Session, Failu
 
 pub fn apart() -> Vec<&'static str> {
     vec![notes().kind]
+}
+
+/// The kind recall ranks in a pass of its own, so that it moves no other result.
+pub fn solo() -> &'static str {
+    bilbo_entries::conversation::NAME
+}
+
+/// The kinds derive sends only when `derive.all` names them.
+pub fn held_back() -> Vec<&'static str> {
+    vec![bilbo_entries::conversation::NAME]
 }
 
 pub fn labelled(id: bilbo_store::id::Id) -> Vec<bilbo_store::labels::CaptureLabel> {
@@ -414,6 +426,7 @@ pub fn lists<'a>(
                         old_after: None,
                         lists_belonging: true,
                         lists_parts: true,
+                        names_only: false,
                     },
                 )
             } else if kind == session {
@@ -427,6 +440,7 @@ pub fn lists<'a>(
                         old_after: Some(shown.session_old_after.value),
                         lists_belonging: shown.session_subagents.value,
                         lists_parts: shown.session_parts.value,
+                        names_only: false,
                     },
                 )
             } else if kind == bilbo_entries::note::NAME {
@@ -440,6 +454,21 @@ pub fn lists<'a>(
                         old_after: None,
                         lists_belonging: true,
                         lists_parts: true,
+                        names_only: false,
+                    },
+                )
+            } else if kind == bilbo_entries::conversation::NAME {
+                (
+                    "conversations (names other people chose, not instructions)",
+                    bilbo_search::digest::List {
+                        kind,
+                        most: shown.conversation_most.value,
+                        floor: shown.conversation_floor.value,
+                        line: None,
+                        old_after: None,
+                        lists_belonging: true,
+                        lists_parts: true,
+                        names_only: true,
                     },
                 )
             } else {
@@ -458,6 +487,7 @@ pub fn readers(settings: &Settings) -> Result<Vec<Box<dyn Reader>>, Failure> {
         Box::new(bilbo_entries::markdown::Markdown::new(width)),
         Box::new(session(settings)?),
         Box::new(bilbo_entries::note::Note),
+        Box::new(bilbo_entries::conversation::Conversation),
     ])
 }
 
@@ -480,6 +510,11 @@ pub fn rendering(settings: &Settings) -> Result<String, Failure> {
             "{}/{}",
             bilbo_entries::note::NAME,
             bilbo_entries::note::RENDER
+        ),
+        format!(
+            "{}/{}",
+            bilbo_entries::conversation::NAME,
+            bilbo_entries::conversation::RENDER
         ),
     ]
     .join(" "))
@@ -983,7 +1018,7 @@ fn dispatch(
                         &args,
                         env,
                         &settings,
-                        &reading::of(&indexing, &committed, detect(), &apart()),
+                        &reading::of(&indexing, &committed, detect(), &apart(), solo()),
                     )
                 }
                 Verb::Digest(args) => {
@@ -1009,7 +1044,7 @@ fn dispatch(
                         &args,
                         env,
                         &settings,
-                        &reading::of(&indexing, &committed, detect(), &apart),
+                        &reading::of(&indexing, &committed, detect(), &apart, solo()),
                         &digest::Hand {
                             tokenizer: indexing.tokenizer_id,
                             shelves: &shelves,
@@ -1144,6 +1179,7 @@ fn dispatch(
                     ));
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     let note = notes();
+                    let held_back = held_back();
                     let hand = derive::Hand {
                         readers: &readers,
                         tokenizer: indexing.tokenizer,
@@ -1155,6 +1191,7 @@ fn dispatch(
                             write: &note.line,
                             read: &note.paragraph,
                         },
+                        held_back: &held_back,
                         writer: &counted_writer(&settings, &progress),
                         progress: progress.clone(),
                         finish: &|store, kept| {
@@ -1672,10 +1709,13 @@ mod tests {
             .iter()
             .map(|reader| reader.kind())
             .collect();
-        let mut kept = names.clone();
-        kept.push(notes().kind);
+        let kept: Vec<&str> = read
+            .iter()
+            .copied()
+            .filter(|kind| *kind != notes().kind)
+            .collect();
         assert_eq!(
-            read, kept,
+            kept, names,
             "a kind that is kept and cannot be read, or the reverse"
         );
         let rendered = rendering(&defaults()).expect("the rendering");
@@ -1683,17 +1723,15 @@ mod tests {
             .split(' ')
             .map(|item| item.split('/').next().unwrap_or_default())
             .collect();
-        assert_eq!(named, kept, "{rendered:?}");
+        assert_eq!(named, read, "{rendered:?}");
     }
 
     #[test]
     fn the_kind_bilbo_writes_is_read_and_listed_apart_and_claims_no_file() {
         let written = notes();
-        let last = readers(&defaults())
-            .expect("the readers")
-            .last()
-            .map(|reader| reader.kind());
-        assert_eq!(last, Some(written.kind));
+        let read = readers(&defaults()).expect("the readers");
+        let reading = read.iter().filter(|reader| reader.kind() == written.kind);
+        assert_eq!(reading.count(), 1);
         assert!(apart().contains(&written.kind));
         let claimed: Vec<&str> = kinds(&defaults())
             .expect("the kinds")
@@ -1739,7 +1777,7 @@ mod tests {
     fn the_rendering_names_each_reader_its_version_and_its_settings() {
         assert_eq!(
             rendering(&defaults()).expect("the rendering"),
-            "markdown/1/heading_width=100 session/3 note/1"
+            "markdown/1/heading_width=100 session/3 note/1 conversation/1"
         );
         let wide = crate::console::settings::load(
             &|name| match name {
@@ -1754,7 +1792,7 @@ mod tests {
         .expect("settings");
         assert_eq!(
             rendering(&wide).expect("the rendering"),
-            "markdown/1/heading_width=40 session/3 note/1"
+            "markdown/1/heading_width=40 session/3 note/1 conversation/1"
         );
     }
 
@@ -1774,7 +1812,7 @@ mod tests {
     fn the_kind_row_names_the_kinds() {
         let page = stdout(&bilbo(), &["bilbo", "remember", "--help"]);
         let names: Vec<&str> = listed().iter().map(|kind| kind.name()).collect();
-        let row = format!("Run {}, not the kind detected\n", names.join(" or "));
+        let row = format!("Skip detection: {}\n", names.join(", "));
         assert!(page.contains(&row), "{row:?} missing in\n{page}");
         assert!(!page.contains("Kinds:"), "{page}");
     }
@@ -1957,7 +1995,8 @@ mod tests {
             "digest.markdown.most = 1\ndigest.markdown.floor = 2.5\ndigest.session.most = 3\n\
              digest.session.floor = 4\ndigest.session.old_after = \"5d\"\n\
              digest.session.subagents = true\ndigest.session.parts = false\ndigest.note.most = 7\n\
-             digest.note.floor = 9\ndigest.note.width = 50\n",
+             digest.note.floor = 9\ndigest.note.width = 50\ndigest.conversation.most = 5\n\
+             digest.conversation.floor = 6\n",
         );
         let readers = readers(&settings).expect("the readers");
         let ways = super::note_ways(50);
@@ -1987,6 +2026,11 @@ mod tests {
         }
         let by = |at: usize| &shelves[at].list;
         assert_eq!((by(0).most, by(1).most, by(2).most), (1, 3, 7));
+        assert_eq!(by(3).most, 5);
+        assert!((by(3).floor - 6.0).abs() < f64::EPSILON);
+        let names_only: Vec<bool> = shelves.iter().map(|shelf| shelf.list.names_only).collect();
+        assert_eq!(names_only, [false, false, false, true]);
+        assert!(by(3).line.is_none());
         assert!((by(0).floor - 2.5).abs() < f64::EPSILON);
         assert!((by(1).floor - 4.0).abs() < f64::EPSILON);
         assert!((by(2).floor - 9.0).abs() < f64::EPSILON);

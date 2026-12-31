@@ -100,7 +100,7 @@ pub struct Args {
 
 pub fn kind_row(kinds: &[Box<dyn Kind>]) -> String {
     let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
-    format!("Run {}, not the kind detected", names.join(" or "))
+    format!("Skip detection: {}", names.join(", "))
 }
 
 pub const PAGE: &str = "\

@@ -58,7 +58,9 @@ pub fn shown(output: &Output, budget: Option<Budget>, view: &View) -> String {
 
 /// `budget` is the one a flag gave: the next command carries it.
 fn render(output: &Output, budget: Option<Budget>, show: &Show<'_>) -> String {
-    let mut text = String::new();
+    let mut text = output
+        .caution
+        .map_or_else(String::new, |said| show.painted(Style::Note, said) + "\n");
     let outline = match &output.body {
         Body::Outline { about, lines } => {
             if let Some(about) = about {
@@ -166,7 +168,8 @@ fn cut_part(output: &Output, block: &Block, show: &Show<'_>) -> Option<String> {
     ))
 }
 
-/// The one line that is bilbo's own: a record's text can look like anything above it.
+/// The one line below the records that is bilbo's own: a record's text can look like anything above
+/// it.
 fn trailer(output: &Output, outline: bool, budget: Option<Budget>, show: &Show<'_>) -> String {
     let cut = match &output.body {
         Body::Page(blocks) => blocks
@@ -246,6 +249,7 @@ mod tests {
             asked,
             body,
             more,
+            caution: None,
         }
     }
 
