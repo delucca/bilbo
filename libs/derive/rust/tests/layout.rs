@@ -13,6 +13,7 @@ const PLACEMENT: &[(&str, &[&str])] = &[
             "tests/acceptance/",
         ],
     ),
+    ("conversation", &[]),
     ("markdown", &[]),
     ("session", &[]),
     ("note", &[]),

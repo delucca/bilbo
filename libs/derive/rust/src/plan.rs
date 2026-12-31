@@ -68,6 +68,7 @@ pub enum State {
     NoInstruction,
     BelongsToAnother,
     NotNamed,
+    KindNotNamed,
     LeftOut,
     StillGrowing,
     Covered,
@@ -83,6 +84,7 @@ impl State {
             State::NoInstruction => "no instruction",
             State::BelongsToAnother => "belongs to another",
             State::NotNamed => "not named",
+            State::KindNotNamed => "kind not named",
             State::LeftOut => "left out",
             State::StillGrowing => "still growing",
             State::Covered => "covered",
@@ -213,6 +215,8 @@ pub struct Rules<'a> {
     pub now: SystemTime,
     pub tags: Option<tags::Rules<'a>>,
     pub summary: Option<summary::Rules<'a>>,
+    /// Kinds sent only when `derive.all` names them.
+    pub held_back: &'a [&'a str],
 }
 
 impl fmt::Debug for Ports<'_> {
@@ -231,6 +235,7 @@ impl fmt::Debug for Rules<'_> {
             .field("model", &self.model)
             .field("redo", &self.redo)
             .field("now", &self.now)
+            .field("held_back", &self.held_back)
             .finish_non_exhaustive()
     }
 }
@@ -581,19 +586,29 @@ impl Gate<'_> {
             .then_some(State::LabelsNotCurrent)
     }
 
+    fn all_names(&self, kind: &str) -> bool {
+        self.rules
+            .section
+            .all
+            .value
+            .iter()
+            .any(|named| named == kind)
+    }
+
+    /// A kind held back is not sent for being named any other way.
+    fn held(&self, kind: &str) -> Option<State> {
+        (self.rules.held_back.contains(&kind) && !self.all_names(kind))
+            .then_some(State::KindNotNamed)
+    }
+
     fn rest(&self, belongs: bool, kind: &str) -> Result<Option<State>, Error> {
         let id = self.id;
+        if let Some(state) = self.held(kind) {
+            return Ok(Some(state));
+        }
         Ok(if belongs {
             Some(State::BelongsToAnother)
-        } else if !self.standings.named.contains(&id)
-            && !self
-                .rules
-                .section
-                .all
-                .value
-                .iter()
-                .any(|named| named == kind)
-        {
+        } else if !self.standings.named.contains(&id) && !self.all_names(kind) {
             Some(State::NotNamed)
         } else if self.standings.left_out.contains(&id) {
             Some(State::LeftOut)
@@ -627,13 +642,19 @@ fn judge(
     let Some(parent) = Parent::of(ports.entries, id)? else {
         return Ok(None);
     };
-    if !rules.section.all.value.is_empty()
-        && (standings.named.contains(&id) || rules.section.all.value.contains(&parent.kind))
+    let held = gate.held(&parent.kind);
+    if held.is_none()
+        && !rules.section.all.value.is_empty()
+        && (standings.named.contains(&id) || gate.all_names(&parent.kind))
     {
         counted.named += 1;
         if standings.left_out.contains(&id) {
             counted.left_out += 1;
         }
+    }
+    // Before the instruction is looked for, so that a kind held back is not said to lack one.
+    if let Some(state) = held {
+        return Ok(Some(Judged::plain(Found::State(state))));
     }
     let instruction = rules
         .instructions
