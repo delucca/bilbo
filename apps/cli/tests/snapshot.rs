@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+mod look;
 mod outside;
 
 use bilbo_cli::console::env::Env;

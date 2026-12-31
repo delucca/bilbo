@@ -32,6 +32,9 @@ use bilbo_store::labels::{CaptureLabel, Labels, Tags};
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
+use crate::notes;
+use crate::scratch::scratch_dir;
+
 const SESSIONS: [(&str, &[u8]); 4] = [
     (
         "claude/p/8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b.jsonl",
@@ -75,14 +78,10 @@ const QUERIES: [&str; 5] = [
 ];
 const WAIT: Duration = Duration::from_secs(20);
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Loading the tokenizer costs a second in a test build: the tests that are not about the loader
-/// share one for the whole binary.
+/// share one.
 static QWEN: LazyLock<bilbo_search::qwen::Qwen> =
     LazyLock::new(|| bilbo_search::qwen::Qwen::load().expect("the tokenizer"));
-
-mod notes;
 
 const WORKERS: &str = "2";
 
@@ -152,14 +151,6 @@ fn tune(mut indexing: Indexing<'_>) -> Indexing<'_> {
     indexing
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "Bazel gives each test its scratch folder in TEST_TMPDIR"
-)]
-fn base() -> PathBuf {
-    std::env::var_os("TEST_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from)
-}
-
 struct Run {
     code: u8,
     stdout: String,
@@ -179,11 +170,7 @@ impl Drop for Sandbox {
 
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
-        let dir = base().canonicalize().expect("a scratch base").join(format!(
-            "{test}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = scratch_dir(test);
         for folder in ["home", "config", "sessions", "notes"] {
             fs::create_dir_all(dir.join(folder)).expect("create scratch");
         }

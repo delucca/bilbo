@@ -24,14 +24,12 @@ use bilbo_search::rank::{Query, Ranker};
 use bilbo_store::id::Id;
 use bilbo_store::segments::{Options, Store};
 
-mod note_line;
-mod notes;
-mod runner;
-mod sandbox;
-mod scratch;
-mod summaries;
-
-use runner::{Run, Sandbox};
+use crate::note_line;
+use crate::notes;
+use crate::runner::{self, Run};
+use crate::sandbox;
+use crate::scratch;
+use crate::summaries;
 
 const CLAUDE: &str = "8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b";
 const CLAUDE_BYTES: &[u8] = include_bytes!(
@@ -92,6 +90,16 @@ fn tune_failing(mut indexing: Indexing<'_>) -> Indexing<'_> {
 fn tune(mut indexing: Indexing<'_>) -> Indexing<'_> {
     indexing.tokenizer = &runner::shared_tokenizer;
     indexing
+}
+
+struct Sandbox {
+    dir: PathBuf,
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
 }
 
 impl Sandbox {

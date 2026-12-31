@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+use crate::outside;
+
 const MARKS: [char; 6] = ['■', '▲', '◆', '◇', '○', '●'];
 const RAIL_GLYPHS: [char; 4] = ['◈', '◉', '◼', '◻'];
 const VERBS: [&str; 12] = [
@@ -33,8 +35,6 @@ enum Family {
     Records,
     Mixed,
 }
-
-mod outside;
 
 struct Baseline {
     name: &'static str,

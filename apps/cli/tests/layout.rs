@@ -1027,6 +1027,37 @@ fn an_adapter_module_is_named_only_by_lib_rs_and_the_index_test() {
 }
 
 #[test]
+fn every_test_file_is_in_a_test_program() {
+    let tests = src().parent().expect("src/ has a parent").join("tests");
+    let mut files = BTreeMap::new();
+    walk(&tests, &tests, &mut files);
+    let manifest = include_str!("../Cargo.toml");
+    let named = |rel: &str| manifest.contains(&format!("path = \"tests/{rel}\""));
+    let declared: BTreeSet<&str> = files
+        .iter()
+        .filter(|(rel, _)| named(rel))
+        .flat_map(|(_, text)| text.lines())
+        .filter_map(|line| line.strip_prefix("mod ")?.strip_suffix(';'))
+        .collect();
+    assert!(
+        declared.contains("layout"),
+        "the scan no longer sees what tests/main.rs declares"
+    );
+    let left: Vec<&String> = files
+        .keys()
+        .filter(|rel| !named(rel))
+        .filter(|rel| {
+            let module = rel.split('/').next().expect("a path has a first part");
+            !declared.contains(module.trim_end_matches(".rs"))
+        })
+        .collect();
+    assert!(
+        left.is_empty(),
+        "no test program holds {left:?}: declare it in tests/main.rs"
+    );
+}
+
+#[test]
 fn escape_codes_live_only_in_the_theme() {
     let report = real();
     assert_clean(report, Rule::Escape);

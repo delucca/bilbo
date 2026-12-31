@@ -21,17 +21,11 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
-mod keeping;
-mod readers;
-mod sandbox;
-mod scratch;
-mod stores;
-
-use keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
-use readers::{Asked, Breaking};
-use sandbox::{Run, run, run_as, run_reading, write};
-use scratch::{scratch_dir, vars};
-use stores::{backdate, layout};
+use crate::keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
+use crate::readers::{Asked, Breaking};
+use crate::sandbox::{Run, run, run_as, run_reading, write};
+use crate::scratch::{scratch_dir, vars};
+use crate::stores::{backdate, layout};
 
 const WAIT: Duration = Duration::from_secs(10);
 

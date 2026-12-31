@@ -23,6 +23,7 @@ Acceptance provides primary feature coverage with fakes: no real disk or running
 ## Declare and write tests
 
 - Each layer folder gets a Bazel target. Rust non-unit component layers share `tests/` with separate targets/source sets.
+- `apps/cli/tests/` is linked as few programs: `main.rs` (`//apps/cli:integration`, integration) declares the integration files as modules, and `snapshot.rs` (`//apps/cli:snapshot`) holds `look.rs` as one. `derive.rs`, `plugin.rs`, `recall.rs` and `timer.rs` start processes and are programs of their own. `autotests` is off, so each program is a `[[test]]` of `apps/cli/Cargo.toml` and a Bazel target; the layout test fails for a file that no program holds. One file's tests run with `--test_arg=remember::` on `//apps/cli:integration`, or `cargo test -p bilbo-cli --test integration remember::`.
 - Declare through `bilbo_rust_test(layer = ...)` from `tools/bazel/rust.bzl` for Rust; it owns tags and size. A Rust unit target passes its library target through `crate` (`":rust"` under `libs/`); snapshot and e2e targets pass `srcs`.
 - Name acceptance tests by feature, with parameterized example tables; no spec IDs.
 - Compare snapshots with approved baselines. Prefer text, including substantial Rust output deserving review. Rust snapshots are plain files under the crate's `tests/snapshots/`, listed in the target's `compile_data` and compared with `include_str!`; no snapshot library.
@@ -33,7 +34,7 @@ Keep e2e to a few smoke flows:
 
 - **CLI:** real `bilbo`, isolated temporary directory; assert stdout, exit code, files, relevant stderr. A screen bilbo shows a person is answered at a pty the test opens, with each key typed as its bytes, and compared through `tools/rust/screen`'s replay of what the terminal got (tests/e2e/cli/tty.rs).
 
-The CLI e2e target, `//libs/store/rust:unit` and `//libs/search/rust:unit` are `size = "medium"` whatever their layer says, all sized for a full parallel run (the store's unit tests take 8 s alone and up to 40 s beside the rest; search's, which load the tokenizer, 4 s alone, up to 30 s beside the rest and 51 s with two other builds running). The e2e target runs the real binary, which loads the tokenizer in every indexing run and cannot share one, so it takes about 33 s alone and about 67 s beside the rest of the suite, past the 60 s of `small`. `apps/cli/tests/reindex.rs` loads one tokenizer for the whole binary and asks for two workers, for the same reason.
+The CLI e2e target, `//libs/store/rust:unit` and `//libs/search/rust:unit` are `size = "medium"` whatever their layer says, all sized for a full parallel run (the store's unit tests take 8 s alone and up to 40 s beside the rest; search's, which load the tokenizer, 4 s alone, up to 30 s beside the rest and 51 s with two other builds running). The e2e target runs the real binary, which loads the tokenizer in every indexing run and cannot share one, so it takes about 33 s alone and about 67 s beside the rest of the suite, past the 60 s of `small`. `apps/cli/tests/reindex.rs` loads one tokenizer for all its tests and asks for two workers, for the same reason. `//apps/cli:integration` is `size = "large"` and `//apps/cli:snapshot` `size = "medium"`, since each runs several files in one process.
 
 ## Run tests
 

@@ -10,15 +10,13 @@ use std::sync::{Arc, Mutex};
 use bilbo_cli::console::env::{Env, Who};
 use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings;
+use bilbo_cli::console::terminal::Terminal;
 use bilbo_cli::console::view::View;
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::Store;
 
-mod scratch;
-mod scripted;
-
-use bilbo_cli::console::terminal::Terminal;
-use scripted::{Item, Scripted, keys};
+use crate::scratch;
+use crate::scripted::{Item, Scripted, keys};
 
 struct Run {
     code: u8,

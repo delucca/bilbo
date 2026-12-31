@@ -4,7 +4,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bilbo_cli::console::env::{Env, Who};
@@ -18,9 +17,10 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Tag};
 use bilbo_store::segments::{Options, Store};
 
-mod note_line;
-mod notes;
-mod summaries;
+use crate::note_line;
+use crate::notes;
+use crate::scratch::scratch_dir;
+use crate::summaries;
 
 const CLAUDE: &str = "8f2b6d4e-1a3c-4e5f-9b7a-2c4d6e8f0a1b";
 const OLDER: &str = "5c3a9e1f-0b7d-4c2e-9a41-7f2d8e6b1c03";
@@ -92,11 +92,9 @@ const NOTES: [(&str, &[u8]); 4] = [
 ];
 const SECTIONS: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DG";
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
 #[expect(
     clippy::disallowed_methods,
-    reason = "Bazel names a test's scratch folder, and the done check its store, in the environment"
+    reason = "the done check names its store in the environment"
 )]
 fn var(name: &str) -> Option<OsString> {
     std::env::var_os(name)
@@ -195,12 +193,7 @@ struct Scratch {
 
 impl Scratch {
     fn new(test: &str) -> Scratch {
-        let base = var("TEST_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from);
-        let dir = base.canonicalize().expect("a scratch base").join(format!(
-            "{test}-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ));
+        let dir = scratch_dir(test);
         fs::create_dir_all(dir.join("home")).expect("home");
         fs::create_dir_all(dir.join("config")).expect("config");
         fs::write(dir.join("config/config.toml"), "").expect("an empty config file");
