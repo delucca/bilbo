@@ -1045,8 +1045,11 @@ fn every_test_file_is_in_a_test_program() {
     );
     let left: Vec<&String> = files
         .keys()
-        .filter(|rel| !rel.contains('/') && !named(rel))
-        .filter(|rel| !declared.contains(rel.trim_end_matches(".rs")))
+        .filter(|rel| !named(rel))
+        .filter(|rel| {
+            let module = rel.split('/').next().expect("a path has a first part");
+            !declared.contains(module.trim_end_matches(".rs"))
+        })
         .collect();
     assert!(
         left.is_empty(),
