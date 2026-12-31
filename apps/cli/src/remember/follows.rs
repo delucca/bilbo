@@ -44,9 +44,10 @@ pub struct Round<'a> {
     pub labelled: &'a Labelled<'a>,
     /// What the rules look at a kept entry's file through.
     pub files: &'a dyn Files,
+    /// The config file lists no follow, so `follows` are the default ones.
+    pub defaults: bool,
 }
 
-/// What a pass did.
 #[derive(Default)]
 pub struct Kept {
     pub outputs: Vec<Output>,
@@ -154,7 +155,7 @@ pub fn run(
         return Ok(stopped(
             &kept.outputs,
             diagnostics,
-            &Failure::Refused(sanitize(&error.to_string())),
+            &Failure::Refused(sanitize(&excluded::stopped_by(&error, round.defaults))),
             false,
         ));
     }
@@ -245,7 +246,9 @@ pub fn close(
                             progress.fatal = updated.fatal;
                         }
                     }
-                    Err(error) => again_failed(&error, &kept.outputs, &mut closing),
+                    Err(error) => {
+                        again_failed(&error, round.defaults, &kept.outputs, &mut closing);
+                    }
                 }
             }
             Err(error) => {
@@ -281,12 +284,24 @@ fn keeping(progress: &Showing, pass: &Pass<'_>) {
     progress.phase(|| format!("keeping {}", count(pass.claimed(), "file", "files")));
 }
 
-fn again_failed(error: &remember::Error, outputs: &[Output], closing: &mut Closing) {
+fn again_failed(
+    error: &remember::Error,
+    defaults: bool,
+    outputs: &[Output],
+    closing: &mut Closing,
+) {
     closing.messages.extend(for_person(refusals(outputs)));
     closing
         .messages
-        .push(Message::error(sanitize(&error.to_string())));
-    closing.failed = true;
+        .push(Message::error(sanitize(&excluded::stopped_by(
+            error, defaults,
+        ))));
+    // A contradiction stops that pass before it writes: the store is sound, and what the verb itself
+    // did stands.
+    match error {
+        remember::Error::Contradiction { .. } => closing.refused = true,
+        _ => closing.failed = true,
+    }
 }
 
 fn again_line(totals: &view::Totals) -> Message {

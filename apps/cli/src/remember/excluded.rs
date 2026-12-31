@@ -74,6 +74,19 @@ fn forgot_one(left: &Left) -> Message {
     }
 }
 
+/// Why a pass wrote nothing. The person has no line of a default follow to take out.
+pub fn stopped_by(error: &remember::Error, defaults: bool) -> String {
+    match error {
+        remember::Error::Contradiction { rule, follow } if defaults => format!(
+            "exclude names the path {}, which is or holds the default follow {}: declare your \
+             follows with a [[follow]] list in the config, which replaces the default ones",
+            rule.display(),
+            follow.display()
+        ),
+        _ => error.to_string(),
+    }
+}
+
 pub fn unread(entries: &[(Id, StoreError)]) -> Vec<Message> {
     entries
         .iter()

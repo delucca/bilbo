@@ -1731,6 +1731,7 @@ mod saving {
             config,
             read,
             table: &|follow| format!("[[follow]]\npath = \"{}\"\n", follow.path.display()),
+            ruled: &bilbo_cli::remember::save::ruled,
             verify,
             replace: &bilbo_settings::edit::replace,
             reread: &bilbo_settings::edit::read_regular,
@@ -4346,4 +4347,54 @@ fn a_default_config_that_links_to_a_key_slot_stops_a_persons_run_with_no_keys_fo
     );
     assert_eq!(terminal.opens(), 0);
     assert!(!slot.parent().expect("keys").exists());
+}
+
+#[test]
+fn setup_does_not_write_a_follow_a_rule_names() {
+    use bilbo_cli::setup::answers::{Planned, Read};
+    use bilbo_cli::setup::landing::Stopped;
+    let sandbox = Sandbox::new("setup-save-ruled");
+    let config = sandbox.file();
+    let home = sandbox.dir.join("home");
+    let private = home.join("private");
+    let text = format!("exclude = [{{ path = \"{}\" }}]\n", private.display());
+    sandbox.put(&text);
+    let read = Read {
+        present: true,
+        bytes: text.clone().into_bytes(),
+    };
+    let now = saving::now(&home);
+    let mut answers = saving::answers();
+    answers.follow = Planned {
+        owed: true,
+        // No kind: this module's table writes none.
+        list: vec![bilbo_entries::follows::Follow {
+            path: private.clone(),
+            kind: None,
+        }],
+        ..Planned::default()
+    };
+
+    let wiring = saving::Wiring::new(&sandbox.dir);
+    let refused = bilbo_cli::setup::answers::save(&saving::request(
+        &now,
+        &answers,
+        &config,
+        &read,
+        &wiring,
+        &|_| Ok(()),
+    ));
+
+    let Err(Stopped::Refused(refusal)) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        refusal.reason,
+        format!(
+            "exclude names the path {}, which is or holds {}: take one of the two out of the config",
+            private.display(),
+            private.display()
+        )
+    );
+    assert_eq!(sandbox.text(), text);
 }

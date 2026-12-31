@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bilbo_derive::keys::{ALL, ENABLED};
+use bilbo_entries::exclude::Rule;
 use bilbo_entries::follows::Follow;
 use bilbo_llm::keys::PROVIDER;
 use bilbo_llm::model::Way;
@@ -138,6 +139,9 @@ pub struct Answers {
 }
 
 pub type Verify<'a> = dyn Fn(&Settings) -> Result<(), Failure> + 'a;
+
+/// Why a follow of a folder is not written under these rules.
+pub type Ruled<'a> = dyn Fn(&[Rule], &Path) -> Option<String> + 'a;
 pub type Vars<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 pub type Reread<'a> = dyn Fn(&Path) -> io::Result<Vec<u8>> + 'a;
 pub type Replace<'a> = dyn Fn(&Path, &[u8]) -> io::Result<Option<String>> + 'a;
@@ -156,6 +160,7 @@ pub struct Request<'a> {
     pub config: &'a Path,
     pub read: &'a Read,
     pub table: &'a dyn Fn(&Follow) -> String,
+    pub ruled: &'a Ruled<'a>,
     pub verify: &'a Verify<'a>,
     pub replace: &'a Replace<'a>,
     pub reread: &'a Reread<'a>,
@@ -653,6 +658,15 @@ fn ready(request: &Request<'_>, built: &Built, bytes: &[u8]) -> Result<(), Stopp
     if seen.follow.value != built.planned {
         return Err(refuse(format!("{LIST}: {}", edit::Failed::Changed)));
     }
+    for follow in &built.planned {
+        if !request.now.list.contains(follow)
+            && let Some(reason) = (request.ruled)(&seen.exclude.value, &follow.path)
+        {
+            return Err(refuse(format!(
+                "{reason}: take one of the two out of the config"
+            )));
+        }
+    }
     (request.verify)(&seen).map_err(Stopped::Failed)
 }
 
@@ -995,6 +1009,7 @@ mod tests {
             config,
             read: &read,
             table: &crate::remember::save::table,
+            ruled: &crate::remember::save::ruled,
             verify: &|_| Ok(()),
             replace: &bilbo_settings::edit::replace,
             reread: &bilbo_settings::edit::read_regular,
@@ -2458,6 +2473,7 @@ mod tests {
             config,
             read: &read,
             table: &crate::remember::save::table,
+            ruled: &crate::remember::save::ruled,
             verify: &|_| Ok(()),
             replace: &bilbo_settings::edit::replace,
             reread: &bilbo_settings::edit::read_regular,
