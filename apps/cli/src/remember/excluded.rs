@@ -17,7 +17,6 @@ pub fn unfound(rules: &Rules) -> Vec<Message> {
         .collect()
 }
 
-/// One line for each rule, so a large folder does not fill the screen.
 pub fn excluded(outputs: &[Output]) -> Vec<Message> {
     let mut rules: Vec<(&str, &Path, u64)> = Vec::new();
     for item in outputs.iter().flat_map(|output| &output.items) {
@@ -72,7 +71,6 @@ fn forgot_one(left: &Left) -> Message {
     }
 }
 
-/// Why a pass wrote nothing. The person has no line of a default follow to take out.
 pub fn stopped_by(error: &remember::Error, defaults: bool) -> String {
     match error {
         remember::Error::Contradiction { rule, follow } if defaults => format!(

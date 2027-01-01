@@ -117,7 +117,6 @@ impl Output {
                 .iter()
                 .map(|(path, reason)| Item {
                     path: path.clone(),
-                    // What a path rule names was never to be read, so not reading it is no fault.
                     outcome: match plan.rules.path(path) {
                         Verdict::Excluded(why) => Outcome::Excluded(why),
                         _ => Outcome::Refused(reason.clone()),
@@ -167,25 +166,12 @@ pub struct Tally {
 
 #[derive(Debug)]
 pub enum Error {
-    UnknownKind {
-        name: String,
-        known: Vec<String>,
-    },
-    SeveralKinds {
-        target: PathBuf,
-        names: Vec<String>,
-    },
-    Target {
-        path: PathBuf,
-        fault: Fault,
-    },
+    UnknownKind { name: String, known: Vec<String> },
+    SeveralKinds { target: PathBuf, names: Vec<String> },
+    Target { path: PathBuf, fault: Fault },
     Store(StoreError),
     Forget(forget::Error),
-    /// A pass would forget all a follow keeps, and keep none of it.
-    Contradiction {
-        rule: PathBuf,
-        follow: PathBuf,
-    },
+    Contradiction { rule: PathBuf, follow: PathBuf },
 }
 
 pub fn plan<'k>(
@@ -577,7 +563,6 @@ fn look(
         }));
     }
     let same = stamped(entry.head, stamp);
-    // A rule written since the file was kept can name a file its stamp would skip.
     if let Some(head) = same
         && !entry.rules.reads(kind)
     {
@@ -607,7 +592,6 @@ fn look(
         Verdict::Clear => {}
         Verdict::Excluded(why) => return Ok(Step::Done(Done::Excluded(why))),
         Verdict::Untold(why) => {
-            // A note renamed and not judged must not be taken for gone at its old path.
             trail.carried = kind.propose(claim, records, &|_| None).id;
             let mut reason = format!("exclude cannot be judged: {why}");
             if let Some(head) = entry.head {
@@ -761,12 +745,10 @@ fn listed<'l>(
     Ok(slot.get_or_insert_default())
 }
 
-/// The entry of a file that is as it was when bilbo kept it.
 pub(crate) fn stamped(head: Option<&Head>, stamp: Option<Stamp>) -> Option<&Head> {
     head.filter(|head| stamp.is_some() && head.stamp == stamp)
 }
 
-/// The forgotten entry whose file is as it was, so it is not read back.
 pub(crate) fn unread_forgotten(
     slot: &mut Option<Vec<Forgotten>>,
     label: &CaptureLabel,

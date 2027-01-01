@@ -7,7 +7,6 @@ use bilbo_store::labels::Tag;
 
 use crate::fakes::{NOW, Script, World, answer, at};
 
-/// Notes, tags and a summary all on.
 fn everything() -> World {
     let mut world = World::new();
     let mut tagged = tags::keys::defaults();
@@ -33,7 +32,6 @@ fn state_of(plan: &Plan, entry: Id) -> State {
         .expect("a state")
 }
 
-/// A writer that answers every kind of call.
 fn answering() -> Script {
     Script::new().always(|prompt, _| {
         if prompt.instruction == summary::instruction::text() {

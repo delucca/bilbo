@@ -568,7 +568,6 @@ fn ruled_path(value: &Value<'_>) -> Result<PathBuf, Error> {
     {
         return Err(value.refused("holds * or ?: a rule names a file or a folder, not a pattern"));
     }
-    // As written and as the disk spells it, since a link can lead a rule to the home folder.
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if folder::home(&|name| value.var(name))
         .is_ok_and(|home| home.starts_with(&path) || real(&home).starts_with(real(&path)))

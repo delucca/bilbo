@@ -128,9 +128,7 @@ pub fn keep_into(
     Ok(())
 }
 
-/// Whether the walk showed a file, one left out included.
 fn kept_a_file(plan: &Plan<'_>, output: &Output) -> bool {
-    // `Output::unkept` puts first what the walk could not read, and none of it is a file it showed.
     output
         .items
         .iter()

@@ -1,5 +1,3 @@
-//! A pass forgets what a rule now names, before it keeps anything.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -22,14 +20,12 @@ pub struct Left {
     pub id: Id,
     pub held: Option<Generation>,
     pub with: u64,
-    /// Whether a file is still at `path`.
     pub file: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct Swept {
     pub left: Vec<Left>,
-    /// Entries the store could not give, which no rule was asked of.
     pub unread: Vec<(Id, StoreError)>,
 }
 
@@ -38,7 +34,6 @@ struct Found {
     why: Option<String>,
 }
 
-/// A rule that names a follow's folder, or one above it.
 fn contradiction(rules: &Rules, planned: &[Planned<'_>]) -> Option<Error> {
     planned.iter().find_map(|planned| {
         let (follow, target) = match planned {
@@ -89,7 +84,6 @@ pub fn sweep<S: Entries + Labels>(
         let Some(one) = found.get_mut(&id) else {
             continue;
         };
-        // Forgotten already, and something of it is left: its text says whether a rule names it.
         if one.why.is_none() {
             match entry(rules, kinds, files, store, id, &one.label) {
                 Ok(Verdict::Excluded(why)) => one.why = Some(why),
@@ -143,9 +137,6 @@ pub fn sweep<S: Entries + Labels>(
     Ok(swept)
 }
 
-/// Of the entries a rule names by the file at their label, those this pass must not forget: that
-/// file is another note's when the walk can move the entry to a file that holds its `id`. One the
-/// store cannot give is left too.
 fn spared(
     rules: &Rules,
     kinds: &[Box<dyn Kind>],
@@ -183,8 +174,6 @@ fn spared(
     Ok(spared)
 }
 
-/// The meta of an entry whose kept text gives its own `id`, so a file that holds it can take it. A
-/// session's never does, so no session file is read for one.
 fn own_id(
     kinds: &[Box<dyn Kind>],
     entries: &dyn Entries,
@@ -206,7 +195,6 @@ fn own_id(
         .then_some(meta))
 }
 
-/// The claimed files no rule excludes, under the `id` each one gives.
 type Carriers<'k> = BTreeMap<Id, Vec<(&'k dyn Kind, PathBuf)>>;
 
 fn carried<'k>(
@@ -242,8 +230,6 @@ fn carried<'k>(
             else {
                 continue;
             };
-            // A file the walk would pass over by its stamp is as it was, and has taken no note. Under
-            // a field rule the walk reads it all the same: two notes of one size and time can swap.
             let head = entries.by_capture(&label)?;
             let stamp = files.stamp(file).ok();
             if (!rules.reads(kind) && stamped(head.as_ref(), stamp).is_some())
@@ -268,8 +254,6 @@ fn carried<'k>(
     Ok(carriers)
 }
 
-/// `None`: no rule names the entry. `Some(None)`: it is forgotten already and is not read again,
-/// but something of it may be left.
 fn first_look(
     rules: &Rules,
     kinds: &[Box<dyn Kind>],

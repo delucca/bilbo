@@ -7298,8 +7298,6 @@ fn derive_sends_nothing_of_an_excluded_entry_before_any_pass_ran() {
     const MARKED: &[u8] =
         b"---\nsensitivity: restricted\n---\n\n# Garden\n\nThe tarragon is by the shed.\n";
     let _alone = alone();
-    // Each case is one question a pass has not asked yet: of the path, of a file that is gone, of the
-    // file as it is now, and of the text that was kept.
     for case in ["named", "moved", "marked", "unmarked"] {
         let sandbox = Sandbox::new(&format!("derive-excluded-{case}"));
         let kept = if case == "unmarked" { MARKED } else { PLAIN };

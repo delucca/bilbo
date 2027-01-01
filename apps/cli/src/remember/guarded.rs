@@ -1,6 +1,3 @@
-//! The disk as a run may look at it on a guess: a path the system keeps apps out of is left alone,
-//! since a look there puts a prompt on the screen. A follow is not a guess: the person named it.
-
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,7 +9,6 @@ use bilbo_store::entries::Stamp;
 use super::disk::Disk;
 
 pub struct Guarded {
-    /// Each as written and as the disk spells it.
     follows: Vec<PathBuf>,
     guards: Box<dyn Fn(&Path) -> bool>,
 }

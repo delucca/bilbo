@@ -55,7 +55,6 @@ fn follow(path: &str) -> Follow {
     }
 }
 
-/// A pass as the program runs it: the sweep, then each follow.
 fn pass(
     rules: &Rules,
     files: &dyn Files,
@@ -356,7 +355,6 @@ fn a_file_that_cannot_be_read_forgets_nothing_and_is_kept_again_untouched() {
     assert_eq!(store.writes.len(), written);
 }
 
-/// A kept entry, its subagent and the notes written of it.
 fn family(store: &mut FakeEntries) -> (Memory, Id, Id, Id) {
     let files = Memory::new()
         .file("/t/a.fake", OPEN)
@@ -427,7 +425,6 @@ fn a_forget_stopped_anywhere_is_finished_by_the_next_pass() {
             } else {
                 by_field()
             };
-            // The field rule reads the file, so the entry holds what the file says.
             store
                 .kept
                 .insert((owner, Generation(1)), vec![SECRET.as_bytes().to_vec()]);
@@ -481,7 +478,6 @@ fn a_second_pass_says_and_writes_nothing_and_reads_no_forgotten_entry() {
     }
 }
 
-/// A note under `held`, as a fielded file says it.
 fn marked(sensitivity: &str, held: Id) -> String {
     format!("sensitivity={sensitivity}|id={held}|")
 }
@@ -520,7 +516,6 @@ fn a_note_renamed_while_an_excluded_file_takes_its_path_is_moved_not_forgotten()
                 "{case}"
             );
         }
-        // The walk stops at its first write, the move.
         store.fail_write = Some(store.writes.len() + 1);
         pass(&rules, &files, &mut store, &["/t"]).expect_err("the store stopped");
 
@@ -544,9 +539,7 @@ fn a_marked_note_no_other_file_holds_is_forgotten_whatever_its_id_became() {
     for (now, other) in [
         (SECRET.to_owned(), None),
         (marked("restricted", id(8)), None),
-        // Moved and marked at once, with a private file left behind.
         (SECRET.to_owned(), Some(marked("restricted", id(7)))),
-        // A copy beside a file that still holds the id takes nothing over.
         (marked("restricted", id(7)), Some(old.clone())),
     ] {
         let case = format!("{now} {other:?}");
@@ -672,7 +665,6 @@ fn a_file_kept_out_comes_in_once_no_rule_names_it_and_a_forgotten_one_is_passed_
         .file("/t/new.fake", "sensitivity=restricted|new|");
     let mut store = entries();
     let held = keep(&files, &mut store, "/t/kept.fake");
-    // The fake store computes no mark.
     if let Some(head) = store.heads.get_mut("file:/t/kept.fake") {
         head.mark = Mark::of(SECRET.as_bytes());
     }
@@ -786,7 +778,6 @@ fn an_entry_with_no_path_is_never_judged() {
 
 #[test]
 fn the_sweep_reads_a_claimed_file_only_when_a_moved_note_could_be_in_it() {
-    // Under a field rule the walk reads every file, so the sweep skips none by its stamp.
     for (by_rule, held, other, unchanged, moved) in [
         (
             "field",
