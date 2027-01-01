@@ -1332,11 +1332,8 @@ pub struct World {
     pub summary_text: String,
     pub cap: usize,
     pub held_back: Vec<&'static str>,
-    /// What exclude leaves out.
     pub excluded: Vec<Id>,
-    /// What is said of each of `excluded`.
     pub unsent: Unsent,
-    /// Each entry that was asked about.
     pub asked_of_excluded: RefCell<Vec<Id>>,
     pub format_reads: Rc<Cell<usize>>,
     next: u8,

@@ -176,7 +176,6 @@ struct Looked {
     noted: Vec<Noted>,
     kinds: Vec<(Id, String)>,
     held_tags: Vec<(Id, Vec<String>)>,
-    /// Entries whose file exclude could not be asked of.
     unasked: Vec<Id>,
 }
 
@@ -940,7 +939,6 @@ fn look(
     } else {
         Asked::Only(&only)
     };
-    // The notes and the summary of an entry ask of it apart, and an answer can read its file.
     let answers = RefCell::new(HashMap::new());
     let excluded = |entries: &dyn Entries, id: Id| -> Result<Option<Unsent>, StoreError> {
         if let Some(&known) = answers.borrow().get(&id) {

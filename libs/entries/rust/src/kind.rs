@@ -35,7 +35,6 @@ impl Claim {
         self
     }
 
-    /// Another file of the entry this one belongs to, such as the packed one: a rule may name it.
     #[must_use]
     pub fn owner_or(mut self, file: PathBuf) -> Claim {
         self.owner_files.push(file);
@@ -96,11 +95,7 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fields {
     Told(Vec<Field>),
-    /// `text` is the part that could not be told.
-    Untold {
-        reason: String,
-        text: String,
-    },
+    Untold { reason: String, text: String },
 }
 
 pub trait Kind {
@@ -122,7 +117,6 @@ pub trait Kind {
     fn keeps_identity(&self) -> bool {
         false
     }
-    /// How the fields of a document are read; `None` for a kind whose documents have none.
     fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
         None
     }

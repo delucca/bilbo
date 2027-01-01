@@ -34,8 +34,6 @@ pub fn id(text: &str) -> Option<Id> {
     found?
 }
 
-/// The fields of a document, for the rules of `exclude`. Lenient where `close` and `id` are exact:
-/// a block taken for text here would let a private file in.
 pub fn fields(bytes: &[u8]) -> Fields {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return untold("it is not UTF-8", &String::from_utf8_lossy(bytes));
@@ -70,7 +68,6 @@ enum Block<'t> {
 fn block(text: &str) -> Block<'_> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut at = 0;
-    // A lone CR breaks a line for YAML too.
     let mut lines = text.split_inclusive(['\n', '\r']).map(|line| {
         let start = at;
         at += line.len();
@@ -106,17 +103,13 @@ struct Open {
     at_key: bool,
 }
 
-/// Each field with every text found under it at any depth, so no shape of a value hides one.
 fn told(block: &str) -> Result<Vec<Field>, &'static str> {
-    // The parser takes a NUL for the end of the text.
     if block.contains('\0') {
         return Err(NOT_YAML);
     }
     let mut fields: Vec<Field> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     let mut documents = 0;
-    // A quoted or bracketed value that goes on at the column of its key would take the fields below
-    // into itself.
     let strict = granit_parser::options! { strict_indentation: true };
     for next in Parser::new_from_str_with_options(block, strict) {
         let Ok((event, _)) = next else {
@@ -481,16 +474,12 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_judged_by_its_frontmatter_and_a_pdf_is_not() {
+    fn a_page_is_judged_by_its_frontmatter() {
         let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Markdown::default())];
         let page = |bytes: &[u8]| ruled().page(&kinds, bytes);
         assert_eq!(
             page(b"---\nsensitivity: restricted\n---\n<p>text</p>\n"),
             named()
-        );
-        assert_eq!(
-            page(b"%PDF-1.7\n\xff sensitivity: restricted\n"),
-            Verdict::Clear
         );
     }
 

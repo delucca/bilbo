@@ -37,7 +37,6 @@ impl Totals {
         totals
     }
 
-    /// An entry the sweep forgot is one the run updated, and so is each that went with it.
     pub fn forgot(&mut self, left: &[Left]) {
         self.updated += left.iter().map(|left| 1 + left.with).sum::<u64>();
     }

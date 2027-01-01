@@ -1,5 +1,3 @@
-//! The rules of `exclude` through the program: what a pass keeps, forgets and says.
-
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -48,7 +46,6 @@ impl Drop for Sandbox {
 }
 
 impl Sandbox {
-    /// A notes folder, followed, under no rule.
     fn new(test: &str) -> Sandbox {
         let dir = scratch::scratch_dir(test);
         runner::claim(&dir);
@@ -160,7 +157,6 @@ impl Sandbox {
             .map(|head| head.id)
     }
 
-    /// What a search for `word` found, and how many entries it says it searched.
     fn recall(&self, word: &str) -> (Run, String) {
         let run = self.run(&["recall", word]);
         let searched = run
@@ -183,7 +179,6 @@ impl Sandbox {
         run.stdout
     }
 
-    /// A pass that was asked for while another bilbo held the store.
     fn ask_again(&self) {
         fs::write(self.layout().state.join("store.again"), b"1").expect("the flag");
     }
@@ -418,7 +413,6 @@ fn a_note_renamed_while_a_private_file_takes_its_name_stays_in_recall() {
     }
 }
 
-/// The limits the reference states for a rename that `exclude` cannot follow.
 #[test]
 fn a_marked_note_whose_old_name_another_file_takes_is_not_followed() {
     let marked = Id::from_bytes([7; 16]);
@@ -561,6 +555,24 @@ fn a_saved_page_from_an_excluded_file_is_refused() {
             .count()
     });
     assert_eq!(held, 0, "no look holds what a rule names");
+}
+
+#[test]
+fn a_saved_pdf_is_not_judged_by_a_field() {
+    let sandbox = Sandbox::new("exclude-page-pdf");
+    let pdf = sandbox.write("saved.pdf", "");
+    fs::write(&pdf, b"%PDF-1.7\n\xff sensitivity: restricted\n").expect("a PDF");
+    sandbox.configure(FIELD);
+
+    let pdf = pdf.to_str().expect("UTF-8");
+    let run = sandbox.run(&["remember", pdf, "--origin", "doc:walnut"]);
+
+    assert_eq!(run.code, 1, "{:?}", run.stderr);
+    assert!(
+        !run.stderr.iter().any(|line| line.contains("exclude")),
+        "{:?}",
+        run.stderr
+    );
 }
 
 #[test]
@@ -885,7 +897,6 @@ fn a_rule_over_a_default_follow_says_how_to_replace_the_defaults() {
     assert!(said(&run, &stopped), "{:?}", run.stderr);
 }
 
-/// Flips the last byte of every sealed segment, so what was kept there cannot be read.
 fn damage(folder: &Path) -> usize {
     let mut damaged = 0;
     for found in fs::read_dir(folder).expect("a folder") {
@@ -911,7 +922,6 @@ fn an_entry_the_sweep_cannot_read_is_said_and_exits_1() {
     let gone = sandbox.write("notes/walnut.md", PUBLIC);
     sandbox.refresh();
     let held = sandbox.entry(&gone).expect("kept");
-    // The pass that finds the segment old seals it, with that note alone.
     stores::backdate(&sandbox.layout().state, 120);
     sandbox.refresh();
     let other = sandbox.write("notes/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");

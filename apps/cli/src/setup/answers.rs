@@ -140,7 +140,6 @@ pub struct Answers {
 
 pub type Verify<'a> = dyn Fn(&Settings) -> Result<(), Failure> + 'a;
 
-/// Why a follow of a folder is not written under these rules.
 pub type Ruled<'a> = dyn Fn(&[Rule], &Path) -> Option<String> + 'a;
 pub type Vars<'a> = dyn Fn(&str) -> Option<OsString> + 'a;
 pub type Reread<'a> = dyn Fn(&Path) -> io::Result<Vec<u8>> + 'a;

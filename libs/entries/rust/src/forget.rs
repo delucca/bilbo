@@ -54,7 +54,6 @@ pub(crate) fn emptied(head: &Head) -> bool {
     head.generation.0 > 0 && head.records == 0
 }
 
-/// A forget has nothing left to write for an entry that is forgotten and emptied.
 fn spent(forgotten: bool, head: Option<&Head>) -> bool {
     forgotten && head.is_some_and(emptied)
 }
@@ -310,8 +309,6 @@ fn planned(
     })
 }
 
-/// Each entry that goes with one of `ids`, beside the one it is named by: one of `ids`, or an entry
-/// that belongs to one.
 fn belonging<S: Entries + Labels>(
     store: &S,
     ids: &[Id],
@@ -382,7 +379,6 @@ fn write<S: Entries>(store: &mut S, plan: &Plan, named: &[Id]) -> Result<Gone, E
     })
 }
 
-/// Whether a forget has nothing left to write for this entry by itself.
 fn done_with(store: &dyn Entries, id: Id) -> Result<bool, StoreError> {
     let Some(label) = store.meta(id)?.and_then(|meta| meta.labels.capture) else {
         return Ok(true);
@@ -390,8 +386,6 @@ fn done_with(store: &dyn Entries, id: Id) -> Result<bool, StoreError> {
     settled(store, id, &label)
 }
 
-/// Of `ids`, those a forget still has something to write for: the entry, or one that belongs to it.
-/// One scan of what belongs to what, however many ids are asked.
 pub fn unsettled<S: Entries + Labels>(
     ids: &[Id],
     labelled: &Labelled<'_>,
