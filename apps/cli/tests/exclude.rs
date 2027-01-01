@@ -526,9 +526,13 @@ fn a_saved_page_from_an_excluded_file_is_refused() {
     symlink(&by_path, &into).expect("a link into the folder");
     let out = sandbox.path("notes/private/out.md");
     symlink(&open, &out).expect("a link out of the folder");
+    let hidden = sandbox.write("notes/private/hidden.html", "<p>The walnut bed.</p>\n");
+    let linked = sandbox.path("linked.html");
+    symlink(&hidden, &linked).expect("a link to a page in the folder");
     sandbox.configure(&format!("{}\n{FIELD}", sandbox.rule("notes/private")));
 
     for (file, why) in [
+        (&linked, sandbox.by_path("notes/private")),
         (&by_path, sandbox.by_path("notes/private")),
         (&into, sandbox.by_path("notes/private")),
         (&out, sandbox.by_path("notes/private")),

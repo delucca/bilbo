@@ -405,25 +405,8 @@ fn read_capture(
         }
         Source::File(target) => target,
     };
-    if !round.rules.is_empty() {
-        for path in [std::path::absolute(target), fs::canonicalize(target)]
-            .into_iter()
-            .flatten()
-        {
-            judged_by_rule(round.rules.path(&path))?;
-        }
-        if let Ok(path) = fs::canonicalize(target)
-            && path.is_file()
-        {
-            for kind in round.kinds {
-                for claim in kind.claims(&Disk, &path).entries {
-                    judged_by_rule(round.rules.claim(&claim))?;
-                }
-            }
-        }
-    }
     let shown = target.display().to_string();
-    let bytes = match edit::read_within(target, settings.pages.size.value) {
+    let bytes = match edit::read_within(&judged_path(round, target)?, settings.pages.size.value) {
         Ok(Within::Bytes(bytes)) => bytes,
         Ok(Within::Over) => return Err(judge(Reason::Over)),
         Err(error) => {
@@ -460,6 +443,27 @@ fn read_capture(
         redirected: None,
     })
     .map_err(judge)
+}
+
+fn judged_path(round: &Round<'_>, target: &Path) -> Result<PathBuf, Said> {
+    if round.rules.is_empty() {
+        return Ok(target.to_path_buf());
+    }
+    if let Ok(path) = std::path::absolute(target) {
+        judged_by_rule(round.rules.path(&path))?;
+    }
+    let Ok(path) = fs::canonicalize(target) else {
+        return Ok(target.to_path_buf());
+    };
+    judged_by_rule(round.rules.path(&path))?;
+    if path.is_file() {
+        for kind in round.kinds {
+            for claim in kind.claims(&Disk, &path).entries {
+                judged_by_rule(round.rules.claim(&claim))?;
+            }
+        }
+    }
+    Ok(path)
 }
 
 fn judged_by_rule(verdict: Verdict) -> Result<(), Said> {
@@ -1483,9 +1487,36 @@ mod tests {
     use bilbo_pages::extract::Failure as Program;
     use bilbo_pages::origin::Origin;
 
-    use super::{Why, failure_message, refusal, warning_of};
+    use super::{Why, failure_message, judged_path, refusal, warning_of};
     use crate::console::view::View;
+    use crate::remember::disk::Disk;
+    use crate::remember::follows::Round;
+    use bilbo_entries::exclude::{Rule, Rules};
     use bilbo_pages::suggest::Warning;
+
+    #[test]
+    fn a_page_is_read_from_the_path_the_rules_judged() {
+        let dir = std::env::temp_dir().join(format!("bilbo-page-judged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let page = dir.join("page.html");
+        std::fs::write(&page, "<p>text</p>").expect("a page");
+        let link = dir.join("link.html");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&page, &link).expect("a link");
+        let rules = Rules::new(&[Rule::Path(dir.join("private"))], &Disk);
+        let round = Round {
+            follows: &[],
+            kinds: &[],
+            rules: &rules,
+            labelled: &crate::labelled,
+            files: &Disk,
+            defaults: false,
+        };
+
+        let judged = judged_path(&round, &link).ok();
+
+        assert_eq!(judged, std::fs::canonicalize(&page).ok());
+    }
 
     #[test]
     fn an_origin_and_a_programs_name_are_never_broken_by_a_wrap() {
