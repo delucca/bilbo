@@ -728,7 +728,6 @@ impl Excluding {
 
     fn guarding(settings: &Settings, guards: Box<dyn Fn(&std::path::Path) -> bool>) -> Excluding {
         let rules = Rules::new(&settings.exclude.value, &Disk);
-        // Only a rule makes a pass look for files on a guess.
         let files: Box<dyn Files> = if rules.is_empty() {
             Box::new(Disk)
         } else {

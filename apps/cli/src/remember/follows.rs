@@ -35,16 +35,13 @@ pub struct Progress {
     pub fatal: bool,
 }
 
-/// What a pass over the follows takes, and what a file is judged by when it is kept.
 #[derive(Clone, Copy)]
 pub struct Round<'a> {
     pub follows: &'a [Follow],
     pub kinds: &'a [Box<dyn Kind>],
     pub rules: &'a Rules,
     pub labelled: &'a Labelled<'a>,
-    /// What the rules look at a kept entry's file through.
     pub files: &'a dyn Files,
-    /// The config file lists no follow, so `follows` are the default ones.
     pub defaults: bool,
 }
 
@@ -101,7 +98,6 @@ impl<'k> Pass<'k> {
             .sum()
     }
 
-    /// Forgets what the rules now name before it keeps anything.
     pub fn keep_into<S: Entries + Labels>(
         &self,
         store: &mut S,
@@ -296,8 +292,6 @@ fn again_failed(
         .push(Message::error(sanitize(&excluded::stopped_by(
             error, defaults,
         ))));
-    // A contradiction stops that pass before it writes: the store is sound, and what the verb itself
-    // did stands.
     match error {
         remember::Error::Contradiction { .. } => closing.refused = true,
         _ => closing.failed = true,

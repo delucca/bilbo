@@ -533,7 +533,6 @@ fn keep_files(
             }
         }
     }
-    // With a rule, a kind can claim a file and keep nothing of it.
     let file = output.claimed == 0
         && (output.kind.is_none() || !round.rules.is_empty())
         && Disk

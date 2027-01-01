@@ -24,7 +24,6 @@ pub enum Saved {
         unsynced: Option<String>,
     },
     Already(PathBuf),
-    /// Why: saved, the follow would stop every later pass.
     Excluded(String),
 }
 
@@ -55,7 +54,6 @@ impl Saved {
     }
 }
 
-/// Why a follow of `target` is not saved: a path rule names it, or a folder above it.
 #[must_use]
 pub fn ruled(exclude: &[Rule], target: &Path) -> Option<String> {
     if exclude.is_empty() {

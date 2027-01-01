@@ -1,5 +1,3 @@
-//! What bilbo never keeps and never sends. The only code that judges with the rules.
-
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -35,11 +33,9 @@ struct PathRule {
 struct FieldRule {
     name: String,
     folded: String,
-    /// Each as folded and as written.
     values: Vec<(String, String)>,
 }
 
-/// For a caller with no rule. A static, since a temporary would not outlive a `Plan`.
 pub static NONE: Rules = Rules {
     paths: Vec::new(),
     fields: Vec::new(),
@@ -48,9 +44,7 @@ pub static NONE: Rules = Rules {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Clear,
-    /// The words that name the rule.
     Excluded(String),
-    /// Why nobody can say.
     Untold(String),
 }
 
@@ -102,7 +96,6 @@ impl Rules {
         })
     }
 
-    /// The path of the first rule that names `path` or a folder above it, as written.
     #[must_use]
     pub fn over(&self, path: &Path) -> Option<&Path> {
         self.paths
@@ -174,13 +167,8 @@ impl Rules {
         }
     }
 
-    /// A file kept as a page: any text can open with frontmatter, whatever its format, and a PDF
-    /// cannot.
     #[must_use]
     pub fn page(&self, kinds: &[Box<dyn Kind>], bytes: &[u8]) -> Verdict {
-        if bytes.starts_with(b"%PDF-") {
-            return Verdict::Clear;
-        }
         kinds
             .iter()
             .map(|kind| self.document(&**kind, bytes))
@@ -203,7 +191,6 @@ fn kind_of<'k>(kinds: &'k [Box<dyn Kind>], name: &str) -> Option<&'k dyn Kind> {
         .map(|kind| &**kind)
 }
 
-/// The file's content as the walk reads it; `None` when no file of that path can be read.
 pub(crate) fn content(
     kind: &dyn Kind,
     files: &dyn Files,
@@ -223,13 +210,11 @@ fn on_disk(rules: &Rules, kind: &dyn Kind, files: &dyn Files, path: &Path) -> Op
     })
 }
 
-/// The `id` a file of this path would give with these bytes.
 pub(crate) fn proposed(kind: &dyn Kind, path: &Path, bytes: &[u8]) -> Option<Id> {
     kind.propose(&Claim::file(path.to_path_buf()), bytes, &|_| None)
         .id
 }
 
-/// The text of the newest generation that holds records.
 pub(crate) fn last_text(entries: &dyn Entries, id: Id) -> Result<Option<Vec<u8>>, StoreError> {
     let Some((mut generation, mut count)) = entries.extent(id, None)? else {
         return Ok(None);
@@ -247,7 +232,6 @@ pub(crate) fn last_text(entries: &dyn Entries, id: Id) -> Result<Option<Vec<u8>>
     Ok(Some(records.concat()))
 }
 
-/// What the newest generation that holds records says.
 fn kept(
     rules: &Rules,
     kind: &dyn Kind,
@@ -257,8 +241,6 @@ fn kept(
     Ok(last_text(entries, id)?.map_or(Verdict::Clear, |text| rules.document(kind, &text)))
 }
 
-/// A kept entry as a pass judges it: by its path, else by its file as it is now, else by the text it
-/// kept last. A doubt is never a reason to forget, so `Untold` stays `Untold`.
 pub fn entry(
     rules: &Rules,
     kinds: &[Box<dyn Kind>],
@@ -290,12 +272,9 @@ pub fn entry(
     })
 }
 
-/// Why nothing of a kept entry may be sent to a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unsent {
-    /// A rule names it, or nobody can say that none does.
     LeftOut,
-    /// The file the rules would be asked about is gone or cannot be read.
     NoFile,
 }
 
@@ -309,8 +288,6 @@ impl Unsent {
     }
 }
 
-/// `None` when the entry may be sent. A doubt is reason enough not to, and so is a file that is gone
-/// for a kind whose gone file is a gone document, since it may have moved under a rule.
 pub fn unsendable(
     rules: &Rules,
     kinds: &[Box<dyn Kind>],
@@ -321,7 +298,6 @@ pub fn unsendable(
     if rules.is_empty() {
         return Ok(None);
     }
-    // A withdrawn entry has nothing to send, and its summary is still to be retired.
     if entries
         .extent(id, None)?
         .is_some_and(|(_, records)| records == 0)
@@ -348,7 +324,6 @@ pub fn unsendable(
     if kind.withdraws_gone() && at(files, &path) != At::File {
         return Ok(Some(Unsent::NoFile));
     }
-    // A note's file is asked whose it is under any rule: its own may have moved under a path rule.
     if !rules.reads(kind) && !kind.withdraws_gone() {
         return Ok(None);
     }
@@ -363,14 +338,11 @@ pub fn unsendable(
     let kept = text
         .as_ref()
         .is_none_or(|text| rules.document(kind, text) == Verdict::Clear);
-    // The path can come to hold another note's file, which says nothing about this entry's own.
     let others = text.is_some_and(|text| proposed(kind, &path, &text) == Some(id))
         && matches!(&file, Some(Ok(bytes)) if proposed(kind, &path, bytes) != Some(id));
     Ok((!clear || !kept || others).then_some(Unsent::LeftOut))
 }
 
-/// Whether `text` holds the name as a key, with `:` or `=` since it may be no YAML. The bare word is
-/// not enough: a `---` can be a rule across a page.
 fn is_written(text: &str, name: &str) -> bool {
     text.match_indices(name).any(|(at, _)| {
         let rest = &text[at + name.len()..];
@@ -381,8 +353,6 @@ fn is_written(text: &str, name: &str) -> bool {
     })
 }
 
-/// The path as the disk spells it, which is how a label spells it. What is not there stands on its
-/// nearest folder that is, so a rule can name a folder before it is made or mounted.
 fn resolve(path: &Path, files: &dyn Files) -> (PathBuf, Option<String>) {
     for above in path.ancestors() {
         match files.canonical(above) {
@@ -422,7 +392,6 @@ mod tests {
     use crate::kind::{Claim, Claims, Field, Fields, Kind, Proposal, Refusal};
     use bilbo_store::id::Id;
 
-    /// A document of one `name=value` a line, or `?` and what could not be told.
     struct Lines;
 
     fn lines(bytes: &[u8]) -> Fields {

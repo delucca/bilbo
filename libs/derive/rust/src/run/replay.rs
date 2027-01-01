@@ -38,7 +38,6 @@ impl Replayed {
 
 pub struct Keeping<'a> {
     pub format: &'a Format<'a>,
-    /// The tags an entry may carry.
     pub cap: usize,
     pub excluded: &'a plan::Excluded<'a>,
 }
@@ -140,7 +139,6 @@ fn replay_into(
         } else {
             None
         };
-        // Why nothing kept for this parent is written.
         let gone = match forgotten {
             true => Some("it was forgotten"),
             false => unsent.map(Unsent::words),

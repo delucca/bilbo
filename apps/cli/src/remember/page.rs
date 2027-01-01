@@ -406,14 +406,12 @@ fn read_capture(
         Source::File(target) => target,
     };
     if !round.rules.is_empty() {
-        // As written and as the disk spells it, since either can be under a rule.
         for path in [std::path::absolute(target), fs::canonicalize(target)]
             .into_iter()
             .flatten()
         {
             judged_by_rule(round.rules.path(&path))?;
         }
-        // And as a walk would claim it: a subagent's file is under the rules of its session.
         if let Ok(path) = fs::canonicalize(target)
             && path.is_file()
         {
@@ -441,7 +439,9 @@ fn read_capture(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let read_as = bilbo_pages::media::of_file(&name, &bytes);
-    judged_by_rule(round.rules.page(round.kinds, &bytes))?;
+    if read_as != ReadAs::Pdf {
+        judged_by_rule(round.rules.page(round.kinds, &bytes))?;
+    }
     indexing.progress.begin();
     if read_as == ReadAs::Pdf {
         indexing.progress.phase(|| "reading the PDF".to_owned());

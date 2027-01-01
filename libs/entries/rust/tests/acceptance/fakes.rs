@@ -32,7 +32,6 @@ pub struct FakeKind {
     pub fielded: bool,
 }
 
-/// A document's first line `name=value` is its one field; a first `?` cannot be told.
 fn first_line(bytes: &[u8]) -> Fields {
     let text = String::from_utf8_lossy(bytes).into_owned();
     if text.starts_with('?') {

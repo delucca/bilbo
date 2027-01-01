@@ -4367,7 +4367,6 @@ fn setup_does_not_write_a_follow_a_rule_names() {
     let mut answers = saving::answers();
     answers.follow = Planned {
         owed: true,
-        // No kind: this module's table writes none.
         list: vec![bilbo_entries::follows::Follow {
             path: private.clone(),
             kind: None,
