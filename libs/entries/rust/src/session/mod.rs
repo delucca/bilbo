@@ -404,8 +404,15 @@ impl Walk {
                         .parent()
                         .and_then(|group| groups.iter().find(|(held, _)| held == group))
                         .map(|(_, links)| links);
-                    match links.and_then(|links| top(links, &conversation)) {
-                        Some(top) => subagents.push(claim.belonging_to(agy::transcript_of(&top))),
+                    match links.and_then(|links| Some((links, top(links, &conversation)?))) {
+                        Some((links, top)) => {
+                            let claim = claim.belonging_to(agy::transcript_of(&top));
+                            subagents.push(
+                                above(links, &conversation).fold(claim, |claim, held| {
+                                    claim.owner_or(agy::transcript_of(held))
+                                }),
+                            );
+                        }
                         None => sessions.push(claim),
                     }
                 }
@@ -480,6 +487,14 @@ fn top(links: &HashMap<String, PathBuf>, conversation: &Path) -> Option<PathBuf>
         top = parent;
     }
     (passed.len() > 1).then(|| top.to_path_buf())
+}
+
+fn above<'l>(
+    links: &'l HashMap<String, PathBuf>,
+    conversation: &Path,
+) -> impl Iterator<Item = &'l PathBuf> {
+    let first = agy::id_of(conversation).and_then(|id| links.get(&id));
+    std::iter::successors(first, |held| links.get(&agy::id_of(held)?))
 }
 
 fn is_session_name(label: &Path) -> bool {
@@ -2846,6 +2861,21 @@ mod tests {
         assert_eq!(parent_of(&files, BRAIN, &t(C)), Some(PathBuf::from(t(Q))));
         assert_eq!(parent_of(&files, BRAIN, &t(P)), None);
         assert_eq!(parent_of(&files, BRAIN, &t(Q)), None);
+    }
+
+    #[test]
+    fn an_agy_subagent_of_a_subagent_carries_each_conversation_above_it() {
+        let files = agy_tree()
+            .file(t(G), AGY_SUBAGENT)
+            .file(format!("{}/subagents/{G}.json", sg(C)), MARKER);
+        let claims = claims_of(&files, BRAIN);
+        let claim = claims
+            .entries
+            .iter()
+            .find(|claim| claim.label() == Path::new(&t(G)))
+            .expect("claimed");
+        assert_eq!(claim.belongs_to(), Some(Path::new(&t(P))));
+        assert!(claim.owner_files().contains(&PathBuf::from(t(C))));
     }
 
     struct Watching {
