@@ -133,6 +133,9 @@ pub fn save_with(
     var: &dyn Fn(&str) -> Option<OsString>,
     hook: &mut dyn FnMut(Saving),
 ) -> Result<Saved, Refusal> {
+    if let Some(reason) = ruled(&settings.exclude.value, &follow.path) {
+        return Ok(Saved::Excluded(reason));
+    }
     let config = &settings.config.value;
     let refusal = |reason: String, remedy: Remedy| Refusal {
         config: config.clone(),
@@ -146,6 +149,7 @@ pub fn save_with(
             &settings.follow.value,
             settings.follow.origin == Origin::Default,
             follow,
+            &settings.exclude.value,
         ))
     };
     edit::check(config).map_err(|reason| refusal(reason, first_lines.clone()))?;
@@ -166,7 +170,12 @@ pub fn save_with(
         return Ok(Saved::Already(follow.path.clone()));
     }
     let defaults = current.follow.origin == Origin::Default;
-    let lines = lines(&current.follow.value, defaults, follow);
+    let lines = lines(
+        &current.follow.value,
+        defaults,
+        follow,
+        &current.exclude.value,
+    );
     let refuse = |reason: String| refusal(reason, Remedy::Tables(lines.clone()));
     let before = edit::read(config).map_err(refuse)?;
     hook(Saving::Read);
@@ -205,9 +214,12 @@ pub fn save_with(
     })
 }
 
-fn lines(declared: &[Follow], defaults: bool, follow: &Follow) -> String {
+fn lines(declared: &[Follow], defaults: bool, follow: &Follow, exclude: &[Rule]) -> String {
     let mut tables: Vec<&Follow> = if defaults {
-        declared.iter().collect()
+        declared
+            .iter()
+            .filter(|default| ruled(exclude, &default.path).is_none())
+            .collect()
     } else {
         Vec::new()
     };
@@ -354,6 +366,66 @@ mod tests {
 
         assert!(matches!(saved, Ok(Saved::Excluded(_))), "{saved:?}");
         assert_eq!(fs::read_to_string(&config).expect("the file"), ruled);
+    }
+
+    fn variables(config: PathBuf) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        move |name| match name {
+            "BILBO_CONFIG" => Some(config.clone().into_os_string()),
+            "HOME" => Some("/h".into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_default_follow_a_path_rule_names_is_not_written_with_the_defaults() {
+        let dir = std::env::temp_dir().join(format!("bilbo-save-default-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let config = dir.join("config.toml");
+        let old = "[[exclude]]\npath = \"/h/.codex\"\n";
+        fs::write(&config, old).expect("a config");
+        let var = variables(config.clone());
+        let loaded =
+            settings::load(&var, &|path| fs::read(path), &crate::kind_keys(), &[]).expect("loads");
+        let added = follow("/h/notes", Some("markdown"));
+
+        let saved = save_with(&loaded, &added, &var, &mut |_| {}).expect("saves");
+
+        assert!(matches!(saved, Saved::Added { .. }));
+        let kept = "[[follow]]\npath = \"/h/.claude/projects\"\nkind = \"session\"\n\n[[follow]]\npath = \"/h/.gemini/antigravity-cli/brain\"\nkind = \"session\"\n\n";
+        assert_eq!(
+            fs::read_to_string(&config).expect("the file"),
+            format!("{old}\n{kept}{}", table(&added))
+        );
+    }
+
+    #[test]
+    fn a_ruled_follow_is_said_before_a_config_that_cannot_be_written() {
+        let dir = std::env::temp_dir().join(format!("bilbo-save-linked-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a folder");
+        let real = dir.join("real.toml");
+        fs::write(&real, "follow = []\n[[exclude]]\npath = \"/h/private\"\n").expect("a config");
+        let config = dir.join("config.toml");
+        let _ = fs::remove_file(&config);
+        std::os::unix::fs::symlink(&real, &config).expect("a link");
+        let var = variables(config);
+        let loaded =
+            settings::load(&var, &|path| fs::read(path), &crate::kind_keys(), &[]).expect("loads");
+
+        let saved = save_with(&loaded, &follow("/h/private", None), &var, &mut |_| {});
+
+        assert!(matches!(saved, Ok(Saved::Excluded(_))), "{saved:?}");
+    }
+
+    #[test]
+    fn a_link_into_a_ruled_folder_is_ruled() {
+        let dir = std::env::temp_dir().join(format!("bilbo-save-into-{}", std::process::id()));
+        fs::create_dir_all(dir.join("private")).expect("a folder");
+        let link = dir.join("link");
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(dir.join("private"), &link).expect("a link");
+        let rule = bilbo_entries::exclude::Rule::Path(dir.join("private"));
+
+        assert!(super::ruled(&[rule], &link).is_some());
     }
 
     #[test]

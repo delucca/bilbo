@@ -697,10 +697,18 @@ fn ask_again(line: &str) -> Detail {
 }
 
 pub fn refused(file: &std::path::Path, why: &str, by_hand: &[String], toml: &[bool]) -> Message {
+    let only_the_key = by_hand
+        .iter()
+        .all(|line| line == BY_HAND_NOT_SAVED || line == BY_HAND_NOT_CONFIRMED);
     let mut message = Message::error(format!(
-        "cannot save the answers in {}: {}; set them by hand:",
+        "cannot save the answers in {}: {}{}",
         sanitize(&file.to_string_lossy()),
-        sanitize(why)
+        sanitize(why),
+        if only_the_key {
+            ""
+        } else {
+            "; set them by hand:"
+        }
     ));
     message
         .details
