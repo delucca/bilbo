@@ -249,6 +249,10 @@ impl Kind for Session {
         }
     }
 
+    fn gives_id(&self) -> bool {
+        false
+    }
+
     fn propose(
         &self,
         claim: &Claim,

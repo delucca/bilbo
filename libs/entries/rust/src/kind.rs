@@ -117,6 +117,9 @@ pub trait Kind {
     fn keeps_identity(&self) -> bool {
         false
     }
+    fn gives_id(&self) -> bool {
+        true
+    }
     fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
         None
     }

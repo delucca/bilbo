@@ -5,7 +5,7 @@ use bilbo_store::entries::{Entries, Generation, Meta, StoreError};
 use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Labels};
 
-use crate::exclude::{Rules, Verdict, content, entry, last_text, path_of, proposed};
+use crate::exclude::{Rules, Verdict, content, entry, kind_of, last_text, path_of, proposed};
 use crate::files::{At, Files, at};
 use crate::follows::Planned;
 use crate::forget::{self, Labelled};
@@ -34,14 +34,16 @@ struct Found {
     why: Option<String>,
 }
 
-fn contradiction(rules: &Rules, planned: &[Planned<'_>]) -> Option<Error> {
+fn contradiction(rules: &Rules, planned: &[Planned<'_>], files: &dyn Files) -> Option<Error> {
     planned.iter().find_map(|planned| {
         let (follow, target) = match planned {
-            Planned::Missing(follow) | Planned::Failed(follow, _) => (follow, None),
-            Planned::Ready(follow, plan) => (follow, Some(plan.target.as_path())),
+            Planned::Missing(follow) | Planned::Failed(follow, _) => {
+                (follow, files.canonical(&follow.path).ok())
+            }
+            Planned::Ready(follow, plan) => (follow, Some(plan.target.clone())),
         };
         std::iter::once(follow.path.as_path())
-            .chain(target)
+            .chain(target.as_deref())
             .find_map(|path| rules.over(path))
             .map(|rule| Error::Contradiction {
                 rule: rule.to_path_buf(),
@@ -62,7 +64,7 @@ pub fn sweep<S: Entries + Labels>(
     if rules.is_empty() {
         return Ok(swept);
     }
-    if let Some(error) = contradiction(rules, planned) {
+    if let Some(error) = contradiction(rules, planned, files) {
         return Err(error);
     }
     let mut found: BTreeMap<Id, Found> = BTreeMap::new();
@@ -163,14 +165,7 @@ fn spared(
     if movable.is_empty() {
         return Ok(spared);
     }
-    let carriers = carried(rules, &movable, planned, files, entries)?;
-    spared.extend(movable.iter().filter_map(|(id, meta)| {
-        carriers
-            .get(id)?
-            .iter()
-            .any(|(kind, file)| gives_way(*kind, meta, file, files))
-            .then_some(*id)
-    }));
+    spare_carried(rules, &movable, planned, files, entries, &mut spared)?;
     Ok(spared)
 }
 
@@ -186,25 +181,23 @@ fn own_id(
     let Some(meta) = entries.meta(id)? else {
         return Ok(None);
     };
-    let Some(kind) = kinds.iter().find(|kind| kind.name() == meta.kind) else {
+    let Some(kind) = kind_of(kinds, &meta.kind).filter(|kind| kind.gives_id()) else {
         return Ok(None);
     };
     let text = last_text(entries, id)?;
     Ok(text
-        .is_some_and(|text| proposed(&**kind, path, &text) == Some(id))
+        .is_some_and(|text| proposed(kind, path, &text) == Some(id))
         .then_some(meta))
 }
 
-type Carriers<'k> = BTreeMap<Id, Vec<(&'k dyn Kind, PathBuf)>>;
-
-fn carried<'k>(
+fn spare_carried(
     rules: &Rules,
     movable: &BTreeMap<Id, Meta>,
-    planned: &[Planned<'k>],
+    planned: &[Planned<'_>],
     files: &dyn Files,
     entries: &dyn Entries,
-) -> Result<Carriers<'k>, Error> {
-    let mut carriers = Carriers::new();
+    spared: &mut BTreeSet<Id>,
+) -> Result<(), Error> {
     let mut forgotten = None;
     for planned in planned {
         let Planned::Ready(_, plan) = planned else {
@@ -244,14 +237,22 @@ fn carried<'k>(
             if matches!(rules.document(kind, &bytes), Verdict::Excluded(_)) {
                 continue;
             }
-            if let Some(id) = proposed(kind, file, &bytes)
-                && movable.contains_key(&id)
+            let Some(id) = proposed(kind, file, &bytes) else {
+                continue;
+            };
+            if let Some(meta) = movable.get(&id)
+                && (unseen(meta, files) || gives_way(kind, meta, file, files))
             {
-                carriers.entry(id).or_default().push((kind, file.clone()));
+                spared.insert(id);
             }
         }
     }
-    Ok(carriers)
+    Ok(())
+}
+
+fn unseen(holder: &Meta, files: &dyn Files) -> bool {
+    let old = holder.labels.capture.as_ref().and_then(CaptureLabel::path);
+    old.is_some_and(|old| at(files, old) == At::Unseen)
 }
 
 fn first_look(
