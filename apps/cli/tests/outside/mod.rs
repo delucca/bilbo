@@ -125,6 +125,10 @@ pub const VALUES: &[(&str, &[&str])] = &[
     ("message-narrow", &["/notes/garden/nothere.md"]),
     ("message-os-error", &["~/notes/nothere.md"]),
     (
+        "refresh-excluded",
+        &["/home/me/notes/private/seeds.md", "/home/me/notes/private"],
+    ),
+    (
         "refresh-left",
         &["/bilbo-no-such-folder/notes", "/bilbo-no-such-folder/vault"],
     ),
@@ -136,6 +140,10 @@ pub const VALUES: &[(&str, &[&str])] = &[
     (
         "reindex-left-out",
         &["070W3GE1R70W3GE1R70W3GE1R7", "/s/a.seg"],
+    ),
+    (
+        "remember-excluded",
+        &["/home/me/notes/private/seeds.md", "/home/me/notes/private"],
     ),
     (
         "remember-follow-refused-inline",

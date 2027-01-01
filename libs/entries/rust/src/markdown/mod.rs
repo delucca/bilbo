@@ -4,7 +4,7 @@ mod read;
 use std::path::{Path, PathBuf};
 
 use crate::files::{Files, Node};
-use crate::kind::{Claim, Claims, Kind, Proposal, Refusal};
+use crate::kind::{Claim, Claims, Fields, Kind, Proposal, Refusal};
 use crate::reader::{Passage, Reader};
 use bilbo_settings::file::File;
 use bilbo_settings::key::{About, Default, Key, Source};
@@ -83,6 +83,10 @@ impl Kind for Markdown {
 
     fn withdraws_gone(&self) -> bool {
         true
+    }
+
+    fn fields(&self) -> Option<fn(&[u8]) -> Fields> {
+        Some(frontmatter::fields)
     }
 
     fn claims(&self, files: &dyn Files, target: &Path) -> Claims {

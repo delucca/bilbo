@@ -162,6 +162,35 @@ records 0, raw bytes 0, stored bytes 0
 
 `bilbo remember <file>`, with that file itself as its target, is the way back.
 
+## Keep something out
+
+`exclude` in the config names what bilbo never keeps and `bilbo derive` never sends: a file, a folder with all under it, or each Markdown file whose frontmatter field holds one of the values.
+
+```toml
+[[exclude]]
+path = "/home/me/notes/private"
+
+[[exclude]]
+field = "sensitivity"
+values = ["restricted"]
+```
+
+The next pass over the follows keeps none of those files and forgets what was kept of them, as [Take something out of recall](#take-something-out-of-recall) says. Here both rules were added after the three notes of a followed folder had been kept:
+
+```console
+$ bilbo refresh
+bilbo: excluded /home/me/notes/health.md: exclude names the field sensitivity with the value restricted
+bilbo: excluded /home/me/notes/private/walnut.md: exclude names the path /home/me/notes/private
+bilbo: forgot /home/me/notes/private/walnut.md: exclude names the path /home/me/notes/private; once no rule names it, bilbo remember /home/me/notes/private/walnut.md keeps it again
+bilbo: forgot /home/me/notes/health.md: exclude names the field sensitivity with the value restricted; once no rule names it, bilbo remember /home/me/notes/health.md keeps it again
+new 0, appended 0, new generation 0, unchanged 1, refused 0
+records 0, raw bytes 0, stored bytes 0
+```
+
+Each later pass says the `excluded` lines again, so a rule that names more than you meant stays in sight. Taking a rule out brings nothing back by itself: `bilbo remember <path>` keeps a forgotten file again.
+
+A rule judges files. A session in which an agent read such a file holds its text, and is kept and can be sent like any session, and what the store already held stays in it. The reference lists the rest of what a rule does not reach in [What exclude leaves out](../reference/commands.md#what-exclude-leaves-out).
+
 ## See also
 
 - [Set up bilbo](setup.md)

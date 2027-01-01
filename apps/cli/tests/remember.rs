@@ -23,6 +23,7 @@ use bilbo_store::segments::{Options, Store};
 
 use crate::keeping::{ID_A, ID_B, counts, moved_line, note_with, text};
 use crate::readers::{Asked, Breaking};
+use crate::rounds::round;
 use crate::sandbox::{Run, run, run_as, run_reading, write};
 use crate::scratch::{scratch_dir, vars};
 use crate::stores::{backdate, layout};
@@ -972,9 +973,14 @@ fn a_pass_at_the_close_that_fails_says_what_it_refused_in_its_place_to_a_person_
         ..settings.store.options()
     };
     let mut env = bilbo_cli::console::env::Env::quiet();
-    let outcome =
-        bilbo_cli::remember::follows::run(&mut env, &settings, &kinds, &indexing, options)
-            .expect("an outcome");
+    let outcome = bilbo_cli::remember::follows::run(
+        &mut env,
+        &settings,
+        &round(&settings, &kinds),
+        &indexing,
+        options,
+    )
+    .expect("an outcome");
     assert_eq!(outcome.exit_code(), 1);
 
     let dir = sandbox.dir.to_str().expect("UTF-8").to_owned();
@@ -1155,7 +1161,7 @@ fn a_pass_says_its_follows_by_number() {
         bilbo_cli::remember::follows::run(
             &mut env,
             &settings,
-            &kinds,
+            &round(&settings, &kinds),
             &indexing,
             settings.store.options(),
         )
@@ -1214,17 +1220,16 @@ fn a_finish_says_its_own_phases_and_gives_the_phase_back() {
     let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
     let mut store =
         Store::open(&settings.layout(), settings.store.options(), &mut |_| {}).expect("open");
-    let pass = bilbo_cli::remember::follows::Pass::plan(&settings.follow.value, &kinds);
-    let mut outputs = Vec::new();
-    pass.keep_into(&mut store, &mut outputs)
-        .expect("a first keep");
+    let pass = bilbo_cli::remember::follows::Pass::plan(round(&settings, &kinds));
+    let mut kept = bilbo_cli::remember::follows::Kept::default();
+    pass.keep_into(&mut store, &mut kept).expect("a first keep");
     sandbox.write("b.md", "# B\n");
     fs::write(settings.layout().state.join("store.again"), b"1").expect("the flag");
     indexing
         .progress
         .phase(|| "writing what an earlier run left".to_owned());
     let closing =
-        bilbo_cli::remember::follows::finish(store, &settings.follow.value, &kinds, &indexing, 1);
+        bilbo_cli::remember::follows::finish(store, &round(&settings, &kinds), &indexing, 1);
     assert!(!closing.failed, "{:?}", closing.messages);
     assert_eq!(
         *texts.borrow(),
@@ -1364,17 +1369,12 @@ fn the_bound_index_counts_each_update_from_none_and_counts_only_what_it_took() {
         let store =
             Store::open(&settings.layout(), settings.store.options(), &mut |_| {}).expect("open");
         let mut store = store;
-        let pass = bilbo_cli::remember::follows::Pass::plan(&settings.follow.value, &kinds);
-        let mut outputs = Vec::new();
-        pass.keep_into(&mut store, &mut outputs).expect("a keep");
+        let pass = bilbo_cli::remember::follows::Pass::plan(round(&settings, &kinds));
+        let mut kept = bilbo_cli::remember::follows::Kept::default();
+        pass.keep_into(&mut store, &mut kept).expect("a keep");
         refuse.set(refused);
-        let closing = bilbo_cli::remember::follows::finish(
-            store,
-            &settings.follow.value,
-            &kinds,
-            &indexing,
-            1,
-        );
+        let closing =
+            bilbo_cli::remember::follows::finish(store, &round(&settings, &kinds), &indexing, 1);
         assert!(!closing.failed, "{:?}", closing.messages);
     };
     keep_and_finish(false);

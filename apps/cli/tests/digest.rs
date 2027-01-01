@@ -1237,6 +1237,7 @@ fn an_index_behind_the_store_still_lists() {
             run: bilbo_entries::remember::Run::ByHand,
         },
         &kinds,
+        &bilbo_entries::exclude::NONE,
         &Disk,
     )
     .expect("a plan");
@@ -1793,6 +1794,7 @@ fn each_way_a_first_prompt_ends_reaches_the_log() {
             run: bilbo_entries::remember::Run::ByHand,
         },
         &kinds,
+        &bilbo_entries::exclude::NONE,
         &Disk,
     )
     .expect("a plan");

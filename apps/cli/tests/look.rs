@@ -213,6 +213,11 @@ const BASELINES: &[Baseline] = &[
     listed("recall-nothing", Family::Message),
     listed("recall-output", Family::Records),
     listed("refresh-done", Family::Message),
+    with_data(
+        "refresh-excluded",
+        Family::Message,
+        &["/home/me/notes/private/seeds.md", "/home/me/notes/private"],
+    ),
     listed("refresh-help", Family::Records),
     with_data(
         "refresh-left",
@@ -241,6 +246,11 @@ const BASELINES: &[Baseline] = &[
     listed("reindex-unread-only", Family::Message),
     listed("remember-done", Family::Message),
     listed("remember-empty-note", Family::Message),
+    with_data(
+        "remember-excluded",
+        Family::Message,
+        &["/home/me/notes/private/seeds.md", "/home/me/notes/private"],
+    ),
     Baseline {
         name: "remember-follow-refused-inline",
         family: Family::Message,

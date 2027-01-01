@@ -1473,10 +1473,13 @@ fn a_spool_file_bilbo_cannot_read_stays_when_the_replay_fails() {
         &mut world.shelf,
         &mut world.spooled,
         &mut world.summary_spool,
-        &format,
+        &bilbo_derive::run::Keeping {
+            format: &format,
+            cap: world.cap,
+            excluded: &|_, _| Ok(false),
+        },
         &mut world.memo,
         &mut world.noted,
-        world.cap,
     );
     assert!(failed.is_err());
     assert!(world.spooled.files.iter().any(|(name, _)| name == "s9999"));
@@ -1841,10 +1844,13 @@ fn a_replay_that_removed_a_file_and_then_fails_still_says_so() {
         &mut world.shelf,
         &mut world.spooled,
         &mut world.summary_spool,
-        &format,
+        &bilbo_derive::run::Keeping {
+            format: &format,
+            cap: world.cap,
+            excluded: &|_, _| Ok(false),
+        },
         &mut world.memo,
         &mut world.noted,
-        world.cap,
     )
     .expect_err("a removal that fails");
     assert!(

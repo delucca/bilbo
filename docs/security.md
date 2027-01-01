@@ -43,14 +43,16 @@ This page says where bilbo keeps what it keeps, which requests bilbo itself make
 
 ## Keeping something out
 
-- bilbo keeps what a follow names and what you hand it, and the text of a session can hold what an agent read or printed in it, a file from another folder among it. A file you want out of bilbo is one to keep out of the folders you follow, and out of your agents' sessions, from the start: what bilbo has kept stays in the store.
+- bilbo keeps what a follow names and what you hand it, and the text of a session can hold what an agent read or printed in it, a file from another folder among it. A file you want out of bilbo is one to name in `exclude`, or to keep out of the folders you follow, from the start: what bilbo has kept stays in the store.
+- `exclude` names a file, a folder or a value of a Markdown file's frontmatter. bilbo keeps no file it names, a pass over the follows forgets what was kept of one, and `derive` sends nothing of it. It judges files, so a session in which an agent read one of them still holds its text: keep such a file out of your agents' sessions too.
 - `derive.not_in` names "The entries bilbo derive never sends, whatever derive.in and derive.all name". By default it is empty. A tag keeps an entry from a provider when `derive.not_in` names that tag and the entry carries it "before the run that would send it". The same row says: "An AGY conversation has no folder label: a folder here does not keep it out, a tag or the word `brain` does".
 - `digest.not_in` can keep entries out of the lists at a session's first prompt, and "bilbo recall still finds them".
-- The exact rule is in [Keys](reference/configuration.md#keys), [Follows](reference/commands.md#follows) and [What a list leaves out](reference/commands.md#what-a-list-leaves-out).
+- The exact rule is in [What exclude leaves out](reference/commands.md#what-exclude-leaves-out), [Keys](reference/configuration.md#keys), [Follows](reference/commands.md#follows) and [What a list leaves out](reference/commands.md#what-a-list-leaves-out).
 
 ## What bilbo does not protect
 
-- `bilbo forget`, and the withdrawal of a Markdown file that is gone, can take an entry out of `recall`. Of both the reference says that nothing is taken out of the store.
+- `bilbo forget`, and the withdrawal of a Markdown file that is gone, can take an entry out of `recall`. Of both the reference says that nothing is taken out of the store, and the same holds for what a rule of `exclude` forgets.
+- A rule of `exclude` does not reach the text of a session that quotes a file it names, a note typed with `bilbo remember -`, a page fetched from a URL, or anything `derive` sent before the rule was written.
 - A model's notes can repeat what an entry held: "the notes hold whatever names and paths they noted".
 - The exact rule is in [forget](reference/commands.md#forget), [A file that is gone](reference/commands.md#a-file-that-is-gone) and [derive](reference/commands.md#derive).
 

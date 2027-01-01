@@ -1,11 +1,17 @@
+use bilbo_entries::exclude::Rules;
+use bilbo_entries::exclude::sweep::{Swept, sweep};
+use bilbo_entries::files::Files;
 use bilbo_entries::follows::{self, Follow, Planned};
+use bilbo_entries::forget::Labelled;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::{self, Output};
 use bilbo_search::index::Index;
 use bilbo_store::entries::{Entries, StoreError};
+use bilbo_store::labels::Labels;
 use bilbo_store::segments::{Closed, Held, Options, Store};
 
 use super::disk::Disk;
+use super::excluded;
 use super::index::update;
 use super::messages::{for_person, left, moves, passed, refusals, stopped, withdrawals};
 use super::view;
@@ -29,32 +35,58 @@ pub struct Progress {
     pub fatal: bool,
 }
 
+/// What a pass over the follows takes, and what a file is judged by when it is kept.
+#[derive(Clone, Copy)]
+pub struct Round<'a> {
+    pub follows: &'a [Follow],
+    pub kinds: &'a [Box<dyn Kind>],
+    pub rules: &'a Rules,
+    pub labelled: &'a Labelled<'a>,
+    /// What the rules look at a kept entry's file through.
+    pub files: &'a dyn Files,
+}
+
+/// What a pass did.
+#[derive(Default)]
+pub struct Kept {
+    pub outputs: Vec<Output>,
+    pub swept: Swept,
+}
+
+impl Kept {
+    fn totals(&self) -> view::Totals {
+        let mut totals = view::Totals::of(&self.outputs);
+        totals.forgot(&self.swept.left);
+        totals
+    }
+}
+
 pub struct Pass<'k> {
     planned: Vec<Planned<'k>>,
-    kinds: &'k [Box<dyn Kind>],
     pub messages: Vec<Message>,
     /// A follow could not run: the run exits 1.
     pub failed: bool,
+    round: Round<'k>,
 }
 
 impl<'k> Pass<'k> {
-    pub fn plan(follows: &[Follow], kinds: &'k [Box<dyn Kind>]) -> Pass<'k> {
-        Pass::plan_in(follows, kinds, &Disk)
+    #[must_use]
+    pub fn plan(round: Round<'k>) -> Pass<'k> {
+        Pass::plan_in(round, &Disk)
     }
 
-    pub fn plan_in(
-        follows: &[Follow],
-        kinds: &'k [Box<dyn Kind>],
-        files: &dyn bilbo_entries::files::Files,
-    ) -> Pass<'k> {
-        let planned = follows::plan(follows, kinds, files);
+    #[must_use]
+    pub fn plan_in(round: Round<'k>, files: &dyn Files) -> Pass<'k> {
+        let planned = follows::plan(round.follows, round.kinds, round.rules, files);
+        let mut messages = excluded::unfound(round.rules);
+        messages.extend(planned_messages(&planned));
         Pass {
-            messages: planned_messages(&planned),
+            messages,
             failed: planned
                 .iter()
                 .any(|planned| matches!(planned, Planned::Failed(..))),
             planned,
-            kinds,
+            round,
         }
     }
 
@@ -68,12 +100,22 @@ impl<'k> Pass<'k> {
             .sum()
     }
 
-    pub fn keep_into(
+    /// Forgets what the rules now name before it keeps anything.
+    pub fn keep_into<S: Entries + Labels>(
         &self,
-        entries: &mut dyn Entries,
-        outputs: &mut Vec<Output>,
+        store: &mut S,
+        kept: &mut Kept,
     ) -> Result<(), remember::Error> {
-        follows::keep_into(&self.planned, self.kinds, &Disk, entries, outputs)
+        let round = &self.round;
+        kept.swept = sweep(
+            round.rules,
+            round.kinds,
+            &self.planned,
+            round.files,
+            round.labelled,
+            store,
+        )?;
+        follows::keep_into(&self.planned, round.kinds, &Disk, store, &mut kept.outputs)
     }
 }
 
@@ -82,12 +124,12 @@ impl<'k> Pass<'k> {
 pub fn run(
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
     store: Options,
 ) -> Result<Outcome, Failure> {
-    looking(&indexing.progress, &settings.follow.value);
-    let pass = Pass::plan(&settings.follow.value, kinds);
+    looking(&indexing.progress, round.follows);
+    let pass = Pass::plan(*round);
     keeping(&indexing.progress, &pass);
     let mut diagnostics = pass.messages.clone();
     let layout = settings.layout();
@@ -107,39 +149,40 @@ pub fn run(
         }
         Err(error) => return Ok(Outcome::stopped(diagnostics, &Failure::from(error), "")),
     };
-    let mut outputs = Vec::new();
-    if let Err(error) = pass.keep_into(&mut store, &mut outputs) {
+    let mut kept = Kept::default();
+    if let Err(error) = pass.keep_into(&mut store, &mut kept) {
         return Ok(stopped(
-            &outputs,
+            &kept.outputs,
             diagnostics,
             &Failure::Refused(sanitize(&error.to_string())),
             false,
         ));
     }
-    let kept = view::Totals::of(&outputs).kept();
-    let closing = finish(store, &settings.follow.value, kinds, indexing, kept);
-    diagnostics.extend(refusals(&outputs));
+    let closing = finish(
+        store,
+        round,
+        indexing,
+        view::Totals::of(&kept.outputs).kept(),
+    );
+    diagnostics.extend(refusals(&kept.outputs));
+    diagnostics.extend(excluded::unread(&kept.swept.unread));
+    diagnostics.extend(excluded::excluded(&kept.outputs));
     if !closing.failed {
-        diagnostics.extend(moves(&outputs));
-        diagnostics.extend(withdrawals(&outputs));
-        diagnostics.extend(passed(&outputs));
-        diagnostics.extend(left(&outputs));
+        diagnostics.extend(excluded::forgot(&kept.swept.left));
+        diagnostics.extend(moves(&kept.outputs));
+        diagnostics.extend(withdrawals(&kept.outputs));
+        diagnostics.extend(passed(&kept.outputs));
+        diagnostics.extend(left(&kept.outputs));
     }
     diagnostics.extend(closing.messages);
     Ok(outcome(
-        &outputs,
+        &kept,
         diagnostics,
         pass.failed || closing.failed || closing.refused,
     ))
 }
 
-pub fn finish(
-    store: Store,
-    follows: &[Follow],
-    kinds: &[Box<dyn Kind>],
-    indexing: &Indexing<'_>,
-    kept: u64,
-) -> Closing {
+pub fn finish(store: Store, round: &Round<'_>, indexing: &Indexing<'_>, kept: u64) -> Closing {
     let before = indexing.progress.saying();
     let mut index = (indexing.index)(store.cache());
     let updated = update(&store, index.as_mut(), indexing.tries, kept, indexing);
@@ -147,7 +190,7 @@ pub fn finish(
         kept,
         fatal: updated.fatal,
     };
-    let mut closing = close(store, index.as_mut(), follows, kinds, indexing, progress);
+    let mut closing = close(store, index.as_mut(), round, indexing, progress);
     let mut messages = updated.messages;
     messages.append(&mut closing.messages);
     closing.messages = messages;
@@ -160,8 +203,7 @@ pub fn finish(
 pub fn close(
     mut store: Store,
     index: &mut dyn Index,
-    follows: &[Follow],
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
     mut progress: Progress,
 ) -> Closing {
@@ -173,21 +215,25 @@ pub fn close(
             Ok(Closed::Released) => break,
             Ok(Closed::Again(again)) => {
                 store = *again;
-                looking(&indexing.progress, follows);
-                let mut pass = Pass::plan(follows, kinds);
+                looking(&indexing.progress, round.follows);
+                let mut pass = Pass::plan(*round);
                 keeping(&indexing.progress, &pass);
                 closing.messages.append(&mut pass.messages);
                 closing.refused |= pass.failed;
-                let mut outputs = Vec::new();
-                match pass.keep_into(&mut store, &mut outputs) {
+                let mut kept = Kept::default();
+                match pass.keep_into(&mut store, &mut kept) {
                     Ok(()) => {
-                        let totals = view::Totals::of(&outputs);
-                        closing.refused |= totals.tally.refused > 0;
-                        closing.messages.extend(refusals(&outputs));
-                        let mut lines = moves(&outputs);
-                        lines.extend(withdrawals(&outputs));
-                        lines.extend(passed(&outputs));
-                        lines.extend(left(&outputs));
+                        let totals = kept.totals();
+                        let unread = &kept.swept.unread;
+                        closing.refused |= totals.tally.refused > 0 || !unread.is_empty();
+                        closing.messages.extend(refusals(&kept.outputs));
+                        closing.messages.extend(excluded::unread(unread));
+                        closing.messages.extend(excluded::excluded(&kept.outputs));
+                        let mut lines = excluded::forgot(&kept.swept.left);
+                        lines.extend(moves(&kept.outputs));
+                        lines.extend(withdrawals(&kept.outputs));
+                        lines.extend(passed(&kept.outputs));
+                        lines.extend(left(&kept.outputs));
                         said.push((closing.messages.len(), lines));
                         closing.messages.push(again_line(&totals));
                         progress.kept += totals.kept();
@@ -199,7 +245,7 @@ pub fn close(
                             progress.fatal = updated.fatal;
                         }
                     }
-                    Err(error) => again_failed(&error, &outputs, &mut closing),
+                    Err(error) => again_failed(&error, &kept.outputs, &mut closing),
                 }
             }
             Err(error) => {
@@ -287,13 +333,9 @@ fn planned_messages(planned: &[Planned<'_>]) -> Vec<Message> {
     messages
 }
 
-pub fn outcome(
-    outputs: &[bilbo_entries::remember::Output],
-    diagnostics: Vec<Message>,
-    failed: bool,
-) -> Outcome {
-    let totals = view::Totals::of(outputs);
-    let refused = totals.tally.refused > 0;
+pub fn outcome(kept: &Kept, diagnostics: Vec<Message>, failed: bool) -> Outcome {
+    let totals = kept.totals();
+    let refused = totals.tally.refused > 0 || !kept.swept.unread.is_empty();
     let human = totals.clone();
     let run = view::Run {
         by_hand: false,
@@ -311,6 +353,7 @@ pub fn outcome(
 
 #[cfg(test)]
 mod tests {
+    use bilbo_entries::exclude::Rules;
     use std::path::PathBuf;
 
     use bilbo_entries::files::{Memory, Node};
@@ -340,6 +383,7 @@ mod tests {
             kind: kind.map(str::to_owned),
         };
         let kinds = crate::listed();
+        let rules = Rules::default();
         let planned = plan(
             &[
                 follow("/gone", Some("session")),
@@ -349,6 +393,7 @@ mod tests {
                 follow("/notes", None),
             ],
             &kinds,
+            &rules,
             &files,
         );
         let lines: Vec<(Mark, String)> = planned_messages(&planned)

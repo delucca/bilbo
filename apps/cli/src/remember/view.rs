@@ -1,3 +1,4 @@
+use bilbo_entries::exclude::sweep::Left;
 use bilbo_entries::remember::{Item, Met, Outcome, Output, Tally};
 
 use crate::console::facts;
@@ -34,6 +35,11 @@ impl Totals {
             totals.updated += output.items.iter().filter(|item| updated(item)).count() as u64;
         }
         totals
+    }
+
+    /// An entry the sweep forgot is one the run updated, and so is each that went with it.
+    pub fn forgot(&mut self, left: &[Left]) {
+        self.updated += left.iter().map(|left| 1 + left.with).sum::<u64>();
     }
 
     pub fn kept(&self) -> u64 {

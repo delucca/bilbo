@@ -23,7 +23,7 @@ mod replay;
 pub use crate::lanes::Which;
 pub use asks::{Asks, Paying, paid};
 pub use one::One;
-pub use replay::{Replayed, replay};
+pub use replay::{Keeping, Replayed, replay};
 
 use machine::Machine;
 

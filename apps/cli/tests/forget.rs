@@ -24,6 +24,7 @@ use bilbo_store::segments::{Options, Step, Store};
 
 use crate::note_line;
 use crate::notes;
+use crate::rounds::round;
 use crate::runner::{self, Run};
 use crate::sandbox;
 use crate::scratch;
@@ -588,13 +589,8 @@ fn a_served_pass_says_its_passed_over_line_unless_the_store_fails_at_the_close()
         fs::write(settings.layout().state.join("store.again"), b"1").expect("the flag");
         let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
 
-        let closing = bilbo_cli::remember::follows::finish(
-            store,
-            &settings.follow.value,
-            &kinds,
-            &indexing,
-            0,
-        );
+        let closing =
+            bilbo_cli::remember::follows::finish(store, &round(&settings, &kinds), &indexing, 0);
 
         let lines: Vec<String> = closing
             .messages

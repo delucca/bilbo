@@ -368,6 +368,67 @@ fn write<S: Entries>(store: &mut S, plan: &Plan, named: &[Id]) -> Result<Gone, E
     })
 }
 
+/// Whether a forget has nothing left to write for this entry by itself.
+fn done_with(store: &dyn Entries, id: Id) -> Result<bool, StoreError> {
+    let Some(label) = store.meta(id)?.and_then(|meta| meta.labels.capture) else {
+        return Ok(true);
+    };
+    Ok(Forgotten::read(id, &label).is_some()
+        && store.by_capture(&label)?.as_ref().is_some_and(emptied))
+}
+
+/// Of `ids`, those a forget still has something to write for: the entry, or one that belongs to it.
+/// One scan of what belongs to what, however many ids are asked.
+pub fn unsettled<S: Entries + Labels>(
+    ids: &[Id],
+    labelled: &Labelled<'_>,
+    store: &S,
+) -> Result<BTreeSet<Id>, StoreError> {
+    let mut open = BTreeSet::new();
+    for &id in ids {
+        if !done_with(store, id)? {
+            open.insert(id);
+        }
+    }
+    let asked: BTreeSet<Id> = ids.iter().copied().collect();
+    let below = store.belonging_to(ids)?;
+    let forgotten = held(store)?;
+    let mut members = Vec::new();
+    for &member in &below {
+        members.push((member, member));
+    }
+    for owner in asked.iter().copied().chain(below) {
+        for label in labelled(owner) {
+            if let Some(head) = store.by_capture(&label)? {
+                members.push((head.id, owner));
+            }
+            members.extend(
+                forgotten
+                    .iter()
+                    .filter(|forgotten| forgotten.had == label)
+                    .map(|forgotten| (forgotten.id, owner)),
+            );
+        }
+    }
+    for (member, from) in members {
+        if done_with(store, member)? {
+            continue;
+        }
+        let mut above = from;
+        let mut seen = BTreeSet::new();
+        while seen.insert(above) {
+            if asked.contains(&above) {
+                open.insert(above);
+            }
+            let Some(next) = store.meta(above)?.and_then(|meta| meta.labels.id) else {
+                break;
+            };
+            above = next;
+        }
+    }
+    Ok(open)
+}
+
 pub fn forget<S: Entries + Labels>(
     request: &Request,
     labelled: &Labelled<'_>,

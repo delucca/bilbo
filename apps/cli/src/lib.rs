@@ -18,6 +18,7 @@ pub mod tag;
 use std::ffi::OsString;
 use std::rc::Rc;
 
+use bilbo_entries::exclude::Rules;
 use bilbo_entries::kind::Kind;
 use bilbo_entries::reader::Reader;
 use bilbo_search::analyze::Detect;
@@ -32,6 +33,7 @@ use bilbo_setup::launchd::Launchd;
 use bilbo_setup::program::Bounds;
 use bilbo_setup::report::Status;
 use bilbo_setup::systemd::Systemd;
+use bilbo_store::entries::Entries;
 use clap::{Command, CommandFactory, Parser, Subcommand};
 
 use crate::console::args::{Parsed, parse, typed, usage, verbs, with_verbs};
@@ -45,6 +47,9 @@ use crate::console::settings::{Group, KindKey, Settings};
 use crate::console::terminal::Terminal;
 use crate::help::overview;
 use crate::help::page::shape;
+use crate::remember::disk::Disk;
+use crate::remember::follows::Round;
+use crate::remember::guarded::Guarded;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -706,6 +711,35 @@ fn kept_out(home: Option<&std::path::Path>, path: &std::path::Path) -> Option<St
     }
 }
 
+/// What a run judges the rules of `exclude` with.
+struct Excluding {
+    rules: Rules,
+    files: Guarded,
+}
+
+impl Excluding {
+    fn new(settings: &Settings, var: &Var) -> Excluding {
+        let home = folder::home(&**var).ok();
+        Excluding {
+            rules: Rules::new(&settings.exclude.value, &Disk),
+            files: Guarded::new(
+                &settings.follow.value,
+                Box::new(move |path| kept_out(home.as_deref(), path).is_some()),
+            ),
+        }
+    }
+
+    fn round<'a>(&'a self, settings: &'a Settings, kinds: &'a [Box<dyn Kind>]) -> Round<'a> {
+        Round {
+            follows: &settings.follow.value,
+            kinds,
+            rules: &self.rules,
+            labelled: &labelled,
+            files: &self.files,
+        }
+    }
+}
+
 fn apps(var: &setup::Vars<'_>) -> Vec<Box<dyn bilbo_setup::suggest::Listed>> {
     bilbo_setup::obsidian::Obsidian::new(var, cfg!(target_os = "macos"))
         .map(|app| Box::new(app) as Box<dyn bilbo_setup::suggest::Listed>)
@@ -969,16 +1003,16 @@ fn dispatch(
                         label: note.label,
                     };
                     let page = pages(&settings);
+                    let excluding = Excluding::new(&settings, &env.var);
                     let result = remember::run(
                         root,
                         args,
                         env,
                         &settings,
-                        &kinds,
+                        &excluding.round(&settings, &kinds),
                         &indexing,
                         &remember::Handed {
                             written: &written,
-                            labelled: &labelled,
                             page: &page,
                         },
                     );
@@ -1000,11 +1034,13 @@ fn dispatch(
                         &counted,
                         progress.clone(),
                     ));
+                    let excluding = Excluding::new(&settings, &env.var);
+                    let round = excluding.round(&settings, &kinds);
                     let result = refresh::run(&args, env, &|env| {
                         remember::follows::run(
                             env,
                             &settings,
-                            &kinds,
+                            &round,
                             &indexing,
                             settings.store.options(),
                         )
@@ -1097,13 +1133,14 @@ fn dispatch(
                         &counted,
                         progress.clone(),
                     ));
+                    let excluding = Excluding::new(&settings, &env.var);
+                    let round = excluding.round(&settings, &kinds);
                     let result =
                         tag::run(root, &args, env, &settings, &indexing, &|store, index| {
                             remember::follows::close(
                                 store,
                                 index,
-                                &settings.follow.value,
-                                &kinds,
+                                &round,
                                 &indexing,
                                 remember::follows::Progress::default(),
                             )
@@ -1126,21 +1163,15 @@ fn dispatch(
                         &counted,
                         progress.clone(),
                     ));
+                    let excluding = Excluding::new(&settings, &env.var);
+                    let round = excluding.round(&settings, &kinds);
                     let result = forget::run(
                         root,
                         &args,
                         env,
                         &settings,
                         &readers,
-                        &|store| {
-                            remember::follows::finish(
-                                store,
-                                &settings.follow.value,
-                                &kinds,
-                                &indexing,
-                                0,
-                            )
-                        },
+                        &|store| remember::follows::finish(store, &round, &indexing, 0),
                         &labelled,
                     );
                     env.notice = progress.finish();
@@ -1161,12 +1192,13 @@ fn dispatch(
                         &counted,
                         progress.clone(),
                     ));
+                    let excluding = Excluding::new(&settings, &env.var);
+                    let round = excluding.round(&settings, &kinds);
                     let result = reindex::run(&args, env, &settings, &indexing, &|store, index| {
                         remember::follows::close(
                             store,
                             index,
-                            &settings.follow.value,
-                            &kinds,
+                            &round,
                             &indexing,
                             remember::follows::Progress::default(),
                         )
@@ -1192,6 +1224,17 @@ fn dispatch(
                     let committed = |cache: &std::path::Path| lookup(cache, &settings.search);
                     let note = notes();
                     let held_back = held_back();
+                    let excluding = Excluding::new(&settings, &env.var);
+                    let round = excluding.round(&settings, &kinds);
+                    let excluded = |entries: &dyn Entries, id| {
+                        bilbo_entries::exclude::unsendable(
+                            round.rules,
+                            round.kinds,
+                            round.files,
+                            entries,
+                            id,
+                        )
+                    };
                     let hand = derive::Hand {
                         readers: &readers,
                         tokenizer: indexing.tokenizer,
@@ -1204,6 +1247,7 @@ fn dispatch(
                             read: &note.paragraph,
                         },
                         held_back: &held_back,
+                        excluded: &excluded,
                         writer: &counted_writer(&settings, &progress),
                         progress: progress.clone(),
                         finish: &|store, kept| {
@@ -1212,19 +1256,12 @@ fn dispatch(
                                 return remember::follows::close(
                                     store,
                                     index.as_mut(),
-                                    &settings.follow.value,
-                                    &kinds,
+                                    &round,
                                     &indexing,
                                     remember::follows::Progress::default(),
                                 );
                             }
-                            remember::follows::finish(
-                                store,
-                                &settings.follow.value,
-                                &kinds,
-                                &indexing,
-                                kept,
-                            )
+                            remember::follows::finish(store, &round, &indexing, kept)
                         },
                     };
                     let result = derive::run(root, &args, env, &settings, &hand);

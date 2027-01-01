@@ -1921,6 +1921,7 @@ mod by_hand {
     use bilbo_pages::keys::ConvertBounds;
 
     use super::{Sandbox, runner};
+    use crate::rounds::round;
 
     pub struct Pdf {
         pub when: Rc<Cell<u64>>,
@@ -2265,11 +2266,10 @@ mod by_hand {
             args,
             &mut env,
             &settings,
-            &bilbo_cli::kinds(&settings).expect("the kinds"),
+            &round(&settings, &bilbo_cli::kinds(&settings).expect("the kinds")),
             &indexing,
             &bilbo_cli::remember::Handed {
                 written: &written,
-                labelled: &bilbo_cli::labelled,
                 page: &needs,
             },
         );

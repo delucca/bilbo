@@ -1,0 +1,676 @@
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use bilbo_entries::exclude::sweep::{Left, Swept, sweep};
+use bilbo_entries::exclude::{self, Rule, Rules};
+use bilbo_entries::files::{Files, Memory, Node};
+use bilbo_entries::follows::{self, Follow};
+use bilbo_entries::forget::Forgotten;
+use bilbo_entries::kind::Kind;
+use bilbo_entries::remember::{self, Error, Met, Outcome, Output, Run, Tagging};
+use bilbo_store::entries::{Generation, Head, Mark, Stamp};
+use bilbo_store::id::Id;
+use bilbo_store::labels::{CaptureLabel, Tags};
+
+use crate::fakes::{Counting, FakeEntries, FakeKind, id};
+use crate::request;
+
+const SECRET: &str = "sensitivity=restricted|the private text|";
+const OPEN: &str = "sensitivity=public|the open text|";
+
+fn kinds() -> Vec<Box<dyn Kind>> {
+    vec![Box::new(FakeKind::fielded())]
+}
+
+fn entries() -> FakeEntries {
+    FakeEntries::new().reading().belonging().resolving()
+}
+
+fn by_path(path: &str, files: &dyn Files) -> Rules {
+    Rules::new(&[Rule::Path(PathBuf::from(path))], files)
+}
+
+fn by_field() -> Rules {
+    Rules::new(
+        &[Rule::Field {
+            name: "sensitivity".into(),
+            values: vec!["restricted".into()],
+        }],
+        &Memory::new(),
+    )
+}
+
+fn noted(owner: Id) -> CaptureLabel {
+    CaptureLabel::new(format!("derive:{owner}")).expect("a label")
+}
+
+fn labelled(owner: Id) -> Vec<CaptureLabel> {
+    vec![noted(owner)]
+}
+
+fn follow(path: &str) -> Follow {
+    Follow {
+        path: PathBuf::from(path),
+        kind: None,
+    }
+}
+
+/// A pass as the program runs it: the sweep, then each follow.
+fn pass(
+    rules: &Rules,
+    files: &dyn Files,
+    entries: &mut FakeEntries,
+    paths: &[&str],
+) -> Result<(Swept, Vec<Output>), Error> {
+    let kinds = kinds();
+    let paths: Vec<Follow> = paths.iter().map(|path| follow(path)).collect();
+    let planned = follows::plan(&paths, &kinds, rules, files);
+    let swept = sweep(rules, &kinds, &planned, files, &labelled, entries)?;
+    let outputs = follows::keep(&planned, &kinds, files, entries)?;
+    Ok((swept, outputs))
+}
+
+fn swept(rules: &Rules, files: &dyn Files, entries: &mut FakeEntries) -> Vec<Left> {
+    let swept = sweep(rules, &kinds(), &[], files, &labelled, entries).expect("a sweep");
+    assert!(swept.unread.is_empty(), "{:?}", swept.unread);
+    swept.left
+}
+
+fn hand(rules: &Rules, files: &dyn Files, entries: &mut FakeEntries, target: &str) -> Output {
+    let kinds = kinds();
+    let plan = remember::plan(&request(target), &kinds, rules, files).expect("a plan");
+    remember::keep(&plan, files, entries).expect("a keep")
+}
+
+fn keep(files: &dyn Files, entries: &mut FakeEntries, path: &str) -> Id {
+    let kinds = kinds();
+    let mut asked = request(path);
+    asked.run = Run::Pass;
+    asked.tags = Tagging::default();
+    let plan = remember::plan(&asked, &kinds, &exclude::NONE, files).expect("a plan");
+    let output = remember::keep(&plan, files, entries).expect("a keep");
+    match output.items.first().map(|item| &item.outcome) {
+        Some(&Outcome::New(id)) => id,
+        other => panic!("{path} was not kept: {other:?}"),
+    }
+}
+
+fn outcomes(output: &Output) -> Vec<(&str, Outcome)> {
+    output
+        .items
+        .iter()
+        .map(|item| (item.path.to_str().expect("utf-8"), item.outcome.clone()))
+        .collect()
+}
+
+fn is_forgotten(entries: &FakeEntries, held: Id) -> bool {
+    let Some(label) = entries.metas[&held].labels.capture.clone() else {
+        return false;
+    };
+    Forgotten::read(held, &label).is_some() && entries.heads[label.as_str()].records == 0
+}
+
+fn field_words() -> String {
+    "exclude names the field sensitivity with the value restricted".into()
+}
+
+#[test]
+fn an_excluded_path_is_never_read_nor_looked_up() {
+    let files = Counting::new(
+        Memory::new()
+            .file("/t/open.fake", OPEN)
+            .file("/t/private/a.fake", OPEN),
+    );
+    let rules = by_path("/t/private", &files);
+    let why = Outcome::Excluded("exclude names the path /t/private".into());
+
+    let mut store = entries();
+    let output = hand(&rules, &files, &mut store, "/t");
+    assert_eq!(
+        outcomes(&output),
+        [
+            ("/t/open.fake", Outcome::New(id(1))),
+            ("/t/private/a.fake", why.clone())
+        ]
+    );
+    assert_eq!(output.claimed, 1);
+    assert_eq!(output.tally().refused, 0);
+
+    let (_, outputs) = pass(&rules, &files, &mut store, &["/t"]).expect("a pass");
+    assert_eq!(outcomes(&outputs[0])[1], ("/t/private/a.fake", why));
+
+    for path in ["/t/private/a.fake", "/t/private/a.fake.z"] {
+        assert_eq!(Counting::count(&files.read_paths, path), 0, "{path}");
+        assert_eq!(Counting::count(&files.stamps, path), 0, "{path}");
+    }
+    assert!(
+        !store
+            .looked
+            .borrow()
+            .iter()
+            .any(|label| label.contains("private"))
+    );
+}
+
+#[test]
+fn an_excluded_field_is_never_captured_by_a_pass_or_by_hand() {
+    let files = Memory::new()
+        .file("/t/open.fake", OPEN)
+        .file("/t/secret.fake", SECRET);
+    let rules = by_field();
+    let secret = ("/t/secret.fake", Outcome::Excluded(field_words()));
+
+    let mut passed = entries();
+    let (_, outputs) = pass(&rules, &files, &mut passed, &["/t"]).expect("a pass");
+    assert_eq!(outcomes(&outputs[0])[1], secret);
+
+    let mut folder = entries();
+    let output = hand(&rules, &files, &mut folder, "/t");
+    assert_eq!(outcomes(&output)[1], secret);
+    assert_eq!(output.claimed, 1);
+
+    let mut file = entries();
+    let output = hand(&rules, &files, &mut file, "/t/secret.fake");
+    assert_eq!(outcomes(&output), [secret]);
+    assert_eq!(output.claimed, 0);
+
+    for store in [passed, folder, file] {
+        assert!(
+            store.seen.iter().all(|seen| !seen.label.contains("secret")),
+            "{:?}",
+            store.seen
+        );
+    }
+}
+
+#[test]
+fn a_file_whose_stamp_matches_is_read_when_a_field_rule_exists() {
+    let files = Memory::new().file("/t/secret.fake", SECRET);
+    let mut store = entries();
+    keep(&files, &mut store, "/t/secret.fake");
+    assert!(store.heads["file:/t/secret.fake"].stamp.is_some());
+    let written = store.writes.len();
+
+    let output = hand(&by_field(), &files, &mut store, "/t");
+
+    assert_eq!(
+        outcomes(&output),
+        [("/t/secret.fake", Outcome::Excluded(field_words()))]
+    );
+    assert_eq!(store.writes.len(), written);
+}
+
+#[test]
+fn a_path_rule_alone_reads_no_unchanged_file() {
+    let files = Counting::new(
+        Memory::new()
+            .file("/t/open.fake", OPEN)
+            .folder("/t/private"),
+    );
+    let mut store = entries();
+    let held = keep(&files, &mut store, "/t/open.fake");
+    files.read_paths.borrow_mut().clear();
+
+    let (_, outputs) =
+        pass(&by_path("/t/private", &files), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert_eq!(
+        outcomes(&outputs[0]),
+        [("/t/open.fake", Outcome::Unchanged(held))]
+    );
+    assert!(files.read_paths.borrow().is_empty());
+}
+
+#[test]
+fn a_clear_unchanged_file_ends_as_it_did() {
+    const OTHER: &str = "01JC5Q3V7XKM4P8R2T6W9YB0DE";
+    let text = format!("id={OTHER}|");
+    let files = Memory::new().file("/t/a.fake", text.clone());
+    let mut store = entries();
+    let other = Id::parse(OTHER).expect("an id");
+    store = store.kept_under(Some("file:/u/b.fake"), other, "fake", Tags::default());
+    store = store.kept_under(Some("file:/t/a.fake"), id(2), "fake", Tags::default());
+    if let Some(head) = store.heads.get_mut("file:/t/a.fake") {
+        head.stamp = Some(Stamp {
+            size: text.len() as u64,
+            modified: SystemTime::UNIX_EPOCH,
+        });
+    }
+
+    let output = hand(&by_field(), &files, &mut store, "/t/a.fake");
+
+    assert_eq!(
+        outcomes(&output),
+        [("/t/a.fake", Outcome::Unchanged(id(2)))]
+    );
+}
+
+fn refusal(held: Id) -> Outcome {
+    Outcome::Refused(format!(
+        "exclude cannot be judged: the fake kind cannot tell it; to take the kept entry out now, run bilbo forget {held}"
+    ))
+}
+
+#[test]
+fn a_document_that_cannot_be_judged_is_refused_and_its_clean_entry_stays() {
+    let mut store = entries();
+    let held = keep(
+        &Memory::new().file("/t/a.fake", OPEN),
+        &mut store,
+        "/t/a.fake",
+    );
+    let broken = Memory::new().file("/t/a.fake", "?sensitivity: [|");
+    let written = store.writes.len();
+
+    for _ in 0..2 {
+        let (swept, outputs) = pass(&by_field(), &broken, &mut store, &["/t"]).expect("a pass");
+        assert!(swept.left.is_empty());
+        assert_eq!(outcomes(&outputs[0]), [("/t/a.fake", refusal(held))]);
+    }
+    assert_eq!(store.writes.len(), written);
+
+    let fresh = hand(&by_field(), &broken, &mut entries(), "/t/a.fake");
+    assert_eq!(
+        outcomes(&fresh),
+        [(
+            "/t/a.fake",
+            Outcome::Refused("exclude cannot be judged: the fake kind cannot tell it".into())
+        )]
+    );
+}
+
+#[test]
+fn a_doubt_alone_never_forgets_an_entry() {
+    let files = Memory::new().file("/t/a.fake", "?sensitivity: [|");
+    let mut store = entries();
+    let held = keep(&files, &mut store, "/t/a.fake");
+    let written = store.writes.len();
+
+    let (swept, outputs) = pass(&by_field(), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert!(swept.left.is_empty());
+    assert_eq!(outcomes(&outputs[0]), [("/t/a.fake", refusal(held))]);
+    assert_eq!(store.writes.len(), written);
+    assert!(!is_forgotten(&store, held));
+}
+
+#[test]
+fn the_file_as_it_is_now_decides_where_it_can_be_judged() {
+    let mut store = entries();
+    let held = keep(
+        &Memory::new().file("/t/a.fake", SECRET),
+        &mut store,
+        "/t/a.fake",
+    );
+    let unmarked = Memory::new().file("/t/a.fake", OPEN);
+
+    let (swept, outputs) = pass(&by_field(), &unmarked, &mut store, &["/t"]).expect("a pass");
+
+    assert!(swept.left.is_empty());
+    assert_eq!(
+        outcomes(&outputs[0]),
+        [("/t/a.fake", Outcome::NewGeneration(held))]
+    );
+}
+
+#[test]
+fn what_it_kept_last_decides_for_a_file_that_cannot_be_judged_or_read() {
+    for now in [
+        Memory::new().file("/t/a.fake", "?sensitivity: [|"),
+        Memory::new().unreadable("/t/a.fake", Node::File),
+    ] {
+        let mut store = entries();
+        let held = keep(
+            &Memory::new().file("/t/a.fake", SECRET),
+            &mut store,
+            "/t/a.fake",
+        );
+
+        let left = swept(&by_field(), &now, &mut store);
+
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].id, left[0].file), (held, true));
+        assert_eq!(left[0].why, field_words());
+        assert!(is_forgotten(&store, held));
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_forgets_nothing_and_is_kept_again_untouched() {
+    let readable = Memory::new().file("/t/a.fake", OPEN);
+    let mut store = entries();
+    let held = keep(&readable, &mut store, "/t/a.fake");
+    let written = store.writes.len();
+    let locked = Memory::new().unreadable("/t/a.fake", Node::File);
+
+    for _ in 0..2 {
+        let (swept, _) = pass(&by_field(), &locked, &mut store, &["/t"]).expect("a pass");
+        assert!(swept.left.is_empty());
+    }
+    let (_, outputs) = pass(&by_field(), &readable, &mut store, &["/t"]).expect("a pass");
+
+    assert_eq!(
+        outcomes(&outputs[0]),
+        [("/t/a.fake", Outcome::Unchanged(held))]
+    );
+    assert_eq!(store.writes.len(), written);
+}
+
+/// A kept entry, its subagent and the notes written of it.
+fn family(store: &mut FakeEntries) -> (Memory, Id, Id, Id) {
+    let files = Memory::new()
+        .file("/t/a.fake", OPEN)
+        .file("/t/a.sub.fake", "x|")
+        .file("/t/other.fake", "y|");
+    let owner = keep(&files, store, "/t/a.fake");
+    let sub = keep(&files, store, "/t/a.sub.fake");
+    keep(&files, store, "/t/other.fake");
+    let notes = id(9);
+    let label = noted(owner);
+    store
+        .kept
+        .insert((notes, Generation(1)), vec![b"n|".to_vec()]);
+    store.heads.insert(
+        label.to_string(),
+        Head {
+            id: notes,
+            generation: Generation(1),
+            records: 1,
+            mark: Mark::of(b"n|"),
+            stamp: None,
+        },
+    );
+    let mut meta = store.metas[&owner].clone();
+    meta.id = notes;
+    meta.labels.capture = Some(label);
+    meta.labels.id = None;
+    store.metas.insert(notes, meta);
+    (files, owner, sub, notes)
+}
+
+#[test]
+fn a_kept_entry_is_forgotten_with_what_belongs_to_it() {
+    let mut store = entries();
+    let (files, owner, sub, notes) = family(&mut store);
+
+    let (swept, _) =
+        pass(&by_path("/t/a.fake", &files), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert_eq!(
+        swept.left,
+        [Left {
+            path: PathBuf::from("/t/a.fake"),
+            why: "exclude names the path /t/a.fake".into(),
+            id: owner,
+            held: Some(Generation(1)),
+            with: 2,
+            file: true,
+        }]
+    );
+    for held in [owner, sub, notes] {
+        assert!(is_forgotten(&store, held), "{held}");
+    }
+}
+
+#[test]
+fn a_forget_stopped_anywhere_is_finished_by_the_next_pass() {
+    for stopped_at in 1..=6 {
+        for by_rule in ["path", "field"] {
+            let mut store = entries();
+            let (_, owner, sub, notes) = family(&mut store);
+            let files = Memory::new()
+                .file("/t/a.fake", SECRET)
+                .file("/t/a.sub.fake", "x|")
+                .file("/t/other.fake", "y|");
+            let rules = if by_rule == "path" {
+                by_path("/t/a.fake", &files)
+            } else {
+                by_field()
+            };
+            // The field rule reads the file, so the entry holds what the file says.
+            store
+                .kept
+                .insert((owner, Generation(1)), vec![SECRET.as_bytes().to_vec()]);
+            store.fail_write = Some(store.writes.len() + stopped_at);
+
+            let kinds = kinds();
+            sweep(&rules, &kinds, &[], &files, &labelled, &mut store)
+                .expect_err("the store stopped");
+            swept(&rules, &files, &mut store);
+
+            for held in [owner, sub, notes] {
+                assert!(
+                    is_forgotten(&store, held),
+                    "{by_rule}, write {stopped_at}: {held}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_second_pass_says_and_writes_nothing_and_reads_no_forgotten_entry() {
+    for by_rule in ["path", "field"] {
+        let mut store = entries();
+        let (_, owner, ..) = family(&mut store);
+        let files = Counting::new(
+            Memory::new()
+                .file("/t/a.fake", SECRET)
+                .file("/t/a.sub.fake", "x|"),
+        );
+        let rules = if by_rule == "path" {
+            by_path("/t/a.fake", &files)
+        } else {
+            by_field()
+        };
+        assert_eq!(swept(&rules, &files, &mut store).len(), 1);
+        let written = store.writes.len();
+        files.read_paths.borrow_mut().clear();
+        store.asked.borrow_mut().clear();
+
+        assert!(swept(&rules, &files, &mut store).is_empty(), "{by_rule}");
+
+        assert_eq!(store.writes.len(), written, "{by_rule}");
+        assert_eq!(*store.asked.borrow(), ["file:", "forgotten:"], "{by_rule}");
+        assert_eq!(
+            Counting::count(&files.read_paths, "/t/a.fake"),
+            0,
+            "{by_rule}"
+        );
+        assert!(is_forgotten(&store, owner));
+    }
+}
+
+#[test]
+fn an_entry_no_follow_covers_is_forgotten_too() {
+    let files = Memory::new()
+        .file("/t/a.fake", OPEN)
+        .file("/u/b.fake", OPEN);
+    let mut store = entries();
+    let held = keep(&files, &mut store, "/u/b.fake");
+
+    let (swept, _) = pass(&by_path("/u", &files), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert_eq!(swept.left.len(), 1);
+    assert!(is_forgotten(&store, held));
+}
+
+#[test]
+fn an_entry_whose_file_is_gone_is_judged_by_what_it_held() {
+    let empty = Memory::new().folder("/t");
+    for (rules, text, leaves) in [
+        (by_path("/t/a.fake", &empty), OPEN, true),
+        (by_path("/t/b.fake", &empty), OPEN, false),
+        (by_field(), SECRET, true),
+        (by_field(), OPEN, false),
+    ] {
+        let mut store = entries();
+        let held = keep(
+            &Memory::new().file("/t/a.fake", text),
+            &mut store,
+            "/t/a.fake",
+        );
+
+        let left = swept(&rules, &empty, &mut store);
+
+        assert_eq!(left.iter().any(|left| !left.file), leaves, "{text}");
+        assert_eq!(is_forgotten(&store, held), leaves, "{text}");
+    }
+}
+
+#[test]
+fn a_withdrawn_entry_is_judged_by_the_last_text_it_held() {
+    let mut store = entries();
+    let held = keep(
+        &Memory::new().file("/t/a.fake", SECRET),
+        &mut store,
+        "/t/a.fake",
+    );
+    store.kept.insert((held, Generation(2)), Vec::new());
+    if let Some(head) = store.heads.get_mut("file:/t/a.fake") {
+        head.generation = Generation(2);
+        head.records = 0;
+    }
+
+    let left = swept(&by_field(), &Memory::new(), &mut store);
+
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].held, Some(Generation(1)));
+}
+
+#[test]
+fn an_excluded_file_named_by_hand_does_not_bring_its_entry_back() {
+    let files = Memory::new().file("/t/a.fake", SECRET);
+    let mut store = entries();
+    let held = keep(&files, &mut store, "/t/a.fake");
+    swept(&by_field(), &files, &mut store);
+    let written = store.writes.len();
+
+    let rules = [by_field(), by_path("/t/a.fake", &files)];
+    for rules in &rules {
+        let output = hand(rules, &files, &mut store, "/t/a.fake");
+        assert!(matches!(output.items[0].outcome, Outcome::Excluded(_)));
+    }
+
+    assert_eq!(store.writes.len(), written);
+    assert!(is_forgotten(&store, held));
+}
+
+#[test]
+fn a_file_kept_out_comes_in_once_no_rule_names_it_and_a_forgotten_one_is_passed_over() {
+    let files = Memory::new()
+        .file("/t/kept.fake", SECRET)
+        .file("/t/new.fake", "sensitivity=restricted|new|");
+    let mut store = entries();
+    let held = keep(&files, &mut store, "/t/kept.fake");
+    // The fake store computes no mark.
+    if let Some(head) = store.heads.get_mut("file:/t/kept.fake") {
+        head.mark = Mark::of(SECRET.as_bytes());
+    }
+    let (_, outputs) = pass(&by_field(), &files, &mut store, &["/t"]).expect("a pass");
+    assert_eq!(outputs[0].claimed, 0);
+    assert!(is_forgotten(&store, held));
+
+    let (_, outputs) = pass(&exclude::NONE, &files, &mut store, &["/t"]).expect("no rule");
+
+    assert_eq!(outputs[0].items[0].outcome, Outcome::Unchanged(held));
+    assert!(matches!(
+        outputs[0].items[0].forgotten,
+        Some(Met::Own { .. })
+    ));
+    assert!(matches!(outputs[0].items[1].outcome, Outcome::New(_)));
+}
+
+#[test]
+fn with_no_rule_the_sweep_asks_the_store_and_the_disk_nothing() {
+    let files = Counting::new(Memory::new().file("/t/a.fake", SECRET));
+    let mut store = entries();
+    keep(&files, &mut store, "/t/a.fake");
+    store.asked.borrow_mut().clear();
+    store.looked.borrow_mut().clear();
+    files.read_paths.borrow_mut().clear();
+    files.nodes.borrow_mut().clear();
+
+    assert!(swept(&exclude::NONE, &files, &mut store).is_empty());
+
+    assert!(store.asked.borrow().is_empty());
+    assert!(store.looked.borrow().is_empty());
+    assert!(files.read_paths.borrow().is_empty());
+    assert!(files.nodes.borrow().is_empty());
+}
+
+#[test]
+fn a_rule_over_a_followed_folder_stops_the_pass_before_it_writes() {
+    let files = Memory::new()
+        .file("/t/sub/a.fake", OPEN)
+        .file("/t/sub/new.fake", "sensitivity=public|new|")
+        .alias("/link", "/t/sub");
+    let cases = [
+        ("/t/sub", "/t/sub"),
+        ("/t", "/t/sub"),
+        ("/t/sub", "/link"),
+        ("/link", "/t/sub"),
+        ("/t/gone", "/t/gone"),
+    ];
+    for (rule, followed) in cases {
+        let mut store = entries();
+        keep(&files, &mut store, "/t/sub/a.fake");
+        let written = store.writes.len();
+
+        let error = pass(&by_path(rule, &files), &files, &mut store, &[followed])
+            .err()
+            .unwrap_or_else(|| panic!("{rule} over {followed}"));
+
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "exclude names the path {rule}, which is or holds the followed {followed}: take one of the two out of the config"
+            )
+        );
+        assert_eq!(store.writes.len(), written);
+    }
+    let inside = by_path("/t/sub/a.fake", &files);
+    pass(&inside, &files, &mut entries(), &["/t/sub"]).expect("a rule inside a follow");
+}
+
+#[test]
+fn an_entry_the_store_cannot_give_is_said_and_the_rest_are_judged() {
+    let files = Memory::new()
+        .file("/t/a.fake", SECRET)
+        .file("/t/b.fake", "sensitivity=restricted|b|");
+    let mut store = entries();
+    let first = keep(&files, &mut store, "/t/a.fake");
+    let second = keep(&files, &mut store, "/t/b.fake");
+    store.fail_meta = Some(store.meta_calls.get() + 1);
+
+    let found = sweep(&by_field(), &kinds(), &[], &files, &labelled, &mut store).expect("a sweep");
+
+    assert_eq!(
+        found.unread.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+        [first]
+    );
+    assert_eq!(
+        found.left.iter().map(|left| left.id).collect::<Vec<_>>(),
+        [second]
+    );
+}
+
+#[test]
+fn an_entry_with_no_path_is_never_judged() {
+    let files = Memory::new();
+    let mut store = entries();
+    for (n, label) in [(1, "url:file:/t/a.fake"), (2, "note:file:/t")] {
+        store = store.holding(
+            &CaptureLabel::new(label.to_string()).expect("a label"),
+            id(n),
+            "fake",
+            1,
+            &[SECRET.as_bytes()],
+            Tags::default(),
+        );
+    }
+
+    assert!(swept(&by_field(), &files, &mut store).is_empty());
+    assert!(swept(&by_path("/t", &files), &files, &mut store).is_empty());
+    assert!(store.writes.is_empty());
+}
