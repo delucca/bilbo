@@ -36,7 +36,8 @@ pub fn id(text: &str) -> Option<Id> {
 
 pub fn fields(bytes: &[u8]) -> Fields {
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return untold("it is not UTF-8", &String::from_utf8_lossy(bytes));
+        let text = String::from_utf8_lossy(bytes).replace('\0', "");
+        return untold("it is not UTF-8", &text);
     };
     match block(text) {
         Block::Absent => Fields::Told(Vec::new()),
@@ -201,6 +202,15 @@ mod tests {
 
     fn named() -> Verdict {
         Verdict::Excluded("exclude names the field sensitivity with the value restricted".into())
+    }
+
+    #[test]
+    fn a_utf_16_document_that_writes_the_ruled_name_is_doubted() {
+        let bytes: Vec<u8> = "\u{feff}---\nsensitivity: restricted\n---\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert_eq!(judged(&bytes), Verdict::Untold("it is not UTF-8".into()));
     }
 
     #[test]
