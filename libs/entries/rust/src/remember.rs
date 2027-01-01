@@ -14,7 +14,7 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, StoredLabels, Tag, Tags};
 use bilbo_store::opaque;
 
-use crate::exclude::{Rules, Verdict};
+use crate::exclude::{Rules, Verdict, proposed};
 use crate::files::{At, Files, Node, at};
 use crate::forget::{self, Forgotten};
 use crate::kind::{Claim, Kind, Proposal};
@@ -1012,16 +1012,13 @@ pub(crate) fn gives_way(kind: &dyn Kind, holder: &Meta, file: &Path, files: &dyn
             let Ok(bytes) = kind.unpack(old, bytes) else {
                 return false;
             };
-            let proposed = |bytes: &[u8]| {
-                kind.propose(&Claim::file(old.to_path_buf()), bytes, &|_| None)
-                    .id
-            };
             let Ok(ends) = kind.split(&bytes) else {
-                return kind.keeps_identity() && proposed(&bytes).is_some_and(|id| id != holder.id);
+                return kind.keeps_identity()
+                    && proposed(kind, old, &bytes).is_some_and(|id| id != holder.id);
             };
             bytes
                 .get(..ends.last().copied().unwrap_or(0))
-                .is_some_and(|records| proposed(records) != Some(holder.id))
+                .is_some_and(|records| proposed(kind, old, records) != Some(holder.id))
         }
     }
 }

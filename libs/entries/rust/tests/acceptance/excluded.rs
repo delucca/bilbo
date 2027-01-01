@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use bilbo_entries::exclude::{self, Rule, Rules, Unsent};
 use bilbo_entries::files::{Files, Memory, Node};
 use bilbo_entries::follows::{self, Follow};
 use bilbo_entries::forget::Forgotten;
-use bilbo_entries::kind::Kind;
+use bilbo_entries::kind::{Claim, Claims, Kind, Proposal, Refusal};
 use bilbo_entries::remember::{self, Error, Met, Outcome, Output, Run, Tagging};
 use bilbo_entries::sweep::{Left, Swept, sweep};
 use bilbo_store::entries::{Generation, Head, Mark, Stamp};
@@ -970,5 +970,200 @@ fn a_gone_file_named_by_hand_is_still_judged() {
 
         assert_eq!(outcomes(&output), [(path, Outcome::Excluded(why))]);
         assert!(store.writes.is_empty(), "{:?}", store.writes);
+    }
+}
+
+#[test]
+fn a_note_moved_out_of_a_folder_nobody_can_see_into_is_not_forgotten() {
+    let moved = marked("public", id(7));
+    let mut store = entries();
+    keep(
+        &Memory::new().file("/t/old/a.fake", moved.as_str()),
+        &mut store,
+        "/t/old/a.fake",
+    );
+    let files = Memory::new()
+        .file("/t/new/b.fake", moved.as_str())
+        .denied("/t/old/a.fake");
+
+    let (swept, _) =
+        pass(&by_path("/t/old", &files), &files, &mut store, &["/t/new"]).expect("a pass");
+
+    assert!(swept.left.is_empty(), "{:?}", swept.left);
+    assert!(!is_forgotten(&store, id(7)));
+}
+
+#[test]
+fn an_excluded_note_renamed_inside_its_excluded_folder_is_forgotten() {
+    let moved = marked("public", id(7));
+    let mut store = entries();
+    keep(
+        &Memory::new().file("/t/private/a.fake", moved.as_str()),
+        &mut store,
+        "/t/private/a.fake",
+    );
+    let files = Memory::new().file("/t/private/b.fake", moved.as_str());
+
+    let (swept, _) =
+        pass(&by_path("/t/private", &files), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert_eq!(swept.left.len(), 1);
+    assert!(is_forgotten(&store, id(7)));
+}
+
+#[test]
+fn a_renamed_note_the_pass_cannot_judge_still_spares_its_entry() {
+    let moved = marked("public", id(7));
+    let mut store = entries();
+    keep(
+        &Memory::new().file("/t/a.fake", moved.as_str()),
+        &mut store,
+        "/t/a.fake",
+    );
+    let files = Memory::new()
+        .file("/t/a.fake", SECRET)
+        .file("/t/b.fake", format!("?sensitivity={moved}"));
+
+    let (swept, _) = pass(&by_field(), &files, &mut store, &["/t"]).expect("a pass");
+
+    assert!(swept.left.is_empty(), "{:?}", swept.left);
+    assert!(!is_forgotten(&store, id(7)));
+}
+
+struct Other;
+
+impl Kind for Other {
+    fn name(&self) -> &'static str {
+        "other"
+    }
+
+    fn claims(&self, _: &dyn Files, target: &Path) -> Claims {
+        let mut claims = Claims::default();
+        if target.extension().is_some_and(|end| end == "other") {
+            claims.entries.push(Claim::file(target.to_path_buf()));
+        }
+        claims
+    }
+
+    fn split(&self, bytes: &[u8]) -> Result<Vec<usize>, Refusal> {
+        Ok(vec![bytes.len()])
+    }
+
+    fn propose(&self, _: &Claim, _: &[u8], _: &dyn Fn(&Path) -> Option<Id>) -> Proposal {
+        Proposal::default()
+    }
+}
+
+#[test]
+fn the_sweep_reads_no_file_of_another_kind_nor_a_forgotten_unchanged_one() {
+    let moved = marked("public", id(7));
+    let mut store = entries();
+    let before = Memory::new()
+        .file("/t/a.fake", moved.as_str())
+        .file("/t/x.fake", "unchanged|")
+        .file("/m/y.other", "y|");
+    keep(&before, &mut store, "/t/a.fake");
+    keep(&before, &mut store, "/t/x.fake");
+    if let Some(head) = store.heads.get_mut("file:/t/x.fake") {
+        head.mark = Mark::of(b"unchanged|");
+    }
+    let gone = by_path("/t/x.fake", &before);
+    let (swept, _) = pass(&gone, &before, &mut store, &["/t"]).expect("a pass");
+    assert_eq!(swept.left.len(), 1);
+    pass(&exclude::NONE, &before, &mut store, &["/t"]).expect("a pass");
+    let files = Counting::new(
+        before
+            .file("/t/a.fake", SECRET)
+            .file("/t/new.fake", moved.as_str()),
+    );
+    let rules = by_field();
+    let kinds: Vec<Box<dyn Kind>> = vec![Box::new(FakeKind::fielded()), Box::new(Other)];
+    let other = Follow {
+        path: PathBuf::from("/m/y.other"),
+        kind: Some("other".into()),
+    };
+    let planned = follows::plan(&[follow("/t"), other], &kinds, &rules, &files);
+    files.read_paths.borrow_mut().clear();
+
+    let swept = sweep(&rules, &kinds, &planned, &files, &labelled, &mut store).expect("a sweep");
+
+    assert!(swept.left.is_empty(), "{:?}", swept.left);
+    let read = |path: &str| Counting::count(&files.read_paths, path);
+    assert_eq!(read("/m/y.other"), 0);
+    assert_eq!(read("/t/x.fake"), 0);
+    assert_eq!(read("/t/new.fake"), 1);
+}
+
+#[test]
+fn a_rule_over_what_a_follow_that_cannot_be_planned_resolves_to_stops_the_pass() {
+    let files = Memory::new().folder("/notes").alias("/link", "/notes");
+    let rules = by_path("/notes", &files);
+    let kinds = kinds();
+    let unknown = Follow {
+        path: PathBuf::from("/link"),
+        kind: Some("nope".into()),
+    };
+    let planned = follows::plan(&[unknown], &kinds, &rules, &files);
+
+    let error = sweep(&rules, &kinds, &planned, &files, &labelled, &mut entries())
+        .expect_err("a contradiction");
+
+    assert_eq!(
+        error.to_string(),
+        "exclude names the path /notes, which is or holds the followed /link: take one of the two out of the config"
+    );
+}
+
+#[test]
+fn nothing_is_sent_when_an_appended_text_gave_the_entry_another_id() {
+    let mut store = entries();
+    let held = keep(
+        &Memory::new().file("/t/a.fake", OPEN),
+        &mut store,
+        "/t/a.fake",
+    );
+    let grown = format!("{OPEN}{}", marked("public", id(8)));
+    pass(
+        &exclude::NONE,
+        &Memory::new().file("/t/a.fake", grown),
+        &mut store,
+        &["/t"],
+    )
+    .expect("a pass");
+    let now = Memory::new().file("/t/a.fake", OPEN);
+    let notes: Vec<Box<dyn Kind>> = vec![Box::new(FakeKind {
+        promises: true,
+        ..FakeKind::fielded()
+    })];
+
+    let found = exclude::unsendable(&by_path("/elsewhere", &now), &notes, &now, &store, held)
+        .expect("asked");
+
+    assert_eq!(found, Some(Unsent::LeftOut));
+}
+
+#[test]
+fn an_entry_whose_kind_gives_its_own_id_is_sent_only_from_the_file_that_gives_it() {
+    let keeping: Vec<Box<dyn Kind>> = vec![Box::new(FakeKind::keeping())];
+    let own = marked("public", id(7));
+    for (case, now, said) in [
+        (
+            "another's file",
+            Memory::new().file("/t/a.fake", marked("public", id(8))),
+            Some(Unsent::LeftOut),
+        ),
+        ("a gone file", Memory::new().folder("/t"), None),
+    ] {
+        let mut store = entries();
+        let held = keep(
+            &Memory::new().file("/t/a.fake", own.as_str()),
+            &mut store,
+            "/t/a.fake",
+        );
+
+        let found = exclude::unsendable(&by_path("/elsewhere", &now), &keeping, &now, &store, held)
+            .expect("asked");
+
+        assert_eq!(found, said, "{case}");
     }
 }
