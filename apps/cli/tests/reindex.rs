@@ -33,6 +33,7 @@ use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
 
 use crate::notes;
+use crate::rounds::round;
 use crate::scratch::scratch_dir;
 
 const SESSIONS: [(&str, &[u8]); 4] = [
@@ -423,11 +424,10 @@ impl Sandbox {
             args,
             &mut env,
             &settings,
-            &bilbo_cli::kinds(&settings).expect("the kinds"),
+            &round(&settings, &bilbo_cli::kinds(&settings).expect("the kinds")),
             &indexing,
             &bilbo_cli::remember::Handed {
                 written: &written,
-                labelled: &bilbo_cli::labelled,
                 page: &bilbo_cli::pages(&settings),
             },
         )
@@ -1073,8 +1073,7 @@ fn a_reindex_holds_the_store_from_the_catalog_to_the_commit_and_a_refresh_leaves
             bilbo_cli::remember::follows::close(
                 store,
                 index,
-                &settings.follow.value,
-                &kinds,
+                &round(&settings, &kinds),
                 &indexing,
                 bilbo_cli::remember::follows::Progress::default(),
             )
@@ -2247,13 +2246,8 @@ fn a_served_pass_says_its_moves_unless_the_store_fails() {
         let store = Store::open(&settings.layout(), options, &mut |_| {}).expect("open the store");
         fs::write(sandbox.dir.join("state/bilbo/store.again"), b"1").expect("the flag");
         let kinds = bilbo_cli::kinds(&settings).expect("the kinds");
-        let closing = bilbo_cli::remember::follows::finish(
-            store,
-            &settings.follow.value,
-            &kinds,
-            &indexing,
-            0,
-        );
+        let closing =
+            bilbo_cli::remember::follows::finish(store, &round(&settings, &kinds), &indexing, 0);
         let lines: Vec<String> = closing
             .messages
             .iter()
@@ -2369,13 +2363,14 @@ fn an_update_that_fails_is_not_tried_again_by_the_close_loop() {
             run: bilbo_entries::remember::Run::ByHand,
         },
         &kinds,
+        &bilbo_entries::exclude::NONE,
         &bilbo_cli::remember::disk::Disk,
     )
     .expect("a plan");
     bilbo_entries::remember::keep(&first, &bilbo_cli::remember::disk::Disk, &mut store)
         .expect("the first capture");
     let closing =
-        bilbo_cli::remember::follows::finish(store, &settings.follow.value, &kinds, &indexing, 1);
+        bilbo_cli::remember::follows::finish(store, &round(&settings, &kinds), &indexing, 1);
     assert_eq!(
         clears.load(Ordering::Relaxed),
         1,

@@ -71,6 +71,7 @@ pub enum State {
     KindNotNamed,
     LeftOut,
     StillGrowing,
+    Excluded,
     Covered,
     PassedOver,
     Due,
@@ -87,6 +88,7 @@ impl State {
             State::KindNotNamed => "kind not named",
             State::LeftOut => "left out",
             State::StillGrowing => "still growing",
+            State::Excluded => "excluded",
             State::Covered => "covered",
             State::PassedOver => "passed over",
             State::Due => "due",
@@ -193,6 +195,9 @@ pub struct Plan {
     pub summaries: Vec<(Id, SummaryState)>,
 }
 
+/// Whether nothing of an entry is sent.
+pub type Excluded<'a> = dyn Fn(&dyn Entries, Id) -> Result<bool, StoreError> + 'a;
+
 pub struct Ports<'a> {
     pub entries: &'a dyn Entries,
     pub sealed: &'a dyn Sealed,
@@ -200,6 +205,7 @@ pub struct Ports<'a> {
     pub tries: &'a dyn Tries,
     pub asked: &'a dyn tags::asked::Asked,
     pub summarised: &'a dyn summary::asked::Asked,
+    pub excluded: &'a Excluded<'a>,
 }
 
 pub struct Rules<'a> {
@@ -613,6 +619,8 @@ impl Gate<'_> {
         } else if !self.asked.names(id) && !quiet_for(self.rules, self.ports.sealed.sealed_at(id)?)
         {
             Some(State::StillGrowing)
+        } else if (self.ports.excluded)(self.ports.entries, id)? {
+            Some(State::Excluded)
         } else {
             None
         })

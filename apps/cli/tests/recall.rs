@@ -636,6 +636,7 @@ fn a_session_that_grew_and_was_not_indexed_still_recalls_its_old_chunks_and_says
             run: bilbo_entries::remember::Run::ByHand,
         },
         &kinds,
+        &bilbo_entries::exclude::NONE,
         &Disk,
     )
     .expect("a plan");
@@ -2160,6 +2161,7 @@ fn the_eval_corpus_remembered_gives_the_eval_stores_chunks() {
                 run: bilbo_entries::remember::Run::ByHand,
             },
             &kinds,
+            &bilbo_entries::exclude::NONE,
             &Disk,
         )
         .expect("a plan");

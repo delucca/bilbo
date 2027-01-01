@@ -1,3 +1,5 @@
+use std::fmt;
+
 use bilbo_entries::forget;
 use bilbo_entries::tag as entry_tag;
 use bilbo_store::entries::{Capture, Captured, Entries};
@@ -33,6 +35,20 @@ impl Replayed {
     }
 }
 
+/// What a replay goes by when it writes what was kept.
+pub struct Keeping<'a> {
+    pub format: &'a Format<'a>,
+    /// The tags an entry may carry.
+    pub cap: usize,
+    pub excluded: &'a plan::Excluded<'a>,
+}
+
+impl fmt::Debug for Keeping<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Keeping").finish_non_exhaustive()
+    }
+}
+
 struct Waiting<'a> {
     pub spool: &'a mut dyn Spool,
     pub summary_spool: &'a mut dyn Spool,
@@ -44,10 +60,9 @@ pub fn replay(
     entries: &mut dyn Entries,
     spool: &mut dyn Spool,
     summary_spool: &mut dyn Spool,
-    format: &Format<'_>,
+    keeping: &Keeping<'_>,
     asked: &mut dyn TagsAsked,
     summarised: &mut dyn SummaryAsked,
-    cap: usize,
 ) -> Result<Replayed, Box<Interrupted>> {
     let mut replayed = Replayed::default();
     let mut waiting = Waiting {
@@ -56,7 +71,7 @@ pub fn replay(
         asked,
         summarised,
     };
-    match replay_into(entries, &mut waiting, format, cap, &mut replayed) {
+    match replay_into(entries, &mut waiting, keeping, &mut replayed) {
         Ok(()) => Ok(replayed),
         Err(error) => Err(Box::new(Interrupted { error, replayed })),
     }
@@ -65,10 +80,14 @@ pub fn replay(
 fn replay_into(
     entries: &mut dyn Entries,
     waiting: &mut Waiting<'_>,
-    format: &Format<'_>,
-    cap: usize,
+    keeping: &Keeping<'_>,
     replayed: &mut Replayed,
 ) -> Result<(), Error> {
+    let Keeping {
+        format,
+        cap,
+        excluded,
+    } = *keeping;
     let mut blocks: Vec<(String, Block)> = Vec::new();
     let mut tagged: Vec<(String, tags::block::Block)> = Vec::new();
     let mut unreadable: Vec<String> = Vec::new();
@@ -116,6 +135,13 @@ fn replay_into(
             .filter(|(_, block)| block.entry == parent)
             .collect();
         let forgotten = held_parent.as_ref().is_some_and(|held| held.forgotten);
+        let left_out = !forgotten && held_parent.is_some() && excluded(&*entries, parent)?;
+        // Why nothing kept for this parent is written.
+        let gone = match (forgotten, left_out) {
+            (true, _) => Some("it was forgotten"),
+            (_, true) => Some("exclude leaves it out"),
+            _ => None,
+        };
         let mut from = 0;
         while from < mine.len() {
             let start = &mine[from].1;
@@ -130,10 +156,10 @@ fn replay_into(
                 .map_or(mine.len(), |at| from + at);
             let group = &mine[from..to];
             let mut live: Vec<&(String, Block)> = group.to_vec();
-            if forgotten {
+            if let Some(why) = gone {
                 replayed
                     .notices
-                    .push(format!("dropped a run kept for {parent}: it was forgotten"));
+                    .push(format!("dropped a run kept for {parent}: {why}"));
                 live.clear();
             } else if held_parent.is_some() && given_up(entries, &mut had, &plan::label(parent))? {
                 replayed.notices.push(format!(
@@ -184,20 +210,20 @@ fn replay_into(
             from = to;
         }
         for (name, block) in ours {
-            if forgotten {
-                replayed.notices.push(format!(
-                    "dropped the tags kept for {parent}: it was forgotten"
-                ));
+            if let Some(why) = gone {
+                replayed
+                    .notices
+                    .push(format!("dropped the tags kept for {parent}: {why}"));
             } else {
                 replay_tags(entries, format, &mut *waiting.asked, cap, block, replayed)?;
             }
             waiting.spool.remove(name)?;
         }
         for (name, block) in kept {
-            if forgotten {
-                replayed.notices.push(format!(
-                    "dropped the summary kept for {parent}: it was forgotten"
-                ));
+            if let Some(why) = gone {
+                replayed
+                    .notices
+                    .push(format!("dropped the summary kept for {parent}: {why}"));
             } else if held_parent.is_some() && given_up(entries, &mut had, &summary::label(parent))?
             {
                 replayed.notices.push(format!(

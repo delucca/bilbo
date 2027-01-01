@@ -1,3 +1,4 @@
+use bilbo_entries::exclude;
 use std::path::Path;
 
 use bilbo_entries::conversation::Conversation;
@@ -39,7 +40,7 @@ fn pass(entries: &mut FakeEntries, files: &[(&str, &str)], target: &str, run: Ru
     let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation::default())];
     let mut asked = request(target);
     asked.run = run;
-    let plan = remember::plan(&asked, &kinds, &files).expect("plan");
+    let plan = remember::plan(&asked, &kinds, &exclude::NONE, &files).expect("plan");
     remember::keep(&plan, &files, entries).expect("keep")
 }
 
@@ -181,5 +182,5 @@ fn a_renamed_conversation_is_kept_though_the_file_at_its_old_name_has_a_bad_line
 fn a_target_that_is_gone_is_an_error_as_a_file_of_no_kind_is() {
     let kinds: Vec<Box<dyn Kind>> = vec![Box::new(Conversation::default())];
     let asked = request(Path::new(PATH).to_str().expect("utf-8"));
-    assert!(remember::plan(&asked, &kinds, &Memory::new()).is_err());
+    assert!(remember::plan(&asked, &kinds, &exclude::NONE, &Memory::new()).is_err());
 }

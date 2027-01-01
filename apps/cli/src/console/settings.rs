@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bilbo_entries::cite;
+use bilbo_entries::exclude::Rule;
 use bilbo_entries::follows::Follow;
 use bilbo_entries::read;
 use bilbo_entries::tag;
@@ -143,6 +144,18 @@ pub const FOLLOW: Key<Vec<Follow>> = Key {
 };
 
 pub const FOLLOW_TOOLS: [&str; 3] = ["claude", "codex", "agy"];
+
+pub const EXCLUDE: Key<Vec<Rule>> = Key {
+    about: About {
+        name: "exclude",
+        variable: None,
+        default: Default::Toml("[]"),
+        allowed: "a list of [[exclude]] tables, each with a path alone, or a field and its values",
+        doc: "What bilbo never keeps and bilbo derive never sends: a file, a folder with all under it, or each file whose frontmatter field holds one of the values.",
+    },
+    parse: excludes,
+    show: |list| show_excludes(list),
+};
 
 pub const DIGEST_MARKDOWN_MOST: Key<usize> = Key {
     about: About {
@@ -441,7 +454,12 @@ pub fn keys(kind: &[&'static KindKey], groups: &[&'static Group]) -> Vec<&'stati
     PATHS
         .into_iter()
         .chain(keys::ABOUT)
-        .chain([&FOLLOW.about, &EDITOR.about, &LOOK_OLD_AFTER.about])
+        .chain([
+            &FOLLOW.about,
+            &EXCLUDE.about,
+            &EDITOR.about,
+            &LOOK_OLD_AFTER.about,
+        ])
         .chain(bilbo_pages::keys::ABOUT)
         .chain([
             &read::BUDGET.about,
@@ -510,6 +528,85 @@ fn follows(value: &Value<'_>) -> Result<Vec<Follow>, Error> {
             })
         })
         .collect()
+}
+
+fn excludes(value: &Value<'_>) -> Result<Vec<Rule>, Error> {
+    let items = value.items().ok_or_else(|| value.refuse())?;
+    items
+        .iter()
+        .map(|item| {
+            let fields = item.fields().ok_or_else(|| item.refuse())?;
+            let (mut path, mut name, mut values) = (None, None, None);
+            for (key, given) in fields {
+                match key {
+                    "path" => path = Some(ruled_path(&given)?),
+                    "field" => {
+                        let text = given.text().filter(|text| !text.trim().is_empty());
+                        name = Some(text.ok_or_else(|| given.refuse())?.to_owned());
+                    }
+                    "values" => values = Some(ruled_values(&given)?),
+                    _ => return Err(given.refuse()),
+                }
+            }
+            match (path, name, values) {
+                (Some(path), None, None) => Ok(Rule::Path(path)),
+                (None, Some(name), Some(values)) => Ok(Rule::Field { name, values }),
+                _ => Err(item.refuse()),
+            }
+        })
+        .collect()
+}
+
+fn ruled_path(value: &Value<'_>) -> Result<PathBuf, Error> {
+    let path = folder::path(value)?;
+    if path
+        .as_os_str()
+        .as_bytes()
+        .iter()
+        .any(|&byte| byte == b'*' || byte == b'?')
+    {
+        return Err(value.refused("holds * or ?: a rule names a file or a folder, not a pattern"));
+    }
+    if folder::home(&|name| value.var(name)).is_ok_and(|home| home.starts_with(&path)) {
+        return Err(value.refused(
+            "names your whole home folder, or a folder that holds it: name a folder inside it",
+        ));
+    }
+    Ok(path)
+}
+
+fn ruled_values(value: &Value<'_>) -> Result<Vec<String>, Error> {
+    let items = value
+        .items()
+        .filter(|items| !items.is_empty())
+        .ok_or_else(|| value.refuse())?;
+    items
+        .iter()
+        .map(|item| {
+            let text = item.text().ok_or_else(|| {
+                item.refused("holds a value that is no text: put it in quotes, as in \"true\"")
+            })?;
+            if text.trim().is_empty() {
+                return Err(item.refuse());
+            }
+            Ok(text.to_owned())
+        })
+        .collect()
+}
+
+pub fn show_excludes(list: &[Rule]) -> String {
+    let tables: Vec<String> = list
+        .iter()
+        .map(|rule| match rule {
+            Rule::Path(path) => format!("{{ path = {} }}", folder::show(path)),
+            Rule::Field { name, values } => format!(
+                "{{ field = {}, values = {} }}",
+                quote(name),
+                show_list(values)
+            ),
+        })
+        .collect();
+    format!("[{}]", tables.join(", "))
 }
 
 pub fn inline_follow(follow: &Follow) -> String {
@@ -863,6 +960,7 @@ pub struct Settings {
     pub spin_after: Resolved<Duration>,
     pub store: keys::Section,
     pub follow: Resolved<Vec<Follow>>,
+    pub exclude: Resolved<Vec<Rule>>,
     pub remember_editor: Resolved<OsString>,
     pub remember_look_old_after: Resolved<Duration>,
     pub pages: bilbo_pages::keys::Section,
@@ -923,6 +1021,7 @@ impl Settings {
         ];
         shown.extend(self.store.shown());
         shown.push(FOLLOW.shown(&self.follow));
+        shown.push(EXCLUDE.shown(&self.exclude));
         shown.push(EDITOR.shown(&self.remember_editor));
         shown.push(LOOK_OLD_AFTER.shown(&self.remember_look_old_after));
         shown.extend(self.pages.shown());
@@ -1048,6 +1147,7 @@ pub fn load(
         spin_after: TERMINAL_SPIN_AFTER.resolve(&source)?,
         store: keys::section(&source)?,
         follow: FOLLOW.resolve(&source)?,
+        exclude: EXCLUDE.resolve(&source)?,
         remember_editor: EDITOR.resolve(&source)?,
         remember_look_old_after: LOOK_OLD_AFTER.resolve(&source)?,
         pages: bilbo_pages::keys::section(&source)?,
@@ -1129,6 +1229,7 @@ mod tests {
     use bilbo_settings::file::File;
     use bilbo_settings::key::{About, Default, Key, Origin, Shown, Source};
 
+    use bilbo_entries::exclude::Rule;
     use bilbo_entries::follows::Follow;
     use bilbo_search::analyze::Language;
 
@@ -1273,6 +1374,7 @@ mod tests {
                 "store.wait",
                 "store.poll",
                 "follow",
+                "exclude",
                 "remember.editor",
                 "remember.look.old_after",
                 "pages.size",
@@ -1593,7 +1695,7 @@ mod tests {
             .err(),
             Some(
                 "/c.toml:3: unknown key store.sealat; the keys are paths.root, paths.state, \
-                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, remember.editor, remember.look.old_after, pages.size, pages.timeout, pages.poll, pages.redirects, pages.html.depth, pages.pdf.program, pages.pdf.column_gap, pages.pdf.column_share, pages.look.headings_listed, pages.look.navigation_lines, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.conversations_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.conversation.most, digest.conversation.floor, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.at_once, derive.at_once_start, derive.at_once_step, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields, conversation.name_width, conversation.quote_width"
+                 paths.cache, paths.temp, terminal.escape, terminal.spin, terminal.spin_after, store.seal_at, store.seal_after, store.compression, store.tear_budget, store.wait, store.poll, follow, exclude, remember.editor, remember.look.old_after, pages.size, pages.timeout, pages.poll, pages.redirects, pages.html.depth, pages.pdf.program, pages.pdf.column_gap, pages.pdf.column_share, pages.look.headings_listed, pages.look.navigation_lines, read.budget, read.outline_width, read.matches_listed, cite.least_words, cite.hint_width, tag.cap, search.chunk_tokens, search.chunk_overlap, search.workers, search.index_memory, search.merge_deleted_percent, search.entry_tries, search.label_batch, search.list_limit, recall.budget, recall.notes_budget, recall.conversations_budget, recall.candidates, recall.cap, recall.record_cap, recall.copy_share, recall.copy_words, recall.question_words, recall.languages, recall.bm25_k1, recall.bm25_b, recall.read_batch, recall.typo_terms, recall.typo_letters, recall.typo_max_letters, recall.typo_two_edits, recall.pair_weight, digest.markdown.most, digest.markdown.floor, digest.session.most, digest.session.floor, digest.session.old_after, digest.session.subagents, digest.session.parts, digest.note.most, digest.note.floor, digest.note.width, digest.conversation.most, digest.conversation.floor, digest.summary.enabled, digest.candidates, digest.query, digest.not_in, digest.wait, digest.input, digest.agy.tail, digest.log.enabled, llm.provider, llm.response, llm.timeout, llm.poll, llm.anthropic.model, llm.anthropic.via, llm.anthropic.api.endpoint, llm.anthropic.api.version, llm.anthropic.api.key_env, llm.anthropic.api.key_command, llm.anthropic.api.headers, llm.anthropic.api.extra, llm.anthropic.tool.program, llm.anthropic.tool.effort, llm.anthropic.tool.arguments, llm.anthropic.tool.inherit, llm.anthropic.tool.environment, llm.anthropic.tool.project_files, llm.openai.model, llm.openai.via, llm.openai.api.endpoint, llm.openai.api.key_env, llm.openai.api.key_command, llm.openai.api.headers, llm.openai.api.extra, llm.openai.tool.program, llm.openai.tool.effort, llm.openai.tool.arguments, llm.openai.tool.inherit, llm.openai.tool.environment, llm.openai.tool.home, llm.openai.tool.system_files, derive.enabled, derive.in, derive.not_in, derive.all, derive.instructions, derive.quiet, derive.window, derive.passage, derive.passage_head, derive.earlier, derive.names, derive.answer_tokens, derive.calls, derive.at_once, derive.at_once_start, derive.at_once_step, derive.retries, derive.retry_wait, derive.retry_factor, derive.retry_limit, derive.tries, derive.failures, derive.tags.enabled, derive.tags.pick, derive.tags.instruction, derive.tags.model, derive.tags.most, derive.tags.notes, derive.summary.enabled, derive.summary.instruction, derive.summary.most, derive.summary.window, derive.summary.least, setup.plugin, setup.notes, setup.suggest, setup.claude.enabled, setup.claude.program, setup.codex.enabled, setup.codex.program, setup.agy.enabled, setup.agy.program, setup.timer.logs, setup.key.service, setup.complete.most, setup.complete.names, setup.timer.path, setup.refresh.every, setup.derive.every, setup.wait, setup.poll, markdown.heading_width, session.unpack_floor, session.unpack_ratio, session.unpack_window, session.wide_fields, conversation.name_width, conversation.quote_width"
                     .to_owned()
             )
         );
@@ -3134,5 +3236,95 @@ mod tests {
                 "XDG_CACHE_HOME",
             ]
         );
+    }
+
+    fn exclude_of(file: &str) -> Result<Vec<Rule>, String> {
+        editor_with(&[], Some(file)).map(|settings| settings.exclude.value)
+    }
+
+    #[test]
+    fn the_exclude_list_takes_a_path_or_a_field_with_values() {
+        assert_eq!(exclude_of(""), Ok(Vec::new()));
+        assert_eq!(
+            exclude_of(
+                "[[exclude]]\npath = \"~/notes/private\"\n\n\
+                 [[exclude]]\nfield = \"sensitivity\"\nvalues = [\"restricted\", \"true\"]\n\n\
+                 [[exclude]]\npath = \"/srv/a.md\"\n"
+            ),
+            Ok(vec![
+                Rule::Path(PathBuf::from("/h/notes/private")),
+                Rule::Field {
+                    name: "sensitivity".to_owned(),
+                    values: vec!["restricted".to_owned(), "true".to_owned()],
+                },
+                Rule::Path(PathBuf::from("/srv/a.md")),
+            ])
+        );
+        assert_eq!(
+            exclude_of("exclude = [{ path = \"/srv/a\" }]\n"),
+            Ok(vec![Rule::Path(PathBuf::from("/srv/a"))])
+        );
+    }
+
+    #[test]
+    fn an_exclude_table_of_another_shape_is_refused() {
+        for (file, part) in [
+            ("exclude = \"/srv/a\"\n", "exclude must be"),
+            ("exclude = [\"/srv/a\"]\n", "must be"),
+            ("[[exclude]]\n", "must be"),
+            (
+                "[[exclude]]\npath = \"/a\"\nfield = \"f\"\nvalues = [\"v\"]\n",
+                "must be",
+            ),
+            ("[[exclude]]\npath = \"/a\"\nvalues = [\"v\"]\n", "must be"),
+            ("[[exclude]]\nfield = \"f\"\n", "must be"),
+            ("[[exclude]]\nvalues = [\"v\"]\n", "must be"),
+            ("[[exclude]]\nfield = \"  \"\nvalues = [\"v\"]\n", "must be"),
+            ("[[exclude]]\nfield = \"f\"\nvalues = []\n", "must be"),
+            ("[[exclude]]\nfield = \"f\"\nvalues = \"v\"\n", "must be"),
+            ("[[exclude]]\nfield = \"f\"\nvalues = [\"\"]\n", "must be"),
+            (
+                "[[exclude]]\nfield = \"f\"\nvalues = [true]\n",
+                "put it in quotes, as in \"true\"",
+            ),
+            ("[[exclude]]\npaths = \"/a\"\n", "must be"),
+            ("[[exclude]]\npath = \"notes\"\n", "absolute"),
+            ("[[exclude]]\npath = \"/a/../b\"\n", ".."),
+            (
+                "[[exclude]]\npath = \"~/notes/*\"\n",
+                "a rule names a file or a folder",
+            ),
+            (
+                "[[exclude]]\npath = \"~/notes/a?.md\"\n",
+                "a rule names a file or a folder",
+            ),
+        ] {
+            let said = exclude_of(file).expect_err(file);
+            assert!(said.contains(part), "{file:?}: {said}");
+        }
+    }
+
+    #[test]
+    fn the_whole_home_folder_is_no_rule() {
+        for path in ["~/", "/h", "/h/", "/"] {
+            let file = format!("[[exclude]]\npath = \"{path}\"\n");
+            let said = exclude_of(&file).expect_err(path);
+            assert!(said.contains("your whole home folder"), "{path}: {said}");
+        }
+        assert!(exclude_of("[[exclude]]\npath = \"/hh\"\n").is_ok());
+    }
+
+    #[test]
+    fn what_exclude_shows_reads_back_the_same() {
+        let rules = vec![
+            Rule::Path(PathBuf::from("/h/a \"q\"")),
+            Rule::Field {
+                name: "a b".to_owned(),
+                values: vec!["x".to_owned(), "y\\z".to_owned()],
+            },
+        ];
+        assert_eq!(super::show_excludes(&[]), "[]");
+        let shown = super::show_excludes(&rules);
+        assert_eq!(exclude_of(&format!("exclude = {shown}\n")), Ok(rules));
     }
 }

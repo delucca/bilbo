@@ -3,7 +3,8 @@ mod lanes;
 pub mod scope;
 pub mod view;
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bilbo_derive::instruction::{self, Instruction};
 use bilbo_derive::keys::{CALLS, Section};
 use bilbo_derive::lanes::Lanes;
-use bilbo_derive::plan::{self, Asked, Plan, Ports, Rules, State, SummaryState};
+use bilbo_derive::plan::{self, Asked, Excluded, Plan, Ports, Rules, State, SummaryState};
 use bilbo_derive::run::{self, Clock, Context, Counts, Ended, Event, One, Paying, Sinks, Which};
 use bilbo_derive::scope::Untrusted;
 use bilbo_derive::spool::bare;
@@ -131,6 +132,7 @@ pub struct Hand<'a> {
     pub render: &'a str,
     pub format: Format<'a>,
     pub held_back: &'a [&'a str],
+    pub excluded: &'a Excluded<'a>,
     pub writer: &'a dyn Fn(&Var, Named<'_>) -> Result<Built, Failure>,
     pub finish: &'a Finish<'a>,
     pub progress: Progress,
@@ -744,14 +746,18 @@ fn replay(
     let mut store = Store::open(&layout, settings.store.options(), &mut |heard| {
         notice(&notice_message(&heard));
     })?;
+    let keeping = run::Keeping {
+        format: &hand.format,
+        cap: settings.tag_cap.value,
+        excluded: hand.excluded,
+    };
     let replayed = match run::replay(
         &mut store,
         spool,
         summary_spool,
-        &hand.format,
+        &keeping,
         asked,
         summarised,
-        settings.tag_cap.value,
     ) {
         Ok(replayed) => replayed,
         Err(interrupted) => {
@@ -928,6 +934,16 @@ fn look(
     } else {
         Asked::Only(&only)
     };
+    // The notes and the summary of an entry ask of it apart, and an answer can read its file.
+    let answers = RefCell::new(HashMap::new());
+    let excluded = |entries: &dyn Entries, id: Id| -> Result<bool, StoreError> {
+        if let Some(&known) = answers.borrow().get(&id) {
+            return Ok(known);
+        }
+        let found = (hand.excluded)(entries, id)?;
+        answers.borrow_mut().insert(id, found);
+        Ok(found)
+    };
     let plan = plan::plan(
         &Ports {
             entries: &store,
@@ -936,6 +952,7 @@ fn look(
             tries,
             asked: asked_port,
             summarised: summaries_port,
+            excluded: &excluded,
         },
         &Rules {
             readers: &readers,
@@ -1132,6 +1149,7 @@ fn dry(
                 dry.named += 1;
                 dry.not_due.growing += 1;
             }
+            State::Excluded => dry.named += 1,
             State::Covered => {
                 dry.named += 1;
                 dry.not_due.covered += 1;
@@ -1366,6 +1384,7 @@ fn not_sent(
             "{text} is of the kind {kind}, which derive.all does not name"
         )),
         State::LeftOut => warning(format!("{text} is left out by derive.not_in")),
+        State::Excluded => warning(format!("{text} is left out by exclude")),
         State::StillGrowing | State::Covered | State::PassedOver | State::Due => None,
     }
 }

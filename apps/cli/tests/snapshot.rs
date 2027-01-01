@@ -3,12 +3,14 @@ use std::path::PathBuf;
 
 mod look;
 mod outside;
+mod rounds;
 
 use bilbo_cli::console::env::Env;
 use bilbo_cli::console::outcome::Failure;
 use bilbo_cli::console::settings::{self, Settings};
 use bilbo_cli::console::view::View;
 use bilbo_cli::recall::view::Asked;
+use bilbo_cli::remember::follows::{Kept, Pass, Round};
 use bilbo_cli::remember::view;
 use bilbo_cli::{kinds, readers, run};
 use bilbo_entries::files::Memory;
@@ -20,6 +22,7 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{By, CaptureLabel, Standing, StoredLabels, Tag, Tags};
 use bilbo_store::layout::Layout;
 use bilbo_store::segments::{Options, Store};
+use rounds::round;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("bilbo")
@@ -857,7 +860,8 @@ fn a_codex_session_as_the_store_keeps_it() {
         tags: Tagging::default(),
         run: bilbo_entries::remember::Run::ByHand,
     };
-    let plan = remember::plan(&request, &kinds, &files).expect("plan");
+    let plan =
+        remember::plan(&request, &kinds, &bilbo_entries::exclude::NONE, &files).expect("plan");
     let mut store = Store::open(&layout, Options::default(), &mut |_| {}).expect("open");
     remember::keep(&plan, &files, &mut store).expect("keep");
     let head = store
@@ -2719,6 +2723,76 @@ fn recall_says_no_search_ran_in_both_views() {
     );
 }
 
+#[test]
+fn what_exclude_left_out_and_forgot_in_both_views() {
+    use bilbo_cli::remember::excluded;
+    use bilbo_entries::exclude::sweep::{Left, Swept};
+
+    let [path, folder] = outside::of("refresh-excluded") else {
+        panic!("the two values of the fixture");
+    };
+    let why = &format!("exclude names the path {folder}");
+    let mut by_hand = summary_output(
+        vec![summary_item(path, Outcome::Excluded(why.to_owned()))],
+        0,
+        (0, 0, 0),
+    );
+    by_hand.target = PathBuf::from(path);
+    let said = bilbo_cli::remember::outcome(
+        by_hand,
+        Vec::new(),
+        bilbo_cli::console::closing::Closing::default(),
+        false,
+        true,
+    );
+    assert_eq!(said.exit_code(), 1);
+    assert_eq!(
+        streams(&said, &View::PLAIN),
+        include_str!("snapshots/remember-excluded.txt")
+    );
+    assert_eq!(
+        streams(&said, &View::HUMAN),
+        include_str!("snapshots/remember-excluded.human.ansi")
+    );
+
+    let kept = Kept {
+        outputs: vec![summary_output(
+            vec![
+                summary_item(
+                    "/home/me/notes/beds.md",
+                    Outcome::Unchanged(Id::from_bytes([1; 16])),
+                ),
+                summary_item(path, Outcome::Excluded(why.to_owned())),
+            ],
+            1,
+            (0, 0, 0),
+        )],
+        swept: Swept {
+            left: vec![Left {
+                path: PathBuf::from(path),
+                why: why.to_owned(),
+                id: Id::from_bytes([2; 16]),
+                held: Some(Generation(1)),
+                with: 1,
+                file: true,
+            }],
+            unread: Vec::new(),
+        },
+    };
+    let mut lines = excluded::excluded(&kept.outputs);
+    lines.extend(excluded::forgot(&kept.swept.left));
+    let passed = bilbo_cli::remember::follows::outcome(&kept, lines, false);
+    assert_eq!(passed.exit_code(), 0);
+    assert_eq!(
+        streams(&passed, &View::PLAIN),
+        include_str!("snapshots/refresh-excluded.txt")
+    );
+    assert_eq!(
+        streams(&passed, &View::HUMAN),
+        include_str!("snapshots/refresh-excluded.human.ansi")
+    );
+}
+
 fn summary_item(name: &str, outcome: Outcome) -> Item {
     Item {
         path: PathBuf::from(name),
@@ -2820,15 +2894,19 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         path: PathBuf::from(path),
         kind: kind.map(str::to_owned),
     };
-    let gone = bilbo_cli::remember::follows::Pass::plan_in(
-        &[
-            follow("/bilbo-no-such-folder/notes", None),
-            follow("/bilbo-no-such-folder/vault", None),
-        ],
-        &kinds,
+    let missing = [
+        follow("/bilbo-no-such-folder/notes", None),
+        follow("/bilbo-no-such-folder/vault", None),
+    ];
+    let gone = Pass::plan_in(
+        Round {
+            follows: &missing,
+            ..round(&settings, &kinds)
+        },
         &files,
     );
-    let quiet = bilbo_cli::remember::follows::outcome(&[], gone.messages.clone(), gone.failed);
+    let quiet =
+        bilbo_cli::remember::follows::outcome(&Kept::default(), gone.messages.clone(), gone.failed);
     assert_eq!(
         streams(&quiet, &View::HUMAN),
         include_str!("snapshots/refresh-nothing.human.ansi")
@@ -2854,7 +2932,14 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
     let left = [notes, vault];
     let mut said = gone.messages.clone();
     said.extend(bilbo_cli::remember::messages::left(&left));
-    let stale = bilbo_cli::remember::follows::outcome(&left, said, gone.failed);
+    let stale = bilbo_cli::remember::follows::outcome(
+        &Kept {
+            outputs: left.to_vec(),
+            ..Kept::default()
+        },
+        said,
+        gone.failed,
+    );
     assert_eq!(
         streams(&stale, &View::HUMAN),
         include_str!("snapshots/refresh-left.human.ansi")
@@ -2864,12 +2949,15 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         include_str!("snapshots/refresh-left.txt")
     );
     assert_eq!(stale.exit_code(), 0);
-    let odd = bilbo_cli::remember::follows::Pass::plan_in(
-        &[
-            follow("/bilbo-no-such-folder/notes", None),
-            follow("/", Some("pdf")),
-        ],
-        &kinds,
+    let unknown = [
+        follow("/bilbo-no-such-folder/notes", None),
+        follow("/", Some("pdf")),
+    ];
+    let odd = Pass::plan_in(
+        Round {
+            follows: &unknown,
+            ..round(&settings, &kinds)
+        },
         &second,
     );
     assert!(
@@ -2879,7 +2967,8 @@ fn the_summaries_of_remember_and_refresh_on_a_terminal() {
         "the second planning asked its own files for the missing path: {:?}",
         second.asked()
     );
-    let troubled = bilbo_cli::remember::follows::outcome(&[], odd.messages.clone(), odd.failed);
+    let troubled =
+        bilbo_cli::remember::follows::outcome(&Kept::default(), odd.messages.clone(), odd.failed);
     assert_eq!(
         streams(&troubled, &View::HUMAN),
         include_str!("snapshots/refresh-trouble.human.ansi")

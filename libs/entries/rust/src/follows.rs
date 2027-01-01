@@ -7,6 +7,7 @@ use bilbo_store::entries::{Capture, CaptureError, Captured, Entries, Head};
 use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, Tags};
 
+use crate::exclude::Rules;
 use crate::files::{At, Files, Node, at};
 use crate::kind::Kind;
 use crate::remember::{self, Error, Item, Outcome, Output, Plan, Request, Run, Tagging};
@@ -30,6 +31,7 @@ pub enum Planned<'k> {
 pub fn plan<'k>(
     follows: &[Follow],
     kinds: &'k [Box<dyn Kind>],
+    rules: &'k Rules,
     files: &dyn Files,
 ) -> Vec<Planned<'k>> {
     follows
@@ -41,7 +43,7 @@ pub fn plan<'k>(
                 tags: Tagging::default(),
                 run: Run::Pass,
             };
-            match remember::plan(&request, kinds, files) {
+            match remember::plan(&request, kinds, rules, files) {
                 Ok(plan) => Planned::Ready(follow.clone(), plan),
                 Err(Error::Target { fault, .. }) if fault.kind() == io::ErrorKind::NotFound => {
                     Planned::Missing(follow.clone())
@@ -130,7 +132,7 @@ fn kept_a_file(output: &Output) -> bool {
     output
         .items
         .iter()
-        .any(|item| !matches!(item.outcome, Outcome::Refused(_)))
+        .any(|item| !matches!(item.outcome, Outcome::Refused(_) | Outcome::Excluded(_)))
 }
 
 /// Capture labels hold canonical paths, and a missing path has none of its own.
@@ -270,6 +272,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::{Follow, Planned, plan};
+    use crate::exclude;
     use crate::fake::Suffix;
     use crate::files::{Memory, Node};
     use crate::kind::Kind;
@@ -313,7 +316,7 @@ mod tests {
             follow("/gone", Some("one")),
             follow("/a", Some("one")),
         ];
-        let planned = plan(&follows, &kinds, &files);
+        let planned = plan(&follows, &kinds, &exclude::NONE, &files);
         let shapes: Vec<String> = planned.iter().map(shape).collect();
         assert_eq!(
             shapes,
@@ -335,7 +338,10 @@ mod tests {
             follow("/a", None),
             follow("/locked", Some("one")),
         ];
-        let shapes: Vec<String> = plan(&follows, &kinds, &files).iter().map(shape).collect();
+        let shapes: Vec<String> = plan(&follows, &kinds, &exclude::NONE, &files)
+            .iter()
+            .map(shape)
+            .collect();
         assert_eq!(
             shapes,
             [

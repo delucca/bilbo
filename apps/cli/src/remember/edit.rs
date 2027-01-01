@@ -4,10 +4,10 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
-use bilbo_entries::kind::Kind;
 use bilbo_entries::remember::Tagging;
 use bilbo_store::id::Id;
 
+use super::follows::Round;
 use super::note::{self, Draft, Note, Written};
 use super::refused;
 use crate::console::env::Env;
@@ -170,7 +170,7 @@ struct Editing<'a, 'b> {
     written: &'a Written,
     env: &'a mut Env,
     settings: &'a Settings,
-    kinds: &'a [Box<dyn Kind>],
+    round: &'a Round<'a>,
     indexing: &'a Indexing<'b>,
 }
 
@@ -216,7 +216,7 @@ impl Steps for Editing<'_, '_> {
             self.written,
             self.env,
             self.settings,
-            self.kinds,
+            self.round,
             self.indexing,
         )
     }
@@ -228,7 +228,7 @@ pub fn run(
     written: &Written,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let id = Id::mint().map_err(|error| refused(&error))?;
@@ -260,7 +260,7 @@ pub fn run(
         written,
         env,
         settings,
-        kinds,
+        round,
         indexing,
     };
     session(&paths, &mut editing, &mut |folder| remove(folder))

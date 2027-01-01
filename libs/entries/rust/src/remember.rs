@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::error::Error as StdError;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -14,6 +14,7 @@ use bilbo_store::id::Id;
 use bilbo_store::labels::{CaptureLabel, StoredLabels, Tag, Tags};
 use bilbo_store::opaque;
 
+use crate::exclude::{self, Rules, Verdict};
 use crate::files::{At, Files, Node, at};
 use crate::forget::{self, Forgotten};
 use crate::kind::{Claim, Kind, Proposal};
@@ -51,6 +52,7 @@ pub struct Plan<'k> {
     pub tags: Tagging,
     pub run: Run,
     pub labelled: Option<&'k forget::Labelled<'k>>,
+    pub rules: &'k Rules,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +62,8 @@ pub enum Outcome {
     NewGeneration(Id),
     Unchanged(Id),
     Refused(String),
+    /// A rule names it: nothing of it was read into the store.
+    Excluded(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +146,7 @@ impl Output {
                 Outcome::NewGeneration(_) => tally.new_generation += 1,
                 Outcome::Unchanged(_) => tally.unchanged += 1,
                 Outcome::Refused(_) => tally.refused += 1,
+                Outcome::Excluded(_) => {}
             }
         }
         tally
@@ -159,15 +164,31 @@ pub struct Tally {
 
 #[derive(Debug)]
 pub enum Error {
-    UnknownKind { name: String, known: Vec<String> },
-    SeveralKinds { target: PathBuf, names: Vec<String> },
-    Target { path: PathBuf, fault: Fault },
+    UnknownKind {
+        name: String,
+        known: Vec<String>,
+    },
+    SeveralKinds {
+        target: PathBuf,
+        names: Vec<String>,
+    },
+    Target {
+        path: PathBuf,
+        fault: Fault,
+    },
     Store(StoreError),
+    Forget(forget::Error),
+    /// A pass would forget all a follow keeps, and keep none of it.
+    Contradiction {
+        rule: PathBuf,
+        follow: PathBuf,
+    },
 }
 
 pub fn plan<'k>(
     request: &Request,
     kinds: &'k [Box<dyn Kind>],
+    rules: &'k Rules,
     files: &dyn Files,
 ) -> Result<Plan<'k>, Error> {
     let named = match &request.kind {
@@ -184,7 +205,8 @@ pub fn plan<'k>(
         None => None,
     };
     match files.canonical(&request.target) {
-        Ok(target) => claim_under(target, named, kinds, files, &request.tags, request.run),
+        Ok(target) => claim_under(target, named, kinds, files, &request.tags, request.run)
+            .map(|plan| Plan { rules, ..plan }),
         Err(error) => {
             if error.kind() == io::ErrorKind::NotFound
                 && let Some(plan) = claim_gone(
@@ -196,7 +218,7 @@ pub fn plan<'k>(
                     request.run,
                 )?
             {
-                return Ok(plan);
+                return Ok(Plan { rules, ..plan });
             }
             Err(Error::Target {
                 path: request.target.clone(),
@@ -247,6 +269,7 @@ fn claim_under<'k>(
             tags: tags.clone(),
             run,
             labelled: None,
+            rules: &exclude::NONE,
         });
     }
 
@@ -284,6 +307,7 @@ fn claim_under<'k>(
         tags: tags.clone(),
         run,
         labelled: None,
+        rules: &exclude::NONE,
     })
 }
 
@@ -307,6 +331,7 @@ enum Done {
         recorded: bool,
     },
     Refused(String),
+    Excluded(String),
 }
 
 pub fn keep(
@@ -342,6 +367,10 @@ pub fn keep_into(
         let (mut was_tagged, mut recorded) = (false, false);
         let outcome = match done {
             Done::Refused(reason) => Outcome::Refused(reason),
+            Done::Excluded(why) => {
+                output.claimed = output.claimed.saturating_sub(1);
+                Outcome::Excluded(why)
+            }
             Done::Kept {
                 captured,
                 adopted,
@@ -407,6 +436,9 @@ fn keep_file(
 ) -> Result<(PathBuf, Done, Trail), Error> {
     let label_path = claim.label().to_path_buf();
     let mut trail = Trail::default();
+    if let Verdict::Excluded(why) = plan.rules.claim(claim) {
+        return Ok((label_path, Done::Excluded(why), trail));
+    }
     let Some(label) = CaptureLabel::file(claim.label()) else {
         return Ok((
             label_path,
@@ -425,6 +457,7 @@ fn keep_file(
         forgotten: slot,
         named,
         labelled: plan.labelled,
+        rules: plan.rules,
     };
     let mut last = None;
     let mut not_a_file = false;
@@ -465,6 +498,19 @@ struct Held<'a> {
     forgotten: &'a mut Option<Vec<Forgotten>>,
     named: bool,
     labelled: Option<&'a forget::Labelled<'a>>,
+    rules: &'a Rules,
+}
+
+fn unchanged(entry: &Held<'_>, id: Id, entries: &mut dyn Entries) -> Result<Step, Error> {
+    Ok(match declared(entry.tags, id, entries)? {
+        Ok((tagged, bytes)) => Step::Done(Done::Kept {
+            captured: Captured::Unchanged(id),
+            adopted: bytes,
+            tagged,
+            recorded: false,
+        }),
+        Err(reason) => refused(reason),
+    })
 }
 
 fn look(
@@ -517,19 +563,14 @@ fn look(
             recorded: false,
         }));
     }
-    if let Some(head) = entry.head
-        && stamp.is_some()
-        && head.stamp == stamp
+    let same = entry
+        .head
+        .filter(|head| stamp.is_some() && head.stamp == stamp);
+    // A rule written since the file was kept can name a file its stamp would skip.
+    if let Some(head) = same
+        && !entry.rules.reads(kind)
     {
-        return Ok(match declared(entry.tags, head.id, entries)? {
-            Ok((tagged, bytes)) => Step::Done(Done::Kept {
-                captured: Captured::Unchanged(head.id),
-                adopted: bytes,
-                tagged,
-                recorded: false,
-            }),
-            Err(reason) => refused(reason),
-        });
+        return unchanged(entry, head.id, entries);
     }
     let bytes = match files.read(file) {
         Ok(bytes) => bytes,
@@ -551,6 +592,24 @@ fn look(
     let Some(records) = bytes.get(..ends.last().copied().unwrap_or(0)) else {
         return Ok(refused("its records do not cover it".into()));
     };
+    match entry.rules.document(kind, &bytes) {
+        Verdict::Clear => {}
+        Verdict::Excluded(why) => return Ok(Step::Done(Done::Excluded(why))),
+        Verdict::Untold(why) => {
+            let mut reason = format!("exclude cannot be judged: {why}");
+            if let Some(head) = entry.head {
+                let _ = write!(
+                    reason,
+                    "; to take the kept entry out now, run bilbo forget {}",
+                    head.id
+                );
+            }
+            return Ok(refused(reason));
+        }
+    }
+    if let Some(head) = same {
+        return unchanged(entry, head.id, entries);
+    }
     let mut head = entry.head.copied();
     let proposal = if head.is_some() {
         Proposal {
@@ -1391,6 +1450,13 @@ impl fmt::Display for Error {
                 write!(f, "cannot read {}: {fault}", path.display())
             }
             Self::Store(error) => write!(f, "{error}"),
+            Self::Forget(error) => write!(f, "{error}"),
+            Self::Contradiction { rule, follow } => write!(
+                f,
+                "exclude names the path {}, which is or holds the followed {}: take one of the two out of the config",
+                rule.display(),
+                follow.display()
+            ),
         }
     }
 }
@@ -1400,7 +1466,10 @@ impl StdError for Error {
         match self {
             Self::Target { fault, .. } => Some(fault),
             Self::Store(error) => Some(error),
-            Self::UnknownKind { .. } | Self::SeveralKinds { .. } => None,
+            Self::Forget(error) => Some(error),
+            Self::UnknownKind { .. } | Self::SeveralKinds { .. } | Self::Contradiction { .. } => {
+                None
+            }
         }
     }
 }
@@ -1421,6 +1490,7 @@ fn list(names: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::exclude;
     use std::io;
     use std::path::{Path, PathBuf};
 
@@ -1508,7 +1578,7 @@ mod tests {
     #[test]
     fn detection_runs_the_one_kind_that_claims_files() {
         let kinds = registry(vec![Suffix::new("one", ".one"), Suffix::new("two", ".two")]);
-        let plan = plan(&request("/t/sub", None), &kinds, &tree()).expect("plan");
+        let plan = plan(&request("/t/sub", None), &kinds, &exclude::NONE, &tree()).expect("plan");
         assert_eq!(running(&plan), Some("one"));
         assert_eq!(labels(&plan), vec![PathBuf::from("/t/sub/b.one")]);
         assert_eq!(plan.target, PathBuf::from("/t/sub"));
@@ -1525,7 +1595,7 @@ mod tests {
         two.refused
             .push((PathBuf::from("/t/y"), "cannot read".into()));
         let kinds = registry(vec![one, two]);
-        let plan = plan(&request("/t/d.txt", None), &kinds, &tree()).expect("plan");
+        let plan = plan(&request("/t/d.txt", None), &kinds, &exclude::NONE, &tree()).expect("plan");
         assert!(plan.kind.is_none());
         assert!(plan.claims.is_empty());
         assert_eq!(
@@ -1547,7 +1617,7 @@ mod tests {
             Suffix::new("none", ".none"),
             Suffix::new("two", ".two"),
         ]);
-        let error = plan(&request("/t", None), &kinds, &tree())
+        let error = plan(&request("/t", None), &kinds, &exclude::NONE, &tree())
             .err()
             .expect("several kinds claim files");
         assert_eq!(
@@ -1564,7 +1634,7 @@ mod tests {
         running_kind.refused = vec![(PathBuf::from("/t/other"), "unreadable".to_owned())];
         let kinds = registry(vec![running_kind, quiet]);
         let files = Memory::new().file("/t/a.one", "x");
-        let plan = plan(&request("/t", None), &kinds, &files).expect("plan");
+        let plan = plan(&request("/t", None), &kinds, &exclude::NONE, &files).expect("plan");
         assert_eq!(running(&plan), Some("one"));
         assert_eq!(
             plan.refused,
@@ -1572,18 +1642,25 @@ mod tests {
         );
 
         let none = Memory::new().file("/t/a.txt", "x");
-        let plan = self::plan(&request("/t", None), &kinds, &none).expect("plan");
+        let plan = self::plan(&request("/t", None), &kinds, &exclude::NONE, &none).expect("plan");
         assert_eq!(plan.refused.len(), 2);
     }
 
     #[test]
     fn a_named_kind_runs_alone_even_when_others_claim() {
         let kinds = registry(vec![Suffix::new("one", ".one"), Suffix::new("two", ".two")]);
-        let plan = plan(&request("/t", Some("two")), &kinds, &tree()).expect("plan");
+        let plan =
+            plan(&request("/t", Some("two")), &kinds, &exclude::NONE, &tree()).expect("plan");
         assert_eq!(running(&plan), Some("two"));
         assert_eq!(labels(&plan), vec![PathBuf::from("/t/c.two")]);
 
-        let empty = self::plan(&request("/t/d.txt", Some("two")), &kinds, &tree()).expect("plan");
+        let empty = self::plan(
+            &request("/t/d.txt", Some("two")),
+            &kinds,
+            &exclude::NONE,
+            &tree(),
+        )
+        .expect("plan");
         assert_eq!(running(&empty), Some("two"));
         assert!(empty.claims.is_empty());
     }
@@ -1591,16 +1668,21 @@ mod tests {
     #[test]
     fn an_unknown_kind_names_the_known_ones() {
         let kinds = registry(vec![Suffix::new("one", ".one"), Suffix::new("two", ".two")]);
-        let error = plan(&request("/nowhere", Some("pdf")), &kinds, &tree())
-            .err()
-            .expect("unknown kind");
+        let error = plan(
+            &request("/nowhere", Some("pdf")),
+            &kinds,
+            &exclude::NONE,
+            &tree(),
+        )
+        .err()
+        .expect("unknown kind");
         assert_eq!(error.to_string(), "unknown kind 'pdf'; kinds: one, two");
     }
 
     #[test]
     fn a_target_that_cannot_be_read_is_an_error() {
         let kinds = registry(vec![Suffix::new("one", ".one")]);
-        let error = plan(&request("/nowhere", None), &kinds, &tree())
+        let error = plan(&request("/nowhere", None), &kinds, &exclude::NONE, &tree())
             .err()
             .expect("missing target");
         assert!(matches!(&error, Error::Target { path, .. } if path == Path::new("/nowhere")));
@@ -1612,6 +1694,7 @@ mod tests {
         let plan = plan(
             &request("/link", None),
             &kinds,
+            &exclude::NONE,
             &Resolving::new(tree(), "/link", "/t/sub"),
         )
         .expect("plan");
@@ -1648,6 +1731,7 @@ mod tests {
         let plan = plan(
             &request("gone.one", None),
             &kinds,
+            &exclude::NONE,
             &Resolving::new(tree(), ".", "/t"),
         )
         .expect("plan");

@@ -109,6 +109,8 @@ The reference says `derive.not_in` names "The entries bilbo derive never sends, 
 
 `derive.not_in` is read when a run plans: tag an entry before the run that would send it. A folder there does not keep that project's Antigravity conversations out. A tag does, when `derive.not_in` names it.
 
+A file that must not be kept at all, and so never sent, is one for `exclude`: see [Keep something out](keeping.md#keep-something-out).
+
 ## Turn it off
 
 ```sh

@@ -116,6 +116,7 @@ dependencies = [
  "bilbo-layout",
  "bilbo-settings",
  "bilbo-store",
+ "granit-parser",
  "serde_json",
  "time",
  "zstd",
@@ -771,6 +772,15 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 6.0.0",
+]
+
+[[package]]
+name = "granit-parser"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c0c9c8d86604ffb2ea33fd74af1c56902afeabd6570996f27088cd56cbcdaec"
+dependencies = [
+ "smallvec",
 ]
 
 [[package]]

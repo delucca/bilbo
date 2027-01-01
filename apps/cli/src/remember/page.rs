@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use bilbo_entries::kind::Kind;
+use bilbo_entries::exclude::Verdict;
 use bilbo_entries::remember::{self, Made, MadeAnswer, Tagging, Tally, Word};
 use bilbo_pages::capture::{self, Reason};
 use bilbo_pages::convert::Convert;
@@ -23,7 +23,8 @@ use bilbo_store::labels::CaptureLabel;
 use bilbo_store::segments::Store;
 use clap::Command;
 
-use super::follows;
+use super::disk::Disk;
+use super::follows::{self, Round};
 use super::looks::{Capture, Found, Looks, Unremoved};
 use super::note::{open_store, outcome};
 use super::refused;
@@ -368,6 +369,7 @@ fn read_capture(
     given: &Given<'_>,
     handed: &super::Handed<'_>,
     settings: &Settings,
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Read, Said> {
     let needs = handed.page;
@@ -403,6 +405,14 @@ fn read_capture(
         }
         Source::File(target) => target,
     };
+    let canonical = fs::canonicalize(target).ok();
+    let absolute = std::path::absolute(target).ok();
+    for path in [absolute.as_deref(), canonical.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        judged_by_rule(round.rules.path(path))?;
+    }
     let shown = target.display().to_string();
     let bytes = match edit::read_within(target, settings.pages.size.value) {
         Ok(Within::Bytes(bytes)) => bytes,
@@ -420,6 +430,19 @@ fn read_capture(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let read_as = bilbo_pages::media::of_file(&name, &bytes);
+    let claimed = || {
+        canonical.as_deref().is_some_and(|path| {
+            round
+                .kinds
+                .iter()
+                .any(|kind| !kind.claims(&Disk, path).entries.is_empty())
+        })
+    };
+    if read_as == ReadAs::Text || claimed() {
+        for kind in round.kinds {
+            judged_by_rule(round.rules.document(&**kind, &bytes))?;
+        }
+    }
     indexing.progress.begin();
     if read_as == ReadAs::Pdf {
         indexing.progress.phase(|| "reading the PDF".to_owned());
@@ -440,15 +463,24 @@ fn read_capture(
     .map_err(judge)
 }
 
+fn judged_by_rule(verdict: Verdict) -> Result<(), Said> {
+    let why = match verdict {
+        Verdict::Clear => return Ok(()),
+        Verdict::Excluded(why) => why,
+        Verdict::Untold(why) => format!("exclude cannot be judged: {why}"),
+    };
+    Err(Said::Refused(Why::Words(why)))
+}
+
 pub fn keep(
     given: &Given<'_>,
     handed: &super::Handed<'_>,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
-    let result = kept(given, handed, env, settings, kinds, indexing);
+    let result = kept(given, handed, env, settings, round, indexing);
     sweep_after(settings, handed, &given.source, None);
     result
 }
@@ -458,10 +490,10 @@ fn kept(
     handed: &super::Handed<'_>,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
-    let (held, at, redirected) = match read_capture(given, handed, settings, indexing) {
+    let (held, at, redirected) = match read_capture(given, handed, settings, round, indexing) {
         Ok(read) => (read.capture, read.at, read.redirected),
         Err(Said::Failed(failure)) => return Err(failure),
         Err(Said::Refused(why)) => return Ok(nothing_kept(given.origin, &why)),
@@ -510,7 +542,7 @@ fn kept(
         handed,
         env,
         settings,
-        kinds,
+        round,
         indexing,
     )
 }
@@ -531,7 +563,7 @@ fn store_keep(
     handed: &super::Handed<'_>,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let Keeping {
@@ -568,7 +600,8 @@ fn store_keep(
     };
     let text =
         |id: Id, earlier: Option<&[u8]>| source::bytes(made, &front, &id.to_string(), earlier);
-    let kind = kinds
+    let kind = round
+        .kinds
         .iter()
         .find(|kind| kind.name() == needs.kind)
         .ok_or_else(|| Failure::Config(format!("no kind {} to keep a page as", needs.kind)))?;
@@ -581,20 +614,14 @@ fn store_keep(
             id,
             tags,
             text: &text,
-            labelled: Some(handed.labelled),
+            labelled: Some(round.labelled),
         },
     );
     let mut closing = match &answer {
-        MadeAnswer::Kept { word, .. } => follows::finish(
-            store,
-            &settings.follow.value,
-            kinds,
-            indexing,
-            u64::from(*word != Word::Unchanged),
-        ),
-        MadeAnswer::Refused(_) => {
-            follows::finish(store, &settings.follow.value, kinds, indexing, 0)
+        MadeAnswer::Kept { word, .. } => {
+            follows::finish(store, round, indexing, u64::from(*word != Word::Unchanged))
         }
+        MadeAnswer::Refused(_) => follows::finish(store, round, indexing, 0),
         _ => {
             store.release();
             Closing::default()
@@ -777,10 +804,11 @@ pub fn look(
     given: &Given<'_>,
     handed: &super::Handed<'_>,
     settings: &Settings,
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let mut published = None;
-    let result = looked(given, handed, settings, indexing, &mut published);
+    let result = looked(given, handed, settings, round, indexing, &mut published);
     sweep_after(settings, handed, &given.source, published.as_ref());
     result
 }
@@ -789,6 +817,7 @@ fn looked(
     given: &Given<'_>,
     handed: &super::Handed<'_>,
     settings: &Settings,
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
     published: &mut Option<Stem>,
 ) -> Result<Outcome, Failure> {
@@ -819,7 +848,7 @@ fn looked(
     .map_err(|reason| cannot_hold(&folder, &reason))?;
     held.judge_lock()
         .map_err(|reason| cannot_hold(&folder, &reason))?;
-    let read = match read_capture(given, handed, settings, indexing) {
+    let read = match read_capture(given, handed, settings, round, indexing) {
         Ok(read) => read,
         Err(Said::Failed(failure)) => return Err(failure),
         Err(Said::Refused(why)) => return Ok(said(vec![refusal(given.origin, &why)])),
@@ -1363,10 +1392,10 @@ pub fn keep_lines(
     handed: &super::Handed<'_>,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
-    let result = kept_lines(given, handed, env, settings, kinds, indexing);
+    let result = kept_lines(given, handed, env, settings, round, indexing);
     let named = Stem::of_path(given.capture).map(|(stem, _)| stem);
     sweep_after(
         settings,
@@ -1382,7 +1411,7 @@ fn kept_lines(
     handed: &super::Handed<'_>,
     env: &mut Env,
     settings: &Settings,
-    kinds: &[Box<dyn Kind>],
+    round: &Round<'_>,
     indexing: &Indexing<'_>,
 ) -> Result<Outcome, Failure> {
     let (held, capture) = match table(settings, handed, given.capture)? {
@@ -1445,7 +1474,7 @@ fn kept_lines(
         handed,
         env,
         settings,
-        kinds,
+        round,
         indexing,
     )
 }

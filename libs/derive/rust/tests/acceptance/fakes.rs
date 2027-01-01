@@ -1331,6 +1331,10 @@ pub struct World {
     pub summary_text: String,
     pub cap: usize,
     pub held_back: Vec<&'static str>,
+    /// What exclude leaves out.
+    pub excluded: Vec<Id>,
+    /// Each entry that was asked about.
+    pub asked_of_excluded: RefCell<Vec<Id>>,
     pub format_reads: Rc<Cell<usize>>,
     next: u8,
 }
@@ -1418,6 +1422,8 @@ impl World {
             summary_text: summary::instruction::text().to_owned(),
             cap: 32,
             held_back: Vec::new(),
+            excluded: Vec::new(),
+            asked_of_excluded: RefCell::new(Vec::new()),
             format_reads: Rc::new(Cell::new(0)),
             next: 0,
         }
@@ -1657,6 +1663,10 @@ impl World {
     pub fn plan(&self, asked: Asked<'_>) -> Plan {
         let format = format();
         let readers: Vec<&dyn Reader> = self.readers.iter().map(|reader| &**reader).collect();
+        let excluded = |_: &dyn Entries, id: Id| {
+            self.asked_of_excluded.borrow_mut().push(id);
+            Ok(self.excluded.contains(&id))
+        };
         plan::plan(
             &Ports {
                 entries: &self.shelf,
@@ -1665,6 +1675,7 @@ impl World {
                 tries: &self.held,
                 asked: &self.memo,
                 summarised: &self.noted,
+                excluded: &excluded,
             },
             &Rules {
                 readers: &readers,
@@ -1814,14 +1825,19 @@ impl World {
 
     pub fn try_replay(&mut self) -> Result<Replayed, Box<run::Interrupted>> {
         let format = format();
+        let left_out = self.excluded.clone();
+        let excluded = move |_: &dyn Entries, id: Id| Ok(left_out.contains(&id));
         run::replay(
             &mut self.shelf,
             &mut self.spooled,
             &mut self.summary_spool,
-            &format,
+            &run::Keeping {
+                format: &format,
+                cap: self.cap,
+                excluded: &excluded,
+            },
             &mut self.memo,
             &mut self.noted,
-            self.cap,
         )
     }
 

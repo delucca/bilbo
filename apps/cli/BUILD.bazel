@@ -73,6 +73,7 @@ bilbo_rust_test(
         "tests/config.rs",
         "tests/conversations.rs",
         "tests/digest.rs",
+        "tests/exclude.rs",
         "tests/forget.rs",
         "tests/keeping/mod.rs",
         "tests/layout.rs",
@@ -86,6 +87,7 @@ bilbo_rust_test(
         "tests/reindex.rs",
         "tests/release.rs",
         "tests/remember.rs",
+        "tests/rounds/mod.rs",
         "tests/runner/mod.rs",
         "tests/sandbox/mod.rs",
         "tests/scratch/mod.rs",
@@ -147,6 +149,7 @@ bilbo_rust_test(
     srcs = [
         "tests/look.rs",
         "tests/outside/mod.rs",
+        "tests/rounds/mod.rs",
         "tests/snapshot.rs",
     ],
     compile_data = glob(["tests/snapshots/*"]) + [
@@ -178,6 +181,7 @@ bilbo_rust_test(
     srcs = [
         "tests/derive.rs",
         "tests/notes/mod.rs",
+        "tests/rounds/mod.rs",
         "tests/runner/mod.rs",
         "tests/sandbox/mod.rs",
         "tests/scratch/mod.rs",

@@ -9,6 +9,7 @@ description = "The remember and read use cases, their ports and the kinds."
 [dependencies]
 bilbo-settings.workspace = true
 bilbo-store.workspace = true
+granit-parser.workspace = true
 serde_json.workspace = true
 time.workspace = true
 zstd.workspace = true

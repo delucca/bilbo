@@ -972,6 +972,24 @@ fn assert_clean(report: &Report, rule: Rule) {
 }
 
 #[test]
+fn no_run_of_the_program_judges_by_no_rule() {
+    let mut sources = BTreeMap::new();
+    walk(&src(), &src(), &mut sources);
+    let without: Vec<&String> = sources
+        .iter()
+        .filter(|(_, text)| {
+            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| word == "NONE")
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        without.is_empty(),
+        "bilbo_entries::exclude::NONE judges by no rule: a run takes the config's rules: {without:?}"
+    );
+}
+
+#[test]
 fn the_module_tree_holds_main_lib_the_listed_components_and_the_console() {
     assert_clean(real(), Rule::Tree);
 }
