@@ -944,6 +944,39 @@ fn an_entry_the_sweep_cannot_read_is_said_and_exits_1() {
 }
 
 #[test]
+fn a_session_whose_stored_text_is_damaged_is_still_forgotten() {
+    let sandbox = Sandbox::new("exclude-damaged-session");
+    let (main, _) = session_files(&sandbox);
+    let followed = format!(
+        "[[follow]]\npath = \"{}\"\nkind = \"session\"\n\n{}",
+        sandbox.path("home/.claude/projects").display(),
+        sandbox.follow()
+    );
+    sandbox.config(&followed);
+    sandbox.refresh();
+    assert!(sandbox.entry(&main).is_some());
+    stores::backdate(&sandbox.layout().state, 120);
+    sandbox.refresh();
+    sandbox.write("notes/hazel.md", "# Hazel plan\n\nThe hazel hedge.\n");
+    sandbox.refresh();
+    assert!(damage(&sandbox.layout().root) > 0, "nothing was sealed");
+    let project = "home/.claude/projects/-home-me-src-garden";
+    sandbox.config(&format!("{followed}{}", sandbox.rule(project)));
+
+    let pass = sandbox.run(&["refresh"]);
+
+    assert!(
+        !pass
+            .stderr
+            .iter()
+            .any(|line| line.starts_with("bilbo: cannot ask exclude")),
+        "{:?}",
+        pass.stderr
+    );
+    assert_eq!(sandbox.entry(&main), None, "{:?}", pass.stderr);
+}
+
+#[test]
 fn config_set_writes_exclude_and_refuses_beside_a_table() {
     let sandbox = Sandbox::new("exclude-config-set");
     sandbox.config("");

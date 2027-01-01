@@ -184,7 +184,7 @@ pub(crate) fn path_of(id: Id, label: &CaptureLabel) -> Option<PathBuf> {
     }
 }
 
-fn kind_of<'k>(kinds: &'k [Box<dyn Kind>], name: &str) -> Option<&'k dyn Kind> {
+pub(crate) fn kind_of<'k>(kinds: &'k [Box<dyn Kind>], name: &str) -> Option<&'k dyn Kind> {
     kinds
         .iter()
         .find(|kind| kind.name() == name)
@@ -321,10 +321,7 @@ pub fn unsendable(
     let Some(kind) = kind_of(kinds, &meta.kind) else {
         return Ok(None);
     };
-    if kind.withdraws_gone() && at(files, &path) != At::File {
-        return Ok(Some(Unsent::NoFile));
-    }
-    if !rules.reads(kind) && !kind.withdraws_gone() {
+    if !rules.reads(kind) && !kind.gives_id() {
         return Ok(None);
     }
     let file = content(kind, files, &path);
@@ -338,8 +335,9 @@ pub fn unsendable(
     let kept = text
         .as_ref()
         .is_none_or(|text| rules.document(kind, text) == Verdict::Clear);
-    let others = text.is_some_and(|text| proposed(kind, &path, &text) == Some(id))
-        && matches!(&file, Some(Ok(bytes)) if proposed(kind, &path, bytes) != Some(id));
+    let own = text.and_then(|text| proposed(kind, &path, &text));
+    let others =
+        own.is_some() && matches!(&file, Some(Ok(bytes)) if proposed(kind, &path, bytes) != own);
     Ok((!clear || !kept || others).then_some(Unsent::LeftOut))
 }
 
