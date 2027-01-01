@@ -170,6 +170,7 @@ fn hits(stdout: &str) -> Vec<Hit> {
         let fields: Vec<&str> = rest.split('\t').collect();
         let count: usize = fields[1]
             .strip_suffix(" lines")
+            .or_else(|| fields[1].strip_suffix(" line"))
             .and_then(|count| count.parse().ok())
             .expect("a count");
         found.push(Hit {

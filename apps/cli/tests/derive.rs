@@ -951,6 +951,7 @@ fn a_run_writes_notes_for_a_finished_entry() {
         .filter(|l| l.starts_with("=== "))
         .collect();
     let short = |id: Id| id.short().to_string();
+    let first_of_equal_notes = sandbox.of_kind("note", true)[0];
     let markdown = sandbox.of_kind("markdown", false)[0];
     let label = sandbox
         .store()
@@ -967,15 +968,7 @@ fn a_run_writes_notes_for_a_finished_entry() {
             format!("=== {}#r3-20\t33 lines", short(parent)),
             format!("=== {}#r26-27\t4 lines\t{label}\tpart 2/2", short(markdown)),
             format!("=== {}#r5-22\t30 lines", short(sandbox.session("019a5b3c"))),
-            format!(
-                "=== {}#r1\t2 lines\tnote",
-                short(
-                    sandbox
-                        .notes_of(sandbox.session("019a5b3c"))
-                        .expect("notes")
-                        .0
-                )
-            ),
+            format!("=== {}#r1\t2 lines\tnote", short(first_of_equal_notes)),
         ],
         "{}",
         found.stdout

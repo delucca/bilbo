@@ -6,7 +6,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -83,8 +83,20 @@ fn bilbo(vars: HashMap<String, OsString>, args: &[&str]) -> Run {
     )
 }
 
+static FIFOS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| {
+    let fifos = ["recall_fifo", "recall_fifo"].map(scratch::scratch_dir);
+    let made = std::process::Command::new("mkfifo")
+        .args(["-m", "600"])
+        .args(&fifos)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    Mutex::new(fifos.into())
+});
+
 impl Sandbox {
     fn new(test: &str) -> Sandbox {
+        LazyLock::force(&FIFOS);
         let dir = scratch::scratch_dir(test);
         runner::claim(&dir);
         for folder in ["home", "config", "sessions", "notes"] {
@@ -1342,13 +1354,9 @@ fn refuses(test: &str, ending: Option<&str>, sabotage: impl FnOnce(&Sandbox)) ->
     sandbox
 }
 
-fn mkfifo(path: &PathBuf) {
-    let made = std::process::Command::new("mkfifo")
-        .args(["-m", "600"])
-        .arg(path)
-        .status()
-        .expect("mkfifo runs");
-    assert!(made.success());
+fn put_fifo(path: &PathBuf) {
+    let fifo = FIFOS.lock().expect("the fifos").pop().expect("a fifo left");
+    fs::rename(fifo, path).expect("the fifo in its place");
 }
 
 fn read_end(path: &PathBuf) -> fs::File {
@@ -1443,7 +1451,7 @@ fn a_log_that_is_a_folder_is_not_written() {
 fn a_log_that_is_a_fifo_with_no_reader_ends_the_run() {
     let sandbox = Sandbox::filled("recall_log_fifo_alone");
     let fifo = sandbox.log();
-    mkfifo(&fifo);
+    put_fifo(&fifo);
     let vars = sandbox.vars();
     let (done, ended) = mpsc::channel();
     let runner = thread::spawn(move || {
@@ -1469,7 +1477,7 @@ fn a_log_that_is_a_fifo_with_a_reader_is_not_written() {
     let mut reader = None;
     refuses("recall_log_fifo", Some(REFUSED), |sandbox| {
         fs::remove_file(sandbox.log()).expect("take the log away");
-        mkfifo(&sandbox.log());
+        put_fifo(&sandbox.log());
         reader = Some(read_end(&sandbox.log()));
     });
     let mut bytes = Vec::new();
