@@ -4395,5 +4395,107 @@ fn setup_does_not_write_a_follow_a_rule_names() {
             private.display()
         )
     );
+    assert_eq!(
+        refusal.message().plain_lines(),
+        [format!(
+            "bilbo: cannot save the answers in {}: {}",
+            config.display(),
+            refusal.reason
+        )]
+    );
+    assert_eq!(sandbox.text(), text);
+}
+
+#[test]
+fn setup_does_not_write_a_default_follow_a_rule_names() {
+    use bilbo_cli::setup::answers::{Planned, Read};
+    let sandbox = Sandbox::new("setup-save-ruled-default");
+    let config = sandbox.file();
+    let home = sandbox.dir.join("home");
+    let text = format!(
+        "exclude = [{{ path = \"{}\" }}]\n",
+        home.join(".codex").display()
+    );
+    sandbox.put(&text);
+    let read = Read {
+        present: true,
+        bytes: text.clone().into_bytes(),
+    };
+    let mut now = saving::now(&home);
+    for held in &mut now.list {
+        held.kind = None;
+    }
+    let mut answers = saving::answers();
+    answers.follow = Planned {
+        owed: true,
+        list: now.list.clone(),
+        ..Planned::default()
+    };
+
+    let wiring = saving::Wiring::new(&sandbox.dir);
+    let saved = bilbo_cli::setup::answers::save(&saving::request(
+        &now,
+        &answers,
+        &config,
+        &read,
+        &wiring,
+        &|_| Ok(()),
+    ));
+
+    assert!(saving::written(&saved), "{saved:?}");
+    let written = sandbox.text();
+    assert!(written.contains(".claude/projects"), "{written}");
+    assert!(written.contains("antigravity-cli/brain"), "{written}");
+    assert!(!written.contains(".codex/sessions"), "{written}");
+}
+
+#[test]
+fn a_notes_folder_a_rule_names_is_not_followed_and_says_why() {
+    let sandbox = Sandbox::new("setup-notes-ruled");
+    let notes = sandbox.notes();
+    let text = format!("exclude = [{{ path = \"{}\" }}]\n", notes.display());
+    sandbox.put(&text);
+
+    let run = bilbo(sandbox.vars(), &["setup"]);
+
+    let said = format!(
+        "bilbo: cannot save the follow in {}: exclude names the path {}, which is or holds {}",
+        sandbox.file().display(),
+        notes.display(),
+        notes.display()
+    );
+    assert!(run.stderr.contains(&said), "{:?}", run.stderr);
+    assert_eq!(sandbox.text(), text);
+}
+
+#[test]
+fn a_walk_does_not_save_a_follow_a_rule_names() {
+    let sandbox = Sandbox::new("setup-walk-ruled");
+    let home = sandbox.dir.join("home");
+    let vault = home.join("vault");
+    fs::create_dir_all(&vault).expect("a folder");
+    fs::create_dir_all(home.join("Notes")).expect("a folder");
+    let text = format!("exclude = [{{ path = \"{}\" }}]\n", vault.display());
+    sandbox.put(&text);
+
+    let (run, terminal) = walk(
+        sandbox.vars(),
+        &["setup"],
+        keys(&["y", "down", "~/vault", "enter", "enter", "y"]),
+    );
+
+    let screen = terminal.screen();
+    let why = format!(
+        "exclude names the path {}, which is or holds {}",
+        vault.display(),
+        vault.display()
+    );
+    assert_ne!(run.code, 0, "{screen:#?}");
+    assert!(
+        run.stderr.iter().any(|line| line.contains(&why))
+            || screen.iter().any(|line| line.contains("exclude names")),
+        "{:?} {screen:#?}",
+        run.stderr
+    );
     assert_eq!(sandbox.text(), text);
 }

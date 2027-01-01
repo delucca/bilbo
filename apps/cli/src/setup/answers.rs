@@ -352,7 +352,24 @@ pub fn build(request: &Request<'_>) -> Result<Built, Refusal> {
     let planned: Vec<Follow> = if !follow.owed {
         now.list.clone()
     } else if undeclared {
-        follow.list.clone()
+        let rules = views(
+            &request.read.bytes,
+            request.config,
+            request.run,
+            request.unit,
+            request.kinds,
+            request.groups,
+        )
+        .map(|(seen, _)| seen.exclude.value)
+        .unwrap_or_default();
+        follow
+            .list
+            .iter()
+            .filter(|held| {
+                !now.list.contains(held) || (request.ruled)(&rules, &held.path).is_none()
+            })
+            .cloned()
+            .collect()
     } else {
         let mut kept: Vec<Follow> = now
             .list
@@ -661,9 +678,12 @@ fn ready(request: &Request<'_>, built: &Built, bytes: &[u8]) -> Result<(), Stopp
         if !request.now.list.contains(follow)
             && let Some(reason) = (request.ruled)(&seen.exclude.value, &follow.path)
         {
-            return Err(refuse(format!(
-                "{reason}: take one of the two out of the config"
-            )));
+            return Err(Stopped::Refused(Refusal {
+                config: config.to_path_buf(),
+                reason: format!("{reason}: take one of the two out of the config"),
+                details: Vec::new(),
+                toml: Vec::new(),
+            }));
         }
     }
     (request.verify)(&seen).map_err(Stopped::Failed)
@@ -730,7 +750,9 @@ fn land(request: &Request<'_>, hook: &mut dyn FnMut(Saving)) -> Landing {
             && let Err(why) = ready(request, built, bytes)
         {
             let why = match why {
-                Stopped::Refused(refusal) => refuse_at(refusal.reason, lines_of(before_key)),
+                Stopped::Refused(refusal) if !refusal.details.is_empty() => {
+                    refuse_at(refusal.reason, lines_of(before_key))
+                }
                 other => other,
             };
             return stopped(Stop::BuildRefused, unkept, why);
